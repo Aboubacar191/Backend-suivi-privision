@@ -1,12 +1,11 @@
 # Chaine d'integration continue du lot L0 (SPEC-L0).
 #
-# ETAT CONNU AU MOMENT DE L'ECRITURE (ingenieur-devops, iteration 1) :
-# pint, phpstan/larastan et pest ne sont pas encore dans composer.json.
-# Cette CI est correcte une fois dev-backend passe (CA-07 de SPEC-L0) ; tant
-# que ces paquets ne sont pas installes, les etapes "Style" et "Analyse
-# statique" echoueront (binaire absent) et "Tests" utilisera phpunit/phpunit
-# deja present. Ne pas retirer d'etape pour la faire passer artificiellement :
-# un contournement survivrait a sa raison d'etre.
+# ETAT CONNU (dev-backend, iteration 3, corrige BUG-15 - QA-L0) :
+# pint, larastan/larastan et pestphp/pest sont installes dans composer.json
+# depuis l'iteration 2 (CA-07 de SPEC-L0). Les portes "Style", "Analyse
+# statique" et "Tests" sont donc actives et bloquantes, et sortent toutes en
+# code 0 sur le depot. Ne pas retirer d'etape pour la faire passer
+# artificiellement : un contournement survivrait a sa raison d'etre.
 #
 # Postgres 16 et Redis sont des services ephemeres du job, avec les memes
 # versions que docker-compose.yml (16.6-alpine / 7.4-alpine). Les identifiants
@@ -102,8 +101,8 @@ jobs:
         run: php artisan migrate --force
 
       # ── PORTE 2 : style et analyse statique ────────────────────────────────
-      # Echoue tant que dev-backend n'a pas installe laravel/pint (deja
-      # present) / larastan (absent) — voir bandeau en tete de fichier.
+      # laravel/pint et larastan/larastan sont installes (cf. bandeau en tete
+      # de fichier) : porte active et bloquante.
       - name: Porte 2 — style (Pint)
         run: ./vendor/bin/pint --test
 
@@ -121,7 +120,7 @@ jobs:
         run: ./vendor/bin/phpmd app text phpmd.xml
 
       # ── PORTE 3 : suite de tests ───────────────────────────────────────────
-      # Echoue tant que pestphp/pest n'est pas installe ; phpunit/phpunit est
-      # deja present et peut faire tourner "php artisan test" en attendant.
+      # pestphp/pest est installe (cf. bandeau en tete de fichier) ;
+      # "php artisan test" execute la suite Pest.
       - name: Porte 3 — tests
         run: php artisan test
