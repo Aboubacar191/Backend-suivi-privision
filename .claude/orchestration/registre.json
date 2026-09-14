@@ -260,7 +260,14 @@
       "decision": "NON ARBITRE PAR LE CHEF-DE-PROJET.",
       "motif": "Initialiser un depot, choisir un hebergement distant et une strategie de branches engage la maniere de travailler de l'equipe. Cela depasse le mandat d'orchestration.",
       "recommandation": "Initialiser le depot AVANT le lot L1. Le cout croit a chaque lot, et L0 a deja produit plusieurs dizaines de fichiers non versionnes.",
-      "statut": "RESOLU — depot initialise le 14/09/2026, branche main, 2 commits. Verifie par le chef-de-projet : .env correctement ignore (.gitignore ligne 3), aucun secret dans l'historique, cache Larastan retire du suivi (0 fichier storage/framework/phpstan suivi). La CI pourra desormais etre eprouvee au premier push."
+      "statut": "RESOLU — depot initialise le 14/09/2026, puis HISTORIQUE PURGE le meme jour.",
+      "resolution_detaillee": {
+        "etape_1": "Depot initialise, branche main, 2 commits. Le second retirait de HEAD un cache Larastan commite par erreur.",
+        "probleme_residuel": "BUG-14 — 577 fichiers de cache Larastan subsistaient dans le premier commit. Ils produisaient 303 faux positifs gitleaks sur l'historique complet (BUG-13). La porte 0 de la CI passait uniquement parce qu'elle ne scanne qu'un commit ; la durcir avec fetch-depth: 0 l'aurait rendue rouge instantanement — un piege pose pour la prochaine personne voulant bien faire.",
+        "etape_2": "Depot reinitialise le 14/09/2026 : un commit unique bd64b0d, 97 fichiers.",
+        "verifie_par_chef_de_projet": "git log --all --diff-filter=A sur storage/framework/phpstan retourne 0 : le cache n'a plus jamais existe dans l'historique. .env non suivi. Arbre de travail propre. Aucun push n'avait ete fait, aucune perte.",
+        "consequence": "fetch-depth: 0 devient possible sans faux positif. BUG-13 et BUG-14 sont clos."
+      }
     }
   ],
 

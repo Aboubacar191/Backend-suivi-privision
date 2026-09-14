@@ -129,8 +129,9 @@
       "id": "CA-06",
       "us": "US-04",
       "etant_donne": "le code du lot",
-      "quand": "on recherche la chaine 'Modules\\\\Suivi' dans app/Modules/Pilotage et 'Modules\\\\Pilotage' dans app/Modules/Suivi, et les cles etrangeres croisant les schemas suivi et pilotage",
-      "alors": "le nombre d'occurrences est zero dans les trois cas"
+      "quand": "on analyse le CODE EXECUTABLE de app/Modules/Pilotage et app/Modules/Suivi par tokenisation (les commentaires et docblocs sont exclus, les litteraux sont decodes et les concatenations recomposees), et on interroge les cles etrangeres croisant les schemas suivi et pilotage",
+      "alors": "aucune reference executable d'un module vers l'autre, sous aucune forme (use, nom pleinement qualifie, resolution dynamique, table de l'autre schema), et zero cle etrangere croisee",
+      "_correction_14_09_2026": "Formulation initiale : 'le nombre d'occurrences [de la chaine] est zero'. Corrigee sur arbitrage du chef-de-projet (OBS-02 du QA). Motif : la regle interdit le COUPLAGE, pas le mot. La formulation par chaine brute produisait deux defauts opposes, tous deux mesures par sonde : faux positif sur un commentaire documentant l'interdiction (ce qui a fait supprimer de la documentation utile, BUG-03), et faux negatif sur un couplage reel par concatenation dynamique ou par FK en SQL brut. Le test tokenise satisfait l'intention ; c'est le critere qui etait mal ecrit, pas l'implementation."
     },
     {
       "id": "CA-07",
