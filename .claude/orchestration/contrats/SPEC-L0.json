@@ -1,0 +1,184 @@
+{
+  "id": "L0-FONDATIONS",
+  "objectif_metier": "Rendre le depot capable d'accueillir le developpement metier des deux produits vendus separement (CRM Groupe et Pilocom) sur un back-end unique et une base unique, sans qu'aucune ligne de code metier ne puisse ulterieurement contourner le cloisonnement par filiale ni creer un couplage entre les modules suivi et pilotage. Aujourd'hui le depot ne peut executer aucune migration du projet : il est sur SQLite alors que le schema exige des schemas PostgreSQL nommes.",
+  "profils_concernes": [
+    "equipe de realisation"
+  ],
+  "interface_requise": false,
+  "choix_structurant": true,
+  "priorite": "must",
+
+  "user_stories": [
+    {
+      "id": "US-01",
+      "role": "developpeur de l'equipe",
+      "action": "disposer d'une base PostgreSQL 16 et d'un Redis demarrables en une commande, avec les trois schemas core, suivi et pilotage",
+      "benefice": "je peux executer les migrations du projet, ce qui est impossible sur SQLite"
+    },
+    {
+      "id": "US-02",
+      "role": "developpeur de l'equipe",
+      "action": "trouver l'arborescence app/Modules/{Core,Suivi,Pilotage} deja posee avec ses sous-dossiers",
+      "benefice": "je range mon code au bon endroit sans reinventer la structure a chaque lot"
+    },
+    {
+      "id": "US-03",
+      "role": "developpeur de l'equipe",
+      "action": "heriter d'un trait de cloisonnement par filiale applicable a tout modele metier",
+      "benefice": "le filtrage par filiale est systematique et non pas reecrit requete par requete"
+    },
+    {
+      "id": "US-04",
+      "role": "responsable de la qualite",
+      "action": "voir la chaine d'integration continue echouer des qu'un couplage suivi/pilotage apparait ou qu'un seuil qualite est franchi",
+      "benefice": "la regle d'isolation des modules est garantie par la machine, pas par la vigilance humaine"
+    },
+    {
+      "id": "US-05",
+      "role": "architecte",
+      "action": "disposer de la definition complete des 8 objets de schema que les cahiers exigent mais que docs/schema-donnees.md ne contient pas",
+      "benefice": "les lots L1 a L7 ne s'arretent pas sur une table manquante et personne n'invente de colonne"
+    }
+  ],
+
+  "regles_gestion": [
+    {
+      "id": "RGL0-01",
+      "enonce": "Aucune migration des 8 objets de schema manquants n'est appliquee dans ce lot. Ils sont uniquement specifies dans docs/schema-donnees.md et soumis a validation humaine.",
+      "source": "metier"
+    },
+    {
+      "id": "RGL0-02",
+      "enonce": "config/database.php doit declarer search_path = 'core,suivi,pilotage,public' sur la connexion pgsql.",
+      "source": "metier"
+    },
+    {
+      "id": "RGL0-03",
+      "enonce": "Les migrations sont rangees dans database/migrations/{core,suivi,pilotage} et chargees explicitement par loadMigrationsFrom, Laravel ne scannant pas les sous-dossiers.",
+      "source": "metier"
+    },
+    {
+      "id": "RGL0-04",
+      "enonce": "Aucun fichier de app/Modules/Pilotage ne reference la chaine 'Modules\\Suivi', et reciproquement. Aucune cle etrangere ne traverse les schemas suivi et pilotage.",
+      "source": "metier"
+    },
+    {
+      "id": "RGL0-05",
+      "enonce": "Le trait de cloisonnement applique un Global Scope filtrant sur filiale_id et renseigne filiale_id a la creation. Son retrait par withoutGlobalScope est interdit hors commande systeme.",
+      "source": "metier"
+    },
+    {
+      "id": "RGL0-06",
+      "enonce": "Les montants sont des entiers (FCFA). Les probabilites sont des decimal(5,4) dans [0,1]. Aucun flottant.",
+      "source": "metier"
+    },
+    {
+      "id": "RGL0-07",
+      "enonce": "Aucune purge automatique n'est implementee sur les donnees nominatives de core. ET-P10 prime sur ET-08, dette juridique assumee et documentee.",
+      "source": "metier"
+    },
+    {
+      "id": "RGL0-08",
+      "enonce": "La table taux_change est specifiee au schema mais aucune regle de conversion de devise n'est cablee. Mono-devise XOF en v1.",
+      "source": "metier"
+    },
+    {
+      "id": "RGL0-09",
+      "enonce": "Le fichier de migration dont le nom contient une espace ('2026_09_14_000010 _create_core_piste_table.php') est renomme : le parsing du nom de migration par Laravel s'en trouve casse.",
+      "source": "deduite"
+    }
+  ],
+
+  "criteres_acceptation": [
+    {
+      "id": "CA-01",
+      "us": "US-01",
+      "etant_donne": "un poste sans base de donnees installee",
+      "quand": "on lance docker compose up puis php artisan migrate",
+      "alors": "la commande reussit sur PostgreSQL 16 et les schemas core, suivi et pilotage existent en base"
+    },
+    {
+      "id": "CA-02",
+      "us": "US-01",
+      "etant_donne": "le depot apres le lot",
+      "quand": "on lit .env, .env.example et config/database.php",
+      "alors": "DB_CONNECTION vaut pgsql et search_path vaut exactement 'core,suivi,pilotage,public'"
+    },
+    {
+      "id": "CA-03",
+      "us": "US-02",
+      "etant_donne": "le depot apres le lot",
+      "quand": "on liste app/Modules",
+      "alors": "Core, Suivi et Pilotage existent, chacun avec Models, Services, Policies, Http/{Controllers,Requests,Resources}, Events, Listeners, Contracts, et sont charges par l'autoloader PSR-4"
+    },
+    {
+      "id": "CA-04",
+      "us": "US-03",
+      "etant_donne": "un modele metier utilisant le trait de cloisonnement",
+      "quand": "un utilisateur d'une filiale A interroge le modele",
+      "alors": "aucune ligne d'une filiale B n'est retournee, et une creation sans filiale_id explicite recoit la filiale de l'utilisateur"
+    },
+    {
+      "id": "CA-05",
+      "us": "US-04",
+      "etant_donne": "le depot apres le lot",
+      "quand": "on execute pint --test, phpstan analyse et la suite de tests",
+      "alors": "les trois commandes sortent en code 0"
+    },
+    {
+      "id": "CA-06",
+      "us": "US-04",
+      "etant_donne": "le code du lot",
+      "quand": "on recherche la chaine 'Modules\\\\Suivi' dans app/Modules/Pilotage et 'Modules\\\\Pilotage' dans app/Modules/Suivi, et les cles etrangeres croisant les schemas suivi et pilotage",
+      "alors": "le nombre d'occurrences est zero dans les trois cas"
+    },
+    {
+      "id": "CA-07",
+      "us": "US-04",
+      "etant_donne": "composer.json apres le lot",
+      "quand": "on liste les dependances",
+      "alors": "laravel/sanctum, spatie/laravel-permission, pestphp/pest et larastan/larastan sont presents, et laravel/framework reste en ^13.17"
+    },
+    {
+      "id": "CA-08",
+      "us": "US-05",
+      "etant_donne": "docs/schema-donnees.md apres le lot",
+      "quand": "on cherche affectation_piste, parametre_filiale, compteur_devis, piste_categorie_solution, demande_attribution, notification, taux_change et les colonnes de facturation de core.tiers",
+      "alors": "les 8 objets sont definis avec colonnes, types, contraintes et index, et AUCUN n'a de migration appliquee en base"
+    },
+    {
+      "id": "CA-09",
+      "us": "US-05",
+      "etant_donne": "docs/api.md et docs/securite-droits.md apres le lot",
+      "quand": "on relit l'exemple d'erreur metier et le pseudo-code de PistePolicy",
+      "alors": "l'exemple ne cite plus une regle d'unicite de piste par tiers inexistante, et PistePolicy ne lit plus une colonne equipe_id absente de core.piste"
+    },
+    {
+      "id": "CA-10",
+      "us": "US-05",
+      "etant_donne": "docs/tests.md et docs/calculs.md apres le lot",
+      "quand": "on relit les valeurs de reference RG-P08 et la formule ValeurPiste",
+      "alors": "les valeurs sont 0,5442 et 0,5196, l'ecart d'arrondi cascade est +8,75 %, et la formule ValeurPiste ne contient plus de soustraction du recurrent"
+    }
+  ],
+
+  "cas_limites": [
+    "Docker absent du poste : le lot ne peut pas prouver CA-01, il faut geler et remonter plutot que de retomber sur SQLite",
+    "Port 5432 ou 6379 deja occupe sur le poste",
+    "Larastan incompatible avec Laravel 13.17 ou PHP 8.5 : arbitrer le niveau plutot que de desinstaller",
+    "Pest incompatible avec PHPUnit 12 deja installe",
+    "auth() vaut null en contexte console : le Global Scope ne doit pas provoquer d'erreur fatale dans les commandes artisan et les seeders"
+  ],
+
+  "hors_perimetre": [
+    "Toute table metier : piste, tiers, devis, activite, evaluation, hypotheses. Les deux migrations de reference existantes ne sont PAS etendues en modele complet.",
+    "La migration reelle des 8 objets de schema manquants : ils sont specifies, pas crees.",
+    "Les lots L1 a L8. Interdiction d'enchainer sur L1 sans retour au coordinateur.",
+    "Toute regle de conversion multi-devise.",
+    "Toute purge ou anonymisation de donnees personnelles.",
+    "Toute authentification fonctionnelle : Sanctum est installe, pas cable.",
+    "Les Policies metier : seul le mecanisme de cloisonnement est pose.",
+    "Le front-end, absent de ce depot.",
+    "La modification de CLAUDE.md, qui releve de l'utilisateur seul."
+  ]
+}

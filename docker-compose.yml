@@ -1,0 +1,68 @@
+# Infrastructure locale du lot L0 (SPEC-L0 / CA-01, CA-02).
+#
+# Ce depot ne containerise PAS encore l'application PHP : elle continue de
+# tourner sur l'hote (php artisan ...). Ce fichier ne fournit donc que les
+# deux dependances d'etat que CLAUDE.md impose : PostgreSQL 16 (base unique,
+# trois schemas nommes core/suivi/pilotage crees par les migrations, cf.
+# RGL0-03 — pas par ce fichier) et Redis (files + cache).
+#
+# Les ports sont publies sur l'hote car c'est l'hote qui execute artisan.
+# Aucune valeur secrete n'est ecrite ici : tout vient de .env, lui-meme
+# ignore par git (.gitignore) et jamais commite avec une vraie valeur en
+# .env.example.
+#
+# Regle projet : jamais "latest" sur une image de base. Versions epinglees.
+
+services:
+  db:
+    image: postgres:16.6-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:?DB_DATABASE est requis}
+      POSTGRES_USER: ${DB_USERNAME:?DB_USERNAME est requis}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD est requis}
+    ports:
+      # Publie sur l'hote : l'application (php artisan) tourne hors conteneur
+      # dans ce lot, elle a besoin de joindre la base depuis 127.0.0.1.
+      # Port interne du conteneur inchange (5432, PostgreSQL ecoute la dessus
+      # dans l'image). Mapping hote par defaut sur 5433 : un PostgreSQL natif
+      # (service Windows postgresql-x64-18) occupe deja 5432 sur ce poste et
+      # n'est pas arrete (decision explicite, cf. BLOCAGE-L0-INFRA.md option A).
+      - "${DB_PORT:-5433}:5432"
+    volumes:
+      - donnees_postgres:/var/lib/postgresql/data
+    networks: [interne]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-crm_pilocom} -d ${DB_DATABASE:-crm_pilocom}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - donnees_redis:/data
+    networks: [interne]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+networks:
+  # Reseau dedie a la stack du projet. La publication de port ci-dessus reste
+  # necessaire tant que l'application n'est pas elle-meme conteneurisee ; le
+  # jour ou un service "api" rejoindra ce fichier, ce reseau deviendra
+  # "internal: true" et les ports host de db/redis seront retires (cf.
+  # gabarit ~/.claude/equipe/gabarits/docker-compose.yml).
+  interne:
+
+volumes:
+  donnees_postgres:
+  donnees_redis:

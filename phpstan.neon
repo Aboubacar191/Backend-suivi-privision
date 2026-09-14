@@ -1,0 +1,16 @@
+includes:
+    - vendor/larastan/larastan/extension.neon
+
+parameters:
+    # CLAUDE.md : « Analyse statique : Larastan niveau 6 ». ARCHI-L0
+    # seuils_qualite.niveau_analyse_statique : non negociable a la baisse.
+    level: 6
+
+    paths:
+        - app
+        - tests
+
+    excludePaths:
+        - app/Providers/*
+
+    tmpDir: storage/framework/phpstan

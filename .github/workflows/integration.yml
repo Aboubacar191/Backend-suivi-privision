@@ -1,0 +1,127 @@
+# Chaine d'integration continue du lot L0 (SPEC-L0).
+#
+# ETAT CONNU AU MOMENT DE L'ECRITURE (ingenieur-devops, iteration 1) :
+# pint, phpstan/larastan et pest ne sont pas encore dans composer.json.
+# Cette CI est correcte une fois dev-backend passe (CA-07 de SPEC-L0) ; tant
+# que ces paquets ne sont pas installes, les etapes "Style" et "Analyse
+# statique" echoueront (binaire absent) et "Tests" utilisera phpunit/phpunit
+# deja present. Ne pas retirer d'etape pour la faire passer artificiellement :
+# un contournement survivrait a sa raison d'etre.
+#
+# Postgres 16 et Redis sont des services ephemeres du job, avec les memes
+# versions que docker-compose.yml (16.6-alpine / 7.4-alpine). Les identifiants
+# ci-dessous ne sont valables que pour la duree du job CI : ce ne sont pas des
+# secrets de production.
+
+name: integration
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+jobs:
+  portes:
+    runs-on: ubuntu-24.04
+
+    services:
+      db:
+        image: postgres:16.6-alpine
+        env:
+          POSTGRES_DB: crm_pilocom_test
+          POSTGRES_USER: crm_pilocom
+          POSTGRES_PASSWORD: ci_ephemere
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd="pg_isready -U crm_pilocom -d crm_pilocom_test"
+          --health-interval=5s --health-timeout=5s --health-retries=10
+
+      redis:
+        image: redis:7.4-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s --health-timeout=3s --health-retries=5
+
+    env:
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: crm_pilocom_test
+      DB_USERNAME: crm_pilocom
+      DB_PASSWORD: ci_ephemere
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: 6379
+      QUEUE_CONNECTION: redis
+      CACHE_STORE: redis
+      APP_ENV: testing
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'          # doit egaler la pile actee dans registre.json
+          extensions: pdo, pdo_pgsql, pgsql, redis
+          coverage: xdebug
+
+      # ── PORTE 0 : aucun secret ne part au depot ───────────────────────────
+      # Corrige BUG-12 (QA-L0) : l'ancien appel a
+      # ~/.claude/equipe/outils/scanner-secrets.mjs visait l'outillage local
+      # du poste de developpement, absent de tout runner CI (MODULE_NOT_FOUND,
+      # porte 0 en echec systematique, chaine entiere morte avant la porte 1).
+      # Remplace par gitleaks (CLI officielle, licence MIT, maintenue :
+      # https://github.com/gitleaks/gitleaks), installee depuis une source
+      # publique et une version EPINGLEE (jamais "latest"), et non par
+      # l'action GitHub "gitleaks-action" ecartee volontairement : depuis sa
+      # v2 elle exige une licence payante pour tout depot d'organisation et
+      # elle est annoncee cassee sur les runners GitHub des le 16/09/2026
+      # (retrait de Node 20) — une porte qui dependrait d'elle serait aussi
+      # fragile que celle qu'elle remplace.
+      - name: Porte 0 — secrets
+        run: |
+          set -euo pipefail
+          GITLEAKS_VERSION=8.30.1
+          curl -sSfL -o gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          tar -xzf gitleaks.tar.gz gitleaks
+          rm -f gitleaks.tar.gz
+          ./gitleaks detect --source . --no-banner --redact -v --exit-code 1
+          rm -f gitleaks
+
+      # ── PORTE 1 : installation et build backend ───────────────────────────
+      - name: Porte 1 — composer install
+        run: composer install --no-interaction --prefer-dist
+
+      - name: Preparer l'environnement de test
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+
+      - name: Porte 1 — remontee de la base et migrations
+        run: php artisan migrate --force
+
+      # ── PORTE 2 : style et analyse statique ────────────────────────────────
+      # Echoue tant que dev-backend n'a pas installe laravel/pint (deja
+      # present) / larastan (absent) — voir bandeau en tete de fichier.
+      - name: Porte 2 — style (Pint)
+        run: ./vendor/bin/pint --test
+
+      - name: Porte 2 — analyse statique (Larastan)
+        run: ./vendor/bin/phpstan analyse --no-progress
+
+      # Corrige BUG-11 (QA-L0) : phpmd/phpmd 2.15 est installe et phpmd.xml
+      # est en place depuis le depot, mais n'etait cable sur aucune porte.
+      # Larastan controle le typage, pas la complexite : c'est phpmd qui
+      # garantit les trois seuils de ARCHI-L0.seuils_qualite qu'aucun autre
+      # outil ne couvre (complexite_cyclomatique_max, longueur_fonction_max,
+      # profondeur_imbrication_max). Bloquant, au meme titre que Pint et
+      # Larastan.
+      - name: Porte 2 — complexite (phpmd)
+        run: ./vendor/bin/phpmd app text phpmd.xml
+
+      # ── PORTE 3 : suite de tests ───────────────────────────────────────────
+      # Echoue tant que pestphp/pest n'est pas installe ; phpunit/phpunit est
+      # deja present et peut faire tourner "php artisan test" en attendant.
+      - name: Porte 3 — tests
+        run: php artisan test

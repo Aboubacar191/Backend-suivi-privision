@@ -1,0 +1,624 @@
+{
+  "id": "ARCHI-L0",
+  "cible": "L0-FONDATIONS",
+  "date": "2026-09-14",
+  "auteur": "tech-lead",
+  "_portee": "Complete la specification de schema et fixe les standards techniques. Les 8 objets de modele_donnees sont SPECIFIES, PAS MIGRES (RGL0-01, ADR-L0-07) : validation MOA obligatoire avant toute migration.",
+
+  "stack": {
+    "langage": "PHP 8.5.9 (contrainte composer.json : ^8.3)",
+    "framework": "laravel/framework 13.31.0 (contrainte ^13.17) — ADR-L0-01, conserve tel qu'installe",
+    "bdd": "PostgreSQL 16, trois schemas nommes : core, suivi, pilotage (ADR-L0-02)",
+    "cache_files": "Redis (cache + file default), via Docker Compose",
+    "auth_api": "laravel/sanctum — installe en L0, cable en L1",
+    "droits": "spatie/laravel-permission",
+    "tests": "pestphp/pest ^4.7.8 + pestphp/pest-plugin-laravel ^4.1",
+    "analyse_statique": "larastan/larastan ^3.12 (phpstan ^2.2.14), niveau 6 impose par CLAUDE.md",
+    "style": "laravel/pint 1.32.1 (deja installe)",
+    "hebergement": "monolithe modulaire, un seul deploiement, un seul schema de base — HP-13, jamais de microservices",
+    "_contraintes_version_exactes": {
+      "pestphp/pest": "^4.7.8",
+      "pestphp/pest-plugin-laravel": "^4.1",
+      "larastan/larastan": "^3.12",
+      "laravel/sanctum": "^4.0",
+      "spatie/laravel-permission": "^6.0",
+      "_verifie_le_14_09_2026": "Metadonnees packagist lues. pest ^4.7.8 exige phpunit ^12.5.33 : compatible avec le phpunit 12.5.35 DEJA installe, aucune montee majeure. pest 5.x exigerait phpunit ^13.3 — cascade hors perimetre L0 (cas_limite SPEC : 'Pest incompatible avec PHPUnit 12 deja installe'). larastan ^3.12 accepte illuminate ^13 et php ^8.2.",
+      "_non_mesure": "Le comportement de phpstan 2.x sur PHP 8.5.9 n'a pas ete execute ici. Si l'installation echoue, remonter au coordinateur : on arbitre le niveau, on ne desinstalle pas Larastan (cas_limite SPEC)."
+    }
+  },
+
+  "standards": {
+    "style_api": "REST",
+    "_justification_style_api": "ET-10 exige une API exploitable par une future application mobile ; les ressources sont nettement delimitees (tiers, piste, devis) et aucune sur-recuperation n'est constatee. GraphQL ajouterait un moteur de resolution et ruinerait le filtrage par perimetre exige par ET-06/ET-P07, qui se pose route par route. gRPC ne sert aucun debit interne mesure : il n'y a qu'un seul service.",
+    "format_contrat": "OpenAPI 3.1 JSON, redige par dev-backend, base /api/v1",
+    "identifiants": "bigserial auto-incremente. UUID ecarte : aucune fusion de bases ni exposition publique d'identifiant au programme ; un bigint indexe moins cher et se joint plus vite (ET-P03, cascade 500 pistes < 3 s).",
+    "format_date": "ISO 8601 en transit, stockage timestamptz en UTC. Affichage JJ/MM/AAAA cote client (ET-02).",
+    "casse_json": "snake_case, identique aux colonnes SQL — une seule convention de part et d'autre de la frontiere",
+    "casse_code": "Classes PascalCase, methodes camelCase, tables et colonnes snake_case sans accent, au singulier et en francais (CLAUDE.md)",
+    "pagination": "Obligatoire sur toute liste. ?page + ?par_page, defaut 25, maximum 100. Un par_page > 100 est ramene a 100, jamais honore.",
+    "enveloppe_erreur": {
+      "422": { "message": "string", "errors": "object" },
+      "409_403_404": { "message": "string", "code": "identifiant de regle du CDC (ex. RG-P04), jamais un code technique" }
+    },
+    "montants": "bigint, FCFA entier, jamais de centime, jamais de flottant (RGL0-06)",
+    "probabilites": "numeric(5,4) dans [0,1], calcul interne en pleine precision, affichage a 0,1 % (ET-P08, RGL0-06)",
+    "taux_de_change": "numeric(18,8) — exact, jamais flottant. Aucune conversion cablee en v1 (ADR-L0-06).",
+    "codes_http": "200/201 succes · 204 archivage · 401 non authentifie · 403 hors droits ou hors perimetre · 404 inexistant OU module inactif · 409 conflit metier · 422 validation",
+    "suppression": "Interdite sur piste, activite, devis, evaluation, affectation_piste : archivage et historisation (RG-22, RG-P20, ET-P10)",
+    "isolation_modules": "Aucune FK, aucun import de classe, aucune requete croisee entre suivi et pilotage. Interaction par evenements de core uniquement (RGL0-04, ET-P05)."
+  },
+
+  "seuils_qualite": {
+    "_activation": "Portes de couverture actives a partir de L1. En L0, le depot ne contient aucune couche metier : une porte de couverture y serait soit vacante soit fausse, et ferait echouer CA-05. La CI L0 execute pint --test, phpstan analyse --level=6 et php artisan test, sans porte de couverture.",
+    "couverture_services_calcul": 100,
+    "_perimetre_services_calcul": "Les 11 services de docs/calculs.md : CalculProbabilite, ValeurPiste, DetecteurRdvQualifie, CalculCascade, CalculRythme, EvaluateurStatut, CaSigne, CouvertureDecisionnelle, CalculDevis, ControleRemise, NumerotationDevis. Traduction chiffree de 'docs/tests.md : 100 % sur les services de calcul'.",
+    "couverture_couche_metier": 85,
+    "_perimetre_couche_metier": "app/Modules/*/Services et app/Modules/*/Policies. Traduction chiffree de 'le reste au juge' : 85 % sur la couche qui porte les regles, pas sur le projet entier.",
+    "couverture_globale_plancher": 60,
+    "complexite_cyclomatique_max": 10,
+    "longueur_fonction_max": 50,
+    "profondeur_imbrication_max": 3,
+    "niveau_analyse_statique": 6,
+    "_niveau_analyse_statique": "Larastan niveau 6, impose par CLAUDE.md. Non negociable a la baisse : un abaissement se remonte au coordinateur (cas_limite SPEC).",
+    "style_bloquant": true,
+    "requetes_max_ecran_liste": 12,
+    "_requetes_max_ecran_liste": "assertQueryCount sur GET /pistes, /tiers, /suivi/actions, /pilotage/pipeline. Porte le garde-fou N+1 de docs/tests.md § 5, rendu par la dérivation d'equipe de PistePolicy (ADR-L0-11). Valeur de depart, a reajuster a la baisse en L2 quand les ecrans reels existent.",
+    "vulnerabilites_tolerees": {
+      "critique": 0,
+      "haute": 0,
+      "moyenne": "a arbitrer, consignee dans dette_assumee avec sa date",
+      "_commande": "composer audit --abandoned=report (composer 2.10 installe) + node ~/.claude/equipe/outils/scanner-secrets.mjs ."
+    },
+    "_commandes_de_verification": [
+      "./vendor/bin/pint --test",
+      "./vendor/bin/phpstan analyse --level=6",
+      "php artisan test",
+      "php artisan test --coverage --min=85   (a partir de L1, perimetre couche metier)",
+      "composer audit"
+    ]
+  },
+
+  "modele_donnees": [
+    {
+      "entite": "core.affectation_piste",
+      "_statut": "A MIGRER — specifie, non cree. Validation MOA requise (ADR-L0-07).",
+      "_sert": "RG-02, EF-7.2, EF-7.6. Table interrogee par estCoCommercial() et par la derivation d'equipe de PistePolicy (ADR-L0-11).",
+      "volume_attendu": "eleve",
+      "attributs": ["id", "role", "date_debut", "date_fin", "motif", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "piste_id", "reference": "core.piste" },
+        { "colonne": "utilisateur_id", "reference": "core.utilisateur" },
+        { "colonne": "attribue_par", "reference": "core.utilisateur" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "piste_id", "utilisateur_id", "attribue_par", "created_by", "updated_by", "date_fin"],
+      "unicite": [],
+      "contraintes": [
+        "role varchar(15) NOT NULL CHECK (role IN ('porteur','co_commercial'))",
+        "CHECK (date_fin IS NULL OR date_fin >= date_debut)",
+        "UNIQUE INDEX (piste_id, utilisateur_id) WHERE date_fin IS NULL — un seul role actif par utilisateur et par piste",
+        "UNIQUE INDEX (piste_id) WHERE role='porteur' AND date_fin IS NULL — exactement un porteur actif (RG-02)",
+        "INDEX partiel (utilisateur_id) WHERE date_fin IS NULL — ecran 'mes pistes'",
+        "INDEX partiel (piste_id) WHERE date_fin IS NULL — derivation d'equipe sans N+1",
+        "Aucune suppression physique : une reaffectation renseigne date_fin et cree une ligne (RG-22, EF-7.6)",
+        "Coherence transactionnelle : piste.porteur_id = utilisateur_id de l'unique ligne role='porteur' active",
+        "RG-02 (meme filiale que la piste) porte par le service, pas par la base : utilisateur.filiale_id est nullable pour les comptes groupe"
+      ]
+    },
+    {
+      "entite": "core.parametre_filiale",
+      "_statut": "A MIGRER — specifie, non cree.",
+      "_sert": "EF-2.6, RG-10, RG-17, RG-25/EF-4.3, RG-26, RG-28, RG-31, EF-11.2, RG-P07, RG-P13, EF-P6.8, EF-P7.7",
+      "volume_attendu": "faible",
+      "attributs": ["id", "cle", "valeur", "type", "module", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "created_by", "updated_by"],
+      "unicite": ["cle"],
+      "contraintes": [
+        "UNIQUE (filiale_id, cle) — sert aussi d'index de lecture, filiale_id en tete",
+        "CHECK (cle IN (...)) — liste blanche de 13 cles, chacune adossee a une RG/EF (voir docs/schema-donnees.md)",
+        "CHECK (type IN ('entier','decimal','booleen','montant'))",
+        "CHECK (module IN ('core','suivi','pilotage'))",
+        "CHECK (valeur <> '')",
+        "CHECK (type <> 'booleen' OR valeur IN ('0','1'))",
+        "CHECK (type NOT IN ('entier','montant') OR valeur ~ '^[0-9]+$')",
+        "seuil_validation_devis_niveau_1 et _2 sans defaut : ControleRemise leve une exception metier en leur absence, il ne suppose aucun seuil (RG-31)"
+      ]
+    },
+    {
+      "entite": "core.compteur_devis",
+      "_statut": "A MIGRER — specifie, non cree.",
+      "_sert": "RG-32 et docs/calculs.md § 11 — sequence par filiale ET par annee, sans trou",
+      "volume_attendu": "faible",
+      "attributs": ["id", "annee", "dernier_numero", "created_at", "updated_at"],
+      "cles_etrangeres": [{ "colonne": "filiale_id", "reference": "core.filiale" }],
+      "index": ["filiale_id", "annee"],
+      "unicite": [],
+      "contraintes": [
+        "UNIQUE (filiale_id, annee) — c'est la ligne de verrouillage, son index couvre filiale_id en prefixe",
+        "annee smallint NOT NULL CHECK (annee BETWEEN 2000 AND 2999)",
+        "dernier_numero integer NOT NULL DEFAULT 0 CHECK (dernier_numero >= 0)",
+        "Allocation sous SELECT ... FOR UPDATE dans la meme transaction que l'ecriture de devis.numero",
+        "Ni bigserial ni SEQUENCE PostgreSQL : une sequence n'est pas transactionnelle, un ROLLBACK laisse un trou (ADR-L0-10)",
+        "Derogation motivee : pas de created_by/updated_by, pas de trait AppartientAFiliale — table technique lue sous verrou par un service systeme"
+      ]
+    },
+    {
+      "entite": "core.piste_categorie_solution",
+      "_statut": "A MIGRER — specifie, non cree.",
+      "_sert": "EF-7.8 (solutions visees par la piste), socle de la proposition automatique de ligne d'offre EF-P2.2 / EF-P2.3",
+      "volume_attendu": "eleve",
+      "attributs": ["id", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "piste_id", "reference": "core.piste" },
+        { "colonne": "categorie_solution_id", "reference": "core.categorie_solution" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "piste_id", "categorie_solution_id", "created_by", "updated_by"],
+      "unicite": [],
+      "contraintes": [
+        "UNIQUE (piste_id, categorie_solution_id)",
+        "Vit dans core et non dans suivi : pilotage doit la lire pour EF-P2.3 et ne referencera jamais suivi (RGL0-04, ET-P05)",
+        "Aucune colonne 'principale' : EF-7.8 n'en demande pas, la ligne d'offre principale vit dans pilotage.entree_pipeline (RG-P02)",
+        "Distincte de suivi.solution_existante : solutions VISEES contre solutions EN PLACE"
+      ]
+    },
+    {
+      "entite": "suivi.demande_attribution",
+      "_statut": "A MIGRER — specifie, non cree.",
+      "_sert": "EF-5.7 (demander l'attribution d'un tiers non affecte) et RG-29 (ouvrir une piste sur un compte dont on n'est pas titulaire). Route deja publiee : POST /suivi/demandes-attribution.",
+      "_isolation": "Cinq cles etrangeres, toutes vers core (filiale, tiers, utilisateur). AUCUNE vers pilotage.",
+      "volume_attendu": "moyen",
+      "attributs": ["id", "type", "role_demande", "justification", "statut", "motif_decision", "decide_at", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "tiers_id", "reference": "core.tiers" },
+        { "colonne": "demandeur_id", "reference": "core.utilisateur" },
+        { "colonne": "decideur_id", "reference": "core.utilisateur" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "tiers_id", "demandeur_id", "decideur_id", "created_by", "updated_by", "statut"],
+      "unicite": [],
+      "contraintes": [
+        "type varchar(20) NOT NULL DEFAULT 'attribution_compte' CHECK (type IN ('attribution_compte','ouverture_piste'))",
+        "statut varchar(12) NOT NULL DEFAULT 'en_attente' CHECK (statut IN ('en_attente','approuvee','refusee'))",
+        "role_demande varchar(15) NULL CHECK (role_demande IN ('porteur','co_commercial')) — RG-29",
+        "CHECK (type <> 'ouverture_piste' OR role_demande IS NOT NULL)",
+        "CHECK (type <> 'attribution_compte' OR role_demande IS NULL)",
+        "CHECK ((statut = 'en_attente') = (decideur_id IS NULL AND decide_at IS NULL))",
+        "UNIQUE INDEX (tiers_id, demandeur_id, type) WHERE statut='en_attente' — une seule demande ouverte par couple",
+        "Le corps publie { tiers_id, justification } reste valide : type a une valeur par defaut",
+        "Aucun statut 'annulee' : une demande sans objet est refusee avec motif, jamais effacee"
+      ]
+    },
+    {
+      "entite": "core.notification",
+      "_statut": "A MIGRER — specifie, non cree.",
+      "_sert": "EF-13.1 a EF-13.5, plus EF-P4.6 (score perime) et EF-P7.7 (statut de periode degrade)",
+      "volume_attendu": "eleve",
+      "attributs": ["id", "type", "canal", "titre", "message", "objet_type", "objet_id", "statut_envoi", "envoye_at", "lu_at", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "destinataire_id", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "destinataire_id", "objet_type", "objet_id", "lu_at", "statut_envoi"],
+      "unicite": [],
+      "contraintes": [
+        "type varchar(40) NOT NULL CHECK (type IN (...)) — 14 types, chacun adosse a une EF (voir docs/schema-donnees.md)",
+        "canal varchar(12) NOT NULL CHECK (canal IN ('application','email')) — EF-13.1 impose les deux",
+        "statut_envoi varchar(12) NOT NULL DEFAULT 'en_attente' CHECK (statut_envoi IN ('en_attente','envoyee','echouee'))",
+        "CHECK ((objet_type IS NULL) = (objet_id IS NULL))",
+        "CHECK (statut_envoi <> 'envoyee' OR envoye_at IS NOT NULL)",
+        "CHECK (canal <> 'email' OR lu_at IS NULL)",
+        "INDEX partiel (destinataire_id, created_at DESC) WHERE lu_at IS NULL — compteur de non-lues",
+        "INDEX partiel (created_at) WHERE statut_envoi='en_attente' — file d'envoi Redis",
+        "Une ligne par couple (destinataire, canal) : aucun champ multivalue",
+        "Derogation motivee : pas de created_by/updated_by, une notification est produite par un ecouteur et n'a pas d'auteur",
+        "RESERVE R-01 : EF-13.6 (preferences par utilisateur) n'est couvert par aucun objet. Aucune table inventee, arbitrage MOA requis avant L7."
+      ]
+    },
+    {
+      "entite": "core.taux_change",
+      "_statut": "A MIGRER — specifie, non cree.",
+      "_sert": "EF-2.7, RG-20, EF-P8.4",
+      "_ADR-L0-06": "Table specifiee pour conformite. AUCUNE regle de conversion cablee : mono-devise XOF en v1, aucun service ne la lit.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "devise_source", "devise_cible", "taux", "date_effet", "date_fin", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "groupe_id", "reference": "core.groupe" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["groupe_id", "created_by", "updated_by", "date_effet"],
+      "unicite": [],
+      "contraintes": [
+        "UNIQUE (groupe_id, devise_source, devise_cible, date_effet)",
+        "UNIQUE INDEX (groupe_id, devise_source, devise_cible) WHERE date_fin IS NULL — un seul taux courant par couple",
+        "devise_source / devise_cible char(3) NOT NULL CHECK (~ '^[A-Z]{3}$')",
+        "taux numeric(18,8) NOT NULL CHECK (taux > 0) — exact, jamais flottant, jamais bigint : ce n'est pas un montant",
+        "CHECK (devise_source <> devise_cible)",
+        "CHECK (date_fin IS NULL OR date_fin >= date_effet)",
+        "Derogation motivee : pas de filiale_id. EF-2.7 place le taux au niveau GROUPE. Precedent dans core : groupe et filiale n'en portent pas non plus. Le trait AppartientAFiliale ne s'y applique pas ; ecriture reservee aux roles groupe."
+      ]
+    },
+    {
+      "entite": "core.tiers",
+      "_statut": "EXISTANTE — trois colonnes de facturation A MIGRER, specifiees, non creees.",
+      "_sert": "EF-4.2 et le corps deja publie de POST /tiers/{id}/convertir (RG-25)",
+      "volume_attendu": "moyen",
+      "attributs": [
+        "id", "code_client", "raison_sociale", "groupe_appartenance", "forme_juridique", "capital",
+        "activite", "rccm", "compte_contribuable", "adresse_geo", "adresse_postale", "ville", "email",
+        "site_web", "telephone", "fax", "nb_filiales", "nb_agences", "date_creation", "effectif",
+        "chiffre_affaires", "actionnariat", "statut", "converti_at", "complete_pct",
+        "adresse_facturation", "conditions_paiement"
+      ],
+      "_colonnes_ajoutees": [
+        "adresse_facturation varchar(255) NULL",
+        "contact_facturation_id bigint NULL FK core.contact ON DELETE RESTRICT",
+        "conditions_paiement varchar(120) NULL"
+      ],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "titulaire_id", "reference": "core.utilisateur" },
+        { "colonne": "contact_facturation_id", "reference": "core.contact" },
+        { "colonne": "piste_origine_id", "reference": "core.piste" },
+        { "colonne": "devis_origine_id", "reference": "core.devis" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "titulaire_id", "contact_facturation_id", "piste_origine_id", "devis_origine_id", "created_by", "updated_by", "statut"],
+      "unicite": ["code_client"],
+      "contraintes": [
+        "UNIQUE (filiale_id, code_client)",
+        "UNIQUE INDEX partiel (filiale_id, lower(raison_sociale)) — detection de doublon RG-21",
+        "statut CHECK IN (prospect, client, ancien_client, archive)",
+        "AUCUN CHECK n'exige les colonnes de facturation au statut 'client' : le CDC § 4.3 prevoit la reprise des clients existants a l'import initial, sans dossier de facturation. Un CHECK bloquerait cet import.",
+        "EF-4.2 et RG-25 sont portes par Core\\Services\\ConversionTiers et sa FormRequest : la conversion reste 'en attente' tant que rccm, compte_contribuable, adresse_facturation, contact_facturation_id et conditions_paiement ne sont pas tous renseignes.",
+        "contact_facturation_id doit designer un contact DU MEME tiers : regle exists filtree sur tiers_id dans la FormRequest, plus un test dedie. FK composite ecartee (UNIQUE (id, tiers_id) redondant sur core.contact)."
+      ]
+    },
+
+    {
+      "entite": "core.groupe",
+      "_statut": "EXISTANTE — rappel de reference, non modifiee. Definition complete dans docs/schema-donnees.md.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "raison_sociale", "devise_consolidation", "logo_path", "actif"],
+      "cles_etrangeres": [],
+      "index": ["actif"],
+      "unicite": [],
+      "contraintes": ["devise_consolidation char(3) DEFAULT 'XOF'"]
+    },
+    {
+      "entite": "core.filiale",
+      "_statut": "EXISTANTE — rappel de reference, non modifiee.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "groupe_id", "code", "raison_sociale", "pays", "devise", "rccm", "compte_contribuable", "actif"],
+      "cles_etrangeres": [],
+      "index": ["groupe_id", "actif"],
+      "unicite": ["code"],
+      "contraintes": ["code immuable des qu'un devis est numerote (RG-32)"]
+    },
+    {
+      "entite": "core.equipe",
+      "_statut": "EXISTANTE — rappel de reference, non modifiee. Cible de la derivation d'equipe (ADR-L0-11).",
+      "volume_attendu": "faible",
+      "attributs": ["id", "filiale_id", "libelle", "responsable_id", "actif"],
+      "cles_etrangeres": [],
+      "index": ["filiale_id", "responsable_id"],
+      "unicite": [],
+      "contraintes": []
+    },
+    {
+      "entite": "core.utilisateur",
+      "_statut": "EXISTANTE — rappel de reference, non modifiee. Le mot de passe (Argon2id, ET-05) ne figure dans aucune Resource.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "filiale_id", "equipe_id", "nom", "prenom", "email", "telephone", "fonction", "password", "deux_facteurs", "taux_remise_max", "actif", "derniere_connexion_at"],
+      "cles_etrangeres": [],
+      "index": ["filiale_id", "equipe_id", "actif"],
+      "unicite": ["email"],
+      "contraintes": [
+        "equipe_id indexe : c'est la colonne qui porte la derivation d'equipe de PistePolicy (ADR-L0-11)",
+        "Desactivation bloquee tant que l'utilisateur est porteur de pistes actives ou titulaire de comptes (RG-23)"
+      ]
+    },
+    {
+      "entite": "core.piste",
+      "_statut": "EXISTANTE — rappel de reference, non modifiee. NE PORTE PAS de colonne equipe_id (cf. ADR-L0-11).",
+      "volume_attendu": "eleve",
+      "attributs": ["id", "filiale_id", "tiers_id", "intitule", "besoin", "budget_alloue", "contraintes", "date_decision_estimee", "premier_contact_nom", "premier_contact_fonction", "premier_contact_pouvoir", "date_premier_contact", "statut", "concurrence", "porteur_id", "archive"],
+      "cles_etrangeres": [],
+      "index": ["filiale_id", "statut", "porteur_id", "tiers_id"],
+      "unicite": [],
+      "contraintes": [
+        "statut CHECK IN (qualification, en_cours, offre_emise, negociation, gagnee, perdue, abandonnee, veille)",
+        "CHECK (premier_contact_pouvoir IS NULL OR premier_contact_pouvoir BETWEEN 0 AND 4)",
+        "Aucune regle d'unicite de piste par tiers : EF-7.9 autorise explicitement plusieurs pistes chez un meme prospect",
+        "Aucune suppression physique (RG-22)"
+      ]
+    },
+    {
+      "entite": "core.contact",
+      "_statut": "EXISTANTE — rappel de reference, non modifiee. Cible de tiers.contact_facturation_id.",
+      "volume_attendu": "moyen",
+      "attributs": ["id", "tiers_id", "nom", "prenom", "fonction", "telephone", "email", "actif"],
+      "cles_etrangeres": [],
+      "index": ["tiers_id", "actif"],
+      "unicite": [],
+      "contraintes": ["Un contact peut participer a plusieurs pistes (EF-3.4)"]
+    },
+    {
+      "entite": "core.categorie_solution",
+      "_statut": "EXISTANTE — referentiel de filiale (EF-2.4), rappel de reference, non modifie.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "filiale_id", "libelle", "ordre", "actif"],
+      "cles_etrangeres": [],
+      "index": ["filiale_id", "actif"],
+      "unicite": [],
+      "contraintes": []
+    },
+    {
+      "entite": "core.devis",
+      "_statut": "EXISTANTE — rappel de reference, non modifiee. Cible de tiers.devis_origine_id.",
+      "volume_attendu": "eleve",
+      "attributs": ["id", "filiale_id", "piste_id", "numero", "version", "date_emission", "date_validite", "date_acceptation", "total_ht", "total_tva", "total_ttc", "total_recurrent_mensuel_ht", "duree_engagement_mois", "devise", "remise_globale", "statut", "pdf_path", "externe"],
+      "cles_etrangeres": [],
+      "index": ["filiale_id", "piste_id", "statut", "numero"],
+      "unicite": ["numero"],
+      "contraintes": [
+        "UNIQUE (filiale_id, numero)",
+        "Numero attribue a la validation, sequentiel sans trou par filiale et par annee via core.compteur_devis (RG-32)",
+        "Montants en bigint FCFA (RGL0-06)"
+      ]
+    }
+  ],
+
+  "conventions": {
+    "structure_dossiers": "app/Modules/{Core,Suivi,Pilotage}/{Models,Services,Policies,Http/{Controllers,Requests,Resources},Events,Listeners,Contracts}. Un module ne reference que Core et lui-meme.",
+    "migrations": "database/migrations/{core,suivi,pilotage}, chargees explicitement par loadMigrationsFrom (RGL0-03). Plages de numerotation reservees : core 000001-000199, suivi 000200-000399, pilotage 000400-000599. Laravel trie par nom de fichier toutes sources confondues : ces plages sont ce qui garantit l'ordre de resolution des cles etrangeres.",
+    "creation_des_schemas": "Chaque schema PostgreSQL est cree par la PREMIERE migration de son propre module (CREATE SCHEMA IF NOT EXISTS), jamais par un script d'init Docker — ADR-L0-08.",
+    "table_migrations": "A qualifier par ingenieur-devops : 'migrations' => ['table' => 'public.migrations'] dans config/database.php. Sans qualification elle est creee avant l'existence du schema core et atterrit dans public par effet de bord du search_path.",
+    "nommage": "Tables, colonnes, routes, messages et code en francais. Table au singulier. snake_case sans accent. FK : <table>_id. Toute table metier porte id, filiale_id, created_by, updated_by, created_at, updated_at — toute derogation est ecrite et motivee dans docs/schema-donnees.md.",
+    "declaration_de_table": "protected $table = 'pilotage.evaluation'; — le schema est toujours explicite dans le modele.",
+    "indexation": "Index systematique sur filiale_id et sur toute cle etrangere. Index partiel des qu'un filtre porte sur un etat (date_fin IS NULL, lu_at IS NULL, statut='en_attente').",
+    "gestion_erreurs": "Exception metier typee levee dans le Service, traduite en code HTTP par un handler unique. L'enveloppe porte 'code' = identifiant de regle du CDC (RG-xx / EF-xx), jamais un code technique.",
+    "logique_metier": "Dans les Services. Jamais dans un controleur, jamais dans un modele, jamais dans une vue. Toute entree passe par un FormRequest, toute sortie par une Resource.",
+    "tracabilite_des_regles": "Toute methode implementant une regle cite son identifiant (EF-5.6, RG-P08) en commentaire au-dessus. Une regle de calcul sans RG documentee ne s'ecrit pas.",
+    "strategie_tests": "Tests unitaires des services de calcul AVANT les controleurs, avec les valeurs de reference figees de docs/tests.md § 1. Tests d'isolation des modules et tests de perimetre : bloquants. assertQueryCount sur tout ecran de liste.",
+    "securite": "Trois filtres cumules dans cet ordre sur chaque requete : module actif (404) -> perimetre filiale (Global Scope) -> role (Policy). Aucun n'est optionnel. Le filtrage cote client n'est jamais une protection (ET-06, ET-P07). withoutGlobalScope interdit hors commande systeme, et alors commente et justifie."
+  },
+
+  "adr": [
+    {
+      "id": "ADR-L0-08",
+      "objet": "Creation des trois schemas PostgreSQL core, suivi, pilotage",
+      "contexte": "search_path vaut core,suivi,pilotage,public (RGL0-02). Les schemas doivent exister avant la premiere migration. Deux produits sont vendus separement : docs/architecture.md pose que 'les schemas absents n'existent tout simplement pas en base'. CA-01 exige que docker compose up puis php artisan migrate reussisse sur un poste vierge.",
+      "option_a": {
+        "nom": "Script d'initialisation Docker (docker-entrypoint-initdb.d/01-schemas.sql)",
+        "avantages": [
+          "Zero migration supplementaire",
+          "Les schemas existent avant meme que Laravel se connecte",
+          "Lisible d'un coup d'oeil dans docker-compose.yml"
+        ],
+        "inconvenients": [
+          "Ne s'execute QUE au premier demarrage d'un volume vide : un runner de CI utilisant un service postgres nu, ou une base PostgreSQL manageee en production, n'a pas le script et migrate echoue",
+          "Cree les trois schemas partout, y compris la ou le module n'est pas vendu : detruit la propriete d'architecture.md",
+          "Le schema de base devient dependant de Docker, donc d'un choix d'hebergement"
+        ]
+      },
+      "option_b": {
+        "nom": "Une migration CREATE SCHEMA IF NOT EXISTS en tete de chaque module",
+        "avantages": [
+          "S'execute partout ou php artisan migrate s'execute : poste, CI, production manageee, RefreshDatabase",
+          "Un schema n'existe que si les migrations de son module sont chargees — la propriete 'CRM seul / Pilocom seul' est tenue par la machine",
+          "Le down() est ecrit et reversible"
+        ],
+        "inconvenients": [
+          "Trois migrations de plus, dont l'ordre depend d'une convention de nommage : une migration mal numerotee casse la resolution des cles etrangeres",
+          "La table migrations doit etre qualifiee explicitement, sans quoi son emplacement depend de l'ordre d'execution",
+          "Le developpeur doit connaitre les plages de numerotation reservees"
+        ]
+      },
+      "decision": "Option B. Chaque schema est cree par la premiere migration de son module : core 2026_09_14_000001, suivi 000200, pilotage 000400. Plages reservees : core 000001-000199, suivi 000200-000399, pilotage 000400-000599.",
+      "justification_besoin": "Deux exigences nommees tranchent, et toutes deux vont dans le meme sens. ET-P06 et le modele de vente exigent qu'une installation Pilocom seul n'embarque pas le schema suivi : l'option A cree les trois partout. CA-01 exige que migrate reussisse hors du chemin nominal Docker : l'option A n'y survit pas. La priorite fiabilite (registre.json) interdit un mecanisme qui ne fonctionne que sur un seul environnement.",
+      "consequences_acceptees": "Les plages de numerotation deviennent une regle de revue : toute migration hors plage est refusee, meme si elle fonctionne localement. ingenieur-devops doit qualifier 'migrations' => ['table' => 'public.migrations'] dans config/database.php et le prouver par une migration a blanc sur base vierge. Un DROP SCHEMA ... CASCADE en down() detruit les donnees du module : le rollback du premier fichier d'un module n'est pas une operation anodine, elle est reservee au developpement.",
+      "_incidence_sur_CONF-02": "Cette decision est neutre vis-a-vis de l'arbitrage d'infrastructure en cours (Docker indisponible, PostgreSQL 18 natif present). Elle le facilite meme : les schemas etant crees par migration et non par un script d'entrypoint Docker, un repli sur une instance PostgreSQL native ne perd aucun mecanisme. Toutes les constructions employees dans modele_donnees — schemas nommes, index uniques partiels, CHECK d'expression reguliere, numeric exact, timestamptz, SELECT ... FOR UPDATE — existent identiquement en PostgreSQL 16 et 18. La specification de schema n'est donc pas un facteur de l'arbitrage CONF-02."
+    },
+    {
+      "id": "ADR-L0-11",
+      "objet": "Derivation de l'equipe d'une piste dans PistePolicy",
+      "contexte": "Le pseudo-code de docs/securite-droits.md lisait $p->equipe_id pour le role responsable_commercial. Cette colonne n'existe ni dans docs/schema-donnees.md ni dans la migration de reference core.piste. En Eloquent, lire un attribut absent renvoie null : la comparaison null === null aurait rendu TOUTE piste visible par TOUT responsable commercial. C'est une faille d'autorisation silencieuse, pas une erreur de compilation.",
+      "option_a": {
+        "nom": "Ajouter une colonne equipe_id denormalisee sur core.piste",
+        "avantages": [
+          "Comparaison en memoire, aucune jointure, aucun risque de N+1",
+          "Le pseudo-code existant devient vrai sans le reecrire",
+          "Filtrage de liste trivial : where equipe_id = ?"
+        ],
+        "inconvenients": [
+          "Duplique une donnee derivable, que le schema interdit explicitement",
+          "Devient fausse des qu'un porteur change d'equipe : il faudrait une mise a jour en cascade sur toutes ses pistes",
+          "Ne sait pas representer une piste relevant de deux equipes via ses co-commerciaux, cas ouvert par EF-7.2",
+          "Une colonne fausse en autorisation ne se voit pas : elle donne acces, elle ne plante pas"
+        ]
+      },
+      "option_b": {
+        "nom": "Deriver l'equipe des intervenants actifs de core.affectation_piste",
+        "avantages": [
+          "Source unique de verite, toujours a jour, alignee sur RG-02 et EF-7.2",
+          "Couvre le co-commercial, que l'option A ignore",
+          "Reutilise la table deja necessaire a estCoCommercial()"
+        ],
+        "inconvenients": [
+          "Une requete par piste si la Policy est appelee naivement en boucle : N+1 sur tout ecran de liste",
+          "Impose deux mecanismes distincts — un scope pour les listes, un chargement anticipe pour la fiche — donc deux choses a ne pas oublier",
+          "Deux index partiels supplementaires a maintenir sur core.affectation_piste"
+        ]
+      },
+      "decision": "Option B. Une piste releve d'une equipe si au moins un de ses intervenants actifs (porteur ou co-commercial) y appartient. Les listes filtrent en base par whereExists dans Piste::scopeVisiblePar(). La fiche unitaire charge affectationsActives.utilisateur:id,equipe_id par anticipation et la Policy evalue en memoire.",
+      "justification_besoin": "ET-06 et ET-P07 exigent un controle d'acces cote serveur sur chaque requete selon le role, la filiale et le perimetre. La priorite securite arbitre avant performance (registre.json). L'option A echange une faille latente contre une economie de jointure : l'echange est refuse. Le cout en performance est borne par ET-03 (ecran courant < 2 s) et neutralise par deux index partiels et le chargement anticipe.",
+      "consequences_acceptees": "Le N+1 est desormais possible : il est donc verrouille par un seuil, pas par la vigilance. seuils_qualite.requetes_max_ecran_liste = 12, verifie par assertQueryCount sur GET /pistes (docs/tests.md § 5). Deux tests de perimetre sont obligatoires : 'un responsable ne voit pas une autre equipe', et 'un responsable voit la piste dont un membre de son equipe est co-commercial sans en etre porteur' — le cas que la version fautive ne couvrait pas. Si un ecran de consolidation groupe depassait le budget ET-P03, on ajoutera une vue materialisee, jamais une colonne denormalisee."
+    },
+    {
+      "id": "ADR-L0-09",
+      "objet": "Forme de core.parametre_filiale — cle/valeur contre colonnes fixes",
+      "contexte": "Treize parametres sont exiges par RG-10, RG-17, RG-25, RG-26, RG-28, RG-31, EF-2.6, EF-4.3, EF-11.2, RG-P07, RG-P13, EF-P6.8 et EF-P7.7. Quatre relevent de pilotage, quatre de suivi, cinq de core. La table vit dans core, partage par deux produits vendus separement.",
+      "option_a": {
+        "nom": "Colonnes fixes, une par parametre",
+        "avantages": [
+          "Typage reel garanti par PostgreSQL, NOT NULL et DEFAULT natifs",
+          "Lecture directe, aucun transtypage applicatif",
+          "Le schema documente lui-meme la liste des parametres"
+        ],
+        "inconvenients": [
+          "Une installation CRM Groupe seul porte dans core quatre colonnes de pilotage qu'elle n'alimente jamais",
+          "Chaque nouveau parametre est une migration ALTER TABLE sur une table lue partout",
+          "La table grossit en largeur a chaque lot, et rien n'empeche qu'elle devienne un fourre-tout"
+        ]
+      },
+      "option_b": {
+        "nom": "Cle/valeur avec liste blanche de cles en CHECK",
+        "avantages": [
+          "Neutre vis-a-vis des modules : une filiale n'instancie que les cles de ses produits actifs",
+          "La liste blanche rend la faute de frappe impossible : une cle inconnue est rejetee en base",
+          "La colonne module permet de semer exactement les cles du produit vendu"
+        ],
+        "inconvenients": [
+          "Typage porte par des CHECK d'expression reguliere, moins expressif qu'un type natif",
+          "Toute lecture passe par un transtypage applicatif, a centraliser dans un seul service sous peine de dispersion",
+          "Ajouter une cle reste une migration (modification du CHECK) : le gain de souplesse est moindre qu'il n'y parait"
+        ]
+      },
+      "decision": "Option B. Cle/valeur, UNIQUE (filiale_id, cle), liste blanche de 13 cles en CHECK, colonne type et colonne module. Lecture centralisee dans un unique service de parametrage.",
+      "justification_besoin": "L'exigence qui tranche est ET-P06 combinee au modele de vente : le module pilotage doit pouvoir etre absent sans laisser de trace dans core. L'option A viole cette neutralite de facon structurelle. La liste blanche restitue la fiabilite que l'EAV brut perd : RG-31 sans seuil serait une validation jamais declenchee, et c'est exactement ce silence que le CHECK interdit.",
+      "consequences_acceptees": "Ajouter une cle impose une migration de modification du CHECK : c'est voulu, un parametre non prevu ne doit pas apparaitre par accident. Le transtypage vit dans un seul service ; tout acces direct a la colonne valeur depuis un controleur est un defaut de revue. Les deux seuils de RG-31 n'ont pas de defaut : en leur absence ControleRemise leve une exception metier, il ne suppose aucun seuil."
+    },
+    {
+      "id": "ADR-L0-10",
+      "objet": "Mecanisme de numerotation sequentielle des devis",
+      "contexte": "RG-32 exige un numero unique, sequentiel par filiale et par annee, SANS TROU, attribue a la validation. docs/tests.md § 1 impose de le prouver sous 50 validations concurrentes. docs/calculs.md § 11 cite 'une table de compteurs' qui n'etait definie nulle part.",
+      "option_a": {
+        "nom": "SEQUENCE PostgreSQL par filiale et par annee",
+        "avantages": [
+          "Aucune contention : nextval ne verrouille pas",
+          "Mecanisme natif, aucun code a ecrire",
+          "Performance constante quel que soit le nombre de validations simultanees"
+        ],
+        "inconvenients": [
+          "Une sequence n'est pas transactionnelle : un ROLLBACK consomme la valeur et laisse un trou definitif",
+          "Il faudrait creer et detruire dynamiquement une sequence par filiale et par annee, en DDL, depuis du code applicatif",
+          "Le trou est invisible jusqu'au controle fiscal"
+        ]
+      },
+      "option_b": {
+        "nom": "Table de compteurs core.compteur_devis avec SELECT ... FOR UPDATE",
+        "avantages": [
+          "Transactionnel de bout en bout : un ROLLBACK rend le numero, aucun trou possible",
+          "Le verrou porte sur une seule ligne (filiale, annee) : il ne serialise que les validations concurrentes de cette filiale et de cette annee",
+          "Une seule table, aucune DDL dynamique"
+        ],
+        "inconvenients": [
+          "Point de contention : deux validations simultanees d'une meme filiale s'attendent",
+          "Exige que l'allocation et l'ecriture de devis.numero soient dans la MEME transaction — une erreur d'implementation reintroduit le trou",
+          "Un verrou tenu trop longtemps sur une transaction lente bloque toute la filiale"
+        ]
+      },
+      "decision": "Option B. core.compteur_devis (filiale_id, annee, dernier_numero), UNIQUE (filiale_id, annee), allocation sous SELECT ... FOR UPDATE dans la transaction qui ecrit devis.numero.",
+      "justification_besoin": "RG-32 nomme l'exigence : sequence sans trou. C'est une exigence de conformite, pas de performance. L'option A ne peut pas la tenir, quel qu'en soit le cout de contention. La priorite fiabilite passe avant performance (registre.json).",
+      "consequences_acceptees": "La validation d'un devis devient un point de serialisation par filiale et par annee. La transaction de numerotation doit rester courte : generation du PDF et envoi d'e-mail se font HORS de cette transaction, apres commit. Le test de 50 validations concurrentes de docs/tests.md § 1 est la preuve exigee, pas une option. Derogation assumee aux conventions : cette table n'a ni created_by, ni updated_by, ni trait de cloisonnement — elle est lue par un service systeme sous verrou, hors contexte utilisateur."
+    },
+    {
+      "id": "ADR-L0-12",
+      "objet": "Version de Pest a installer face au PHPUnit 12 deja present",
+      "contexte": "CA-07 exige la presence de pestphp/pest. Le depot a phpunit/phpunit 12.5.35 installe et contraint en ^12.5.12 dans composer.json, sur PHP 8.5.9 et Laravel 13.31.0. Le cas_limite de SPEC-L0 nomme le risque : 'Pest incompatible avec PHPUnit 12 deja installe'.",
+      "option_a": {
+        "nom": "pestphp/pest ^5.2 (derniere version)",
+        "avantages": [
+          "Version la plus recente, support le plus long",
+          "pest-plugin-laravel 5.0.1 cible explicitement Laravel ^13.23, donc le 13.31 installe"
+        ],
+        "inconvenients": [
+          "Exige phpunit ^13.3 : impose de relever la contrainte ^12.5.12 de composer.json, fichier qui appartient a dev-backend",
+          "Entraine nunomaduro/collision et la configuration phpunit.xml dans la montee",
+          "Une montee majeure de framework de test au lot de fondation ajoute un risque a un lot qui doit en retirer"
+        ]
+      },
+      "option_b": {
+        "nom": "pestphp/pest ^4.7.8 + pest-plugin-laravel ^4.1",
+        "avantages": [
+          "Exige phpunit ^12.5.33 : satisfait par le 12.5.35 deja installe, aucune montee",
+          "pest-plugin-laravel ^4.1 accepte Laravel ^13.0 et PHP ^8.3, donc l'existant",
+          "CA-07 est satisfait sans toucher a la contrainte phpunit de composer.json"
+        ],
+        "inconvenients": [
+          "Branche n-1 : une montee vers Pest 5 sera a faire, et elle sera d'autant plus lourde que la suite de tests aura grossi",
+          "Les nouveautes de Pest 5 ne sont pas disponibles",
+          "Cree une dette de version datee des le lot de fondation"
+        ]
+      },
+      "decision": "Option B. pestphp/pest ^4.7.8 et pestphp/pest-plugin-laravel ^4.1. Larastan ^3.12 en parallele, qui accepte illuminate ^13 et php ^8.2 sans contrainte croisee.",
+      "justification_besoin": "L'exigence qui tranche est CA-05 : pint --test, phpstan analyse et la suite de tests doivent sortir en code 0 a la fin de L0. Une montee majeure de PHPUnit dans le lot de fondation met ce critere en peril pour un benefice nul — CA-07 demande la presence de Pest, pas sa derniere version. La priorite delai arbitre a competence egale.",
+      "consequences_acceptees": "Dette de version assumee et datee : montee vers Pest 5 / PHPUnit 13 a planifier en L8, avant mise en production, quand la suite de tests sera stabilisee. Les contraintes ci-dessus sont lues dans les metadonnees packagist du 14/09/2026 : elles n'ont pas ete executees ici. Si composer refuse la resolution, dev-backend remonte au coordinateur au lieu d'assouplir une contrainte de son propre chef."
+    }
+  ],
+
+  "contraintes_perf": {
+    "_source": "Exigences techniques nommees des deux cahiers des charges. Aucune n'a ete mesuree dans ce lot : ce sont des budgets a tenir, pas des constats.",
+    "budget_reponse_api_ms": 500,
+    "_budget_reponse_api_ms": "Part serveur du budget ET-03 (affichage d'un ecran courant en moins de 2 s). Derive, non mesure.",
+    "budget_agregats_ms": 2000,
+    "_budget_agregats_ms": "Part serveur du budget ET-P03 (cascade et tableau de bord de pilotage en moins de 3 s pour une filiale de 500 pistes actives). Derive, non mesure.",
+    "budget_consolidation_groupe_ms": 3500,
+    "_budget_consolidation_groupe_ms": "Part serveur du budget ET-P03 (consolidation groupe de 10 filiales en moins de 5 s) et ET-03 (tableau de bord consolide en moins de 5 s).",
+    "budget_recalcul_probabilite_ms": 1000,
+    "_budget_recalcul_probabilite_ms": "ET-P02 : recalcul de la probabilite d'une piste et de sa repercussion sur les totaux en moins d'une seconde apres validation d'une evaluation.",
+    "budget_pdf_devis_ms": 5000,
+    "_budget_pdf_devis_ms": "ET-12 : PDF d'un devis de 50 lignes en moins de 5 s. Genere hors de la transaction de numerotation (ADR-L0-10).",
+    "volume_attendu": "200 utilisateurs simultanes (ET-03) · 500 pistes actives par filiale (ET-P03) · 10 filiales en consolidation groupe (ET-P03) · 50 validations de devis concurrentes (docs/tests.md § 1)",
+    "disponibilite_cible": "99,5 % en heures ouvrees, maintenance planifiee hors heures ouvrees (ET-04)",
+    "taille_fichier_max_mo": 10,
+    "_taille_fichier_max_mo": "ET-09 : 10 Mo par fichier, stockage hors du repertoire public, URL signee a duree limitee."
+  },
+
+  "dette_assumee": [
+    {
+      "objet": "Aucune purge ni anonymisation des donnees nominatives de core",
+      "raison": "ET-P10 (historisation sans purge) prime sur ET-08 (loi ivoirienne n. 2013-450). Arbitrage utilisateur ADR-L0-03, RGL0-07.",
+      "risque": "Non-conformite potentielle aux durees de conservation de la loi n. 2013-450 et aux legislations des pays des filiales.",
+      "revoir_si": "Avant la mise en production — lot L8, imperatif."
+    },
+    {
+      "objet": "Aucune regle de conversion multi-devise cablee",
+      "raison": "Mono-devise XOF en v1, toutes les filiales sont en zone UEMOA. ADR-L0-06, RGL0-08. core.taux_change est specifiee pour conformite mais aucun service ne la lit.",
+      "risque": "EF-2.7, RG-20 et EF-P8.4 ne sont pas satisfaites : une consolidation groupe multi-devise n'est pas possible.",
+      "revoir_si": "Entree d'une filiale hors zone UEMOA, ou devise_consolidation du groupe differente de XOF."
+    },
+    {
+      "objet": "Pest 4 / PHPUnit 12 au lieu de Pest 5 / PHPUnit 13",
+      "raison": "ADR-L0-12 : eviter une montee majeure du framework de test dans le lot de fondation, qui mettrait CA-05 en peril.",
+      "risque": "Montee d'autant plus lourde que la suite de tests aura grossi.",
+      "revoir_si": "Lot L8, avant mise en production, suite de tests stabilisee."
+    },
+    {
+      "objet": "Seuils de complexite cyclomatique, de longueur de fonction et d'imbrication non verifies par une commande",
+      "raison": "Larastan verifie le typage, pas la complexite. Les faire respecter exige phpmd ou une extension phpstan, donc une dependance absente de la pile de CLAUDE.md — que CLAUDE.md interdit d'installer sans validation.",
+      "risque": "Trois des six seuils de seuils_qualite restent declaratifs, donc non tenus. Contradiction directe avec US-04 et CA-05, qui exigent une CI qui echoue au franchissement d'un seuil.",
+      "revoir_si": "Des le lot L1 — arbitrage a demander au coordinateur : installer phpmd/phpmd ^2.15 en require-dev avec un ruleset fixant complexite 10, longueur 50, imbrication 3. Tant que l'arbitrage n'est pas rendu, ces trois seuils sont des regles de revue humaine, et je le dis plutot que de faire semblant."
+    },
+    {
+      "objet": "EF-13.6 (preferences de notification par utilisateur) sans support de donnees",
+      "raison": "Aucun des huit objets valides ne les porte. Aucune table n'a ete inventee : reserve R-01 de docs/schema-donnees.md.",
+      "risque": "EF-13.6 ne peut pas etre implementee en l'etat.",
+      "revoir_si": "Avant le lot L7 — arbitrage MOA : creer core.preference_notification, ou declarer EF-13.6 hors v1."
+    }
+  ]
+}

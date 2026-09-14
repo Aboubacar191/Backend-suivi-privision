@@ -1,0 +1,83 @@
+# Architecture
+
+## Principe
+
+Un seul projet Laravel, une seule base PostgreSQL, trois modules isolés. Le module
+`core` est le propriétaire du dictionnaire de données : `suivi` et `pilotage` le
+référencent, jamais l'inverse, et jamais l'un l'autre.
+
+```
+                 ┌────────────────────────┐
+    suivi  ──────►         core           ◄────── pilotage
+   (CRM)   events│  filiale, tiers, piste │events   (Pilocom)
+                 │  activite, devis, user │
+                 └────────────────────────┘
+```
+
+## Schémas PostgreSQL
+
+Un schéma par module : `core`, `suivi`, `pilotage`. Installer un produit revient à
+exécuter les migrations de `core` plus celles de son module. Les schémas absents
+n'existent tout simplement pas en base.
+
+```php
+// config/database.php — connexion pgsql
+'search_path' => 'core,suivi,pilotage,public',
+```
+
+Chaque modèle déclare son schéma : `protected $table = 'pilotage.evaluation';`
+
+## Activation des modules
+
+Table `core.module_filiale` : `filiale_id`, `module` (`suivi`|`pilotage`), `actif`.
+
+```php
+Module::actif('pilotage', $filialeId)  // bool, mis en cache 5 min
+```
+
+Les routes d'un module inactif renvoient **404**, jamais 403 : le module n'existe
+pas pour cette filiale.
+
+## Communication par événements
+
+`core` publie, les modules écoutent. Un écouteur ne bloque jamais l'action
+d'origine : s'il échoue, il est rejoué via la file `default`.
+
+| Événement (`core`) | Charge utile | Écouteur `pilotage` | Effet |
+|---|---|---|---|
+| `PisteQualifiee` | piste_id, filiale_id, date | `OuvrirEntreePipeline` | crée une entrée en attente de barème (`RG-P03`) |
+| `ActiviteEnregistree` | activite_id, piste_id, type_id, date | `EvaluerRdvQualifie` | marque le RDV qualifié (`RG-P12`), propose une évaluation |
+| `DevisEmis` | devis_id, piste_id, montant_ht, date | `MajValeurPiste` | remplace le montant estimé (`RG-P11`), ouvre le comptage RDV |
+| `DevisAccepte` | devis_id, piste_id, montant_ht, date | `EnregistrerCaSigne` | probabilité à 100 %, CA signé au mois d'acceptation (`RG-P15`) |
+| `PistePerdue` / `PisteAbandonnee` | piste_id, motif_id | `SortirDuPipeline` | probabilité à 0 %, sortie de la prévision (`RG-P09`) |
+| `SpectreMisAJour` (émis par `suivi`) | piste_id, couverture | `MajCritereSpectre` | recalcule la valeur proposée du critère (`RG-P06`) |
+
+`pilotage` n'émet aucun événement : il **expose** des valeurs lues par le front.
+
+## Contrats (interfaces)
+
+Quand un module a besoin d'une capacité qu'un autre fournit, il déclare une
+interface dans `Core/Contracts` et le conteneur injecte l'implémentation
+disponible.
+
+```php
+interface FournisseurCouvertureDecisionnelle {
+    public function pourPiste(int $pisteId): ?float;  // 0..1, null si indisponible
+}
+```
+
+- `suivi` installé → `SpectreDecisionProvider` (calcul réel)
+- `suivi` absent → `CouvertureIndisponible` (renvoie `null`, le critère est saisi
+  manuellement)
+
+Même schéma pour `FournisseurActivites` et `FournisseurOffres` : implémentation
+complète côté `suivi`, saisie simplifiée côté `pilotage` en mode autonome
+(`EF-P1.5`, `EF-P1.6`). Les deux écrivent dans **les mêmes tables `core`**.
+
+## Modes de déploiement
+
+| Config | Migrations | Écrans simplifiés Pilocom |
+|---|---|---|
+| CRM seul | `core` + `suivi` | sans objet |
+| Pilocom seul | `core` + `pilotage` | actifs |
+| Les deux | `core` + `suivi` + `pilotage` | désactivés (`EF-P1.7`) |

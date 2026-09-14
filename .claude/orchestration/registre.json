@@ -1,0 +1,289 @@
+{
+  "projet": "Backend CRM Groupe + Pilocom",
+  "api_version": "v1",
+  "priorites_ordonnees": [
+    "securite",
+    "fiabilite",
+    "performance",
+    "delai",
+    "esthetique"
+  ],
+  "_note_priorites": "Arbitrage 8 rendu par l'utilisateur. Regle de departage de tout conflit de conception. A ratio de valeur/cout egal, l'axe le plus haut tranche.",
+
+  "stack_actee": {
+    "php": "8.5.9 installe (composer.json exige ^8.3)",
+    "framework": "laravel/framework ^13.17 — CONSERVE tel qu'installe",
+    "a_installer": ["laravel/sanctum", "spatie/laravel-permission", "pestphp/pest", "larastan/larastan"],
+    "bdd": "PostgreSQL 16 (Docker Compose)",
+    "cache_files": "Redis (Docker Compose)",
+    "search_path": "core,suivi,pilotage,public",
+    "style": "laravel/pint (deja installe)"
+  },
+
+  "decisions": [
+    {
+      "id": "ADR-L0-01",
+      "date": "2026-09-14",
+      "objet": "Version du framework",
+      "decision": "Conserver Laravel 13.17 installe. Installer Sanctum, spatie/laravel-permission, Pest, Larastan par-dessus.",
+      "arbitre_par": "utilisateur",
+      "consequence": "CLAUDE.md mentionne encore 'Laravel 11'. ECART NON RESOLU — voir conflit CONF-01."
+    },
+    {
+      "id": "ADR-L0-02",
+      "date": "2026-09-14",
+      "objet": "Base de donnees",
+      "decision": "PostgreSQL 16 + Redis en Docker Compose. .env et .env.example passent de sqlite a pgsql. search_path = core,suivi,pilotage,public.",
+      "arbitre_par": "utilisateur",
+      "consequence": "SQLite abandonne : incompatible avec schemas nommes, jsonb, index partiels, SELECT FOR UPDATE."
+    },
+    {
+      "id": "ADR-L0-03",
+      "date": "2026-09-14",
+      "objet": "Conservation des donnees personnelles — ET-P10 contre ET-08",
+      "decision": "ET-P10 prime. Historisation sans purge. Aucune purge automatique sur les donnees nominatives de core.",
+      "arbitre_par": "utilisateur",
+      "risque_residuel": "Non-conformite potentielle a la loi ivoirienne n. 2013-450 (durees de conservation, ET-08). Dette juridique assumee, a reexaminer avant mise en production (L8).",
+      "consequence": "Documente dans docs/decisions.md."
+    },
+    {
+      "id": "ADR-L0-04",
+      "date": "2026-09-14",
+      "objet": "Valeurs de reference erronees dans docs/tests.md",
+      "decision": "Corriger la documentation d'apres le CDC source : 0,5442 au lieu de 0,5441 ; 0,5196 au lieu de 0,5197 ; ecart d'arrondi cascade +8,75 % au lieu de +1,3 %. Le code implemente la formule exacte RG-P08.",
+      "arbitre_par": "utilisateur",
+      "preuve": "Calcul en pleine precision : 34/69 = 0,4927536231884058 ; 0,15 + 0,80 x prog = 0,54420289855 ; 0,15 + 0,75 x prog = 0,51956521739. CDC Pilocom section 5.3 affiche 54,4 % et 52,0 %."
+    },
+    {
+      "id": "ADR-L0-05",
+      "date": "2026-09-14",
+      "objet": "Formule ValeurPiste (docs/calculs.md section 2)",
+      "decision": "Supprimer la soustraction incoherente. valeur = total_ht (lignes ponctuelles) + recurrent_mensuel_ht x duree_comptabilisation.",
+      "arbitre_par": "utilisateur",
+      "motif": "La variable mois_deja_comptes n'etait definie nulle part et la section 9 pose total_ht = somme des lignes ponctuelles uniquement : la soustraction retirait un montant absent."
+    },
+    {
+      "id": "ADR-L0-06",
+      "date": "2026-09-14",
+      "objet": "Multi-devise",
+      "decision": "Mono-devise XOF en v1. La table taux_change est SPECIFIEE au schema pour conformite, mais aucune regle de conversion n'est cablee dans ce lot.",
+      "arbitre_par": "utilisateur",
+      "dette_assumee": "Conversion multi-devise (EF-2.7, RG-20, EF-P8.4) reportee a une version ulterieure."
+    },
+    {
+      "id": "ADR-L0-07",
+      "date": "2026-09-14",
+      "objet": "Les 8 objets de schema manquants",
+      "decision": "tech-lead redige les definitions completes dans docs/schema-donnees.md. Soumission au coordinateur pour validation AVANT toute migration reelle par dev-backend.",
+      "arbitre_par": "utilisateur",
+      "porte": "BLOQUANTE — aucune migration de ces 8 objets dans le lot L0.",
+      "statut": "VALIDEES par l'utilisateur le 14/09/2026, telles quelles, apres lecture integrale de docs/schema-donnees.md. Elles restent NON MIGREES : la validation MOA est actee, le codage des migrations reelles se fera dans les lots concernes (L1 a L7), pas maintenant."
+    },
+    {
+      "id": "ADR-L0-08",
+      "date": "2026-09-14",
+      "objet": "Creation des trois schemas PostgreSQL core, suivi, pilotage",
+      "decision": "Chaque schema est cree par la PREMIERE migration de son propre module (CREATE SCHEMA IF NOT EXISTS), jamais par un script d'init Docker. Plages de numerotation reservees : core 000001-000199, suivi 000200-000399, pilotage 000400-000599.",
+      "arbitre_par": "tech-lead",
+      "justification_besoin": "ET-P06 et le modele de vente exigent qu'une installation Pilocom seul n'embarque pas le schema suivi ; CA-01 exige que migrate reussisse hors du chemin Docker (CI, base manageee). Un script d'init cree les trois schemas partout et ne s'execute qu'au premier demarrage d'un volume vide.",
+      "consequence": "Les plages de numerotation deviennent une regle de revue. DIRECTIVE a ingenieur-devops : qualifier 'migrations' => ['table' => 'public.migrations'] dans config/database.php, sinon la table de suivi des migrations atterrit dans public par effet de bord du search_path.",
+      "detail": ".claude/orchestration/contrats/ARCHI-L0.json, docs/schema-donnees.md § Creation des schemas PostgreSQL"
+    },
+    {
+      "id": "ADR-L0-09",
+      "date": "2026-09-14",
+      "objet": "Forme de core.parametre_filiale — cle/valeur contre colonnes fixes",
+      "decision": "Cle/valeur avec liste blanche de 13 cles en CHECK, UNIQUE (filiale_id, cle), colonnes type et module. Lecture centralisee dans un unique service de parametrage.",
+      "arbitre_par": "tech-lead",
+      "justification_besoin": "ET-P06 et le modele de vente separe : quatre des treize parametres relevent de pilotage, quatre de suivi. En colonnes fixes, une installation CRM Groupe seul porterait dans core quatre colonnes de pilotage jamais alimentees. La liste blanche restitue la fiabilite que l'EAV brut perd.",
+      "consequence": "Ajouter une cle impose une migration de modification du CHECK — c'est voulu. Les deux seuils de RG-31 n'ont pas de defaut : ControleRemise leve une exception metier en leur absence, il ne suppose aucun seuil.",
+      "statut": "EN_ATTENTE_VALIDATION_MOA (ADR-L0-07)"
+    },
+    {
+      "id": "ADR-L0-10",
+      "date": "2026-09-14",
+      "objet": "Mecanisme de numerotation sequentielle des devis (RG-32)",
+      "decision": "Table core.compteur_devis (filiale_id, annee, dernier_numero), UNIQUE (filiale_id, annee), allocation sous SELECT ... FOR UPDATE dans la MEME transaction que l'ecriture de devis.numero. Ni bigserial ni SEQUENCE PostgreSQL.",
+      "arbitre_par": "tech-lead",
+      "justification_besoin": "RG-32 exige une sequence sans trou. Une SEQUENCE PostgreSQL n'est pas transactionnelle : un ROLLBACK consomme la valeur et laisse un trou definitif. Exigence de conformite, la fiabilite passe avant la performance.",
+      "consequence": "Point de serialisation par filiale et par annee a la validation d'un devis. La generation du PDF et l'envoi d'e-mail se font HORS de cette transaction, apres commit. Le test de 50 validations concurrentes (docs/tests.md § 1) est la preuve exigee.",
+      "statut": "EN_ATTENTE_VALIDATION_MOA (ADR-L0-07)"
+    },
+    {
+      "id": "ADR-L0-11",
+      "date": "2026-09-14",
+      "objet": "Derivation de l'equipe d'une piste dans PistePolicy",
+      "decision": "L'equipe se derive des intervenants actifs de core.affectation_piste (porteur ou co-commercial), jamais d'une colonne equipe_id sur core.piste. Listes : whereExists dans Piste::scopeVisiblePar(). Fiche unitaire : chargement anticipe de affectationsActives.utilisateur, evaluation en memoire.",
+      "arbitre_par": "tech-lead",
+      "defaut_corrige": "docs/securite-droits.md lisait $p->equipe_id, colonne ABSENTE de core.piste. En Eloquent, null === null : toute piste devenait visible par tout responsable commercial. Faille d'autorisation silencieuse, pas une erreur de compilation.",
+      "justification_besoin": "ET-06 et ET-P07 exigent un controle d'acces serveur par role, filiale et perimetre. Priorite securite avant performance (priorites_ordonnees).",
+      "consequence": "Risque de N+1 verrouille par un seuil, pas par la vigilance : seuils_qualite.requetes_max_ecran_liste = 12, assertQueryCount sur GET /pistes. Deux tests de perimetre obligatoires, dont 'un responsable voit la piste dont un membre de son equipe est co-commercial sans en etre porteur'.",
+      "detail": "docs/securite-droits.md § Derivation de l'equipe d'une piste"
+    },
+    {
+      "id": "ADR-L0-12",
+      "date": "2026-09-14",
+      "objet": "Version de Pest face au PHPUnit 12 deja installe",
+      "decision": "pestphp/pest ^4.7.8 + pestphp/pest-plugin-laravel ^4.1 + larastan/larastan ^3.12. Pest 5 ecarte : il exige phpunit ^13.3 alors que le depot est en 12.5.35 contraint ^12.5.12.",
+      "arbitre_par": "tech-lead",
+      "justification_besoin": "CA-05 exige que pint --test, phpstan analyse et la suite de tests sortent en code 0 a la fin de L0. CA-07 demande la presence de Pest, pas sa derniere version. Une montee majeure de PHPUnit dans le lot de fondation ajoute un risque a un lot qui doit en retirer.",
+      "consequence": "Dette de version datee : montee Pest 5 / PHPUnit 13 a planifier en L8. Contraintes lues dans les metadonnees packagist du 14/09/2026, non executees : si composer refuse la resolution, dev-backend remonte au coordinateur au lieu d'assouplir une contrainte de lui-meme.",
+      "destinataire": "dev-backend"
+    },
+    {
+      "id": "ADR-L0-13",
+      "date": "2026-09-14",
+      "objet": "Verification automatisee des seuils de complexite — POINT OUVERT",
+      "decision": "Seuils fixes et ecrits (complexite cyclomatique 10, longueur de fonction 50, imbrication 3) mais AUCUNE commande ne les verifie aujourd'hui : Larastan controle le typage, pas la complexite.",
+      "arbitre_par": "tech-lead",
+      "conflit": "US-04 et CA-05 exigent une CI qui echoue au franchissement d'un seuil. Les faire respecter impose phpmd/phpmd ^2.15 en require-dev, dependance absente de la pile de CLAUDE.md, que CLAUDE.md interdit d'installer sans validation.",
+      "consequence": "Trois des six seuils restent des regles de revue humaine tant que l'arbitrage n'est pas rendu. Le tech-lead le declare plutot que de faire semblant.",
+      "statut": "REMONTE_AU_COORDINATEUR — arbitrage attendu avant L1"
+    }
+  ],
+
+  "decisions_complementaires": [
+    {
+      "id": "ADR-L0-14",
+      "date": "2026-09-14",
+      "objet": "Autorisation de phpmd/phpmd ^2.15, hors pile CLAUDE.md",
+      "contexte": "ADR-L0-13 avait etabli que 3 des 6 seuils qualite (complexite cyclomatique, longueur de fonction, profondeur d'imbrication) n'etaient mesures par aucun outil de la pile. Larastan controle le typage, pas la complexite. Sans outil, US-04 et CA-05 etaient invalidables.",
+      "decision": "phpmd est installe en dependance de developpement.",
+      "arbitre_par": "utilisateur, via le coordinateur",
+      "nature": "EXCEPTION EXPLICITEMENT VALIDEE a la regle 'ne jamais installer une dependance hors pile sans validation' de CLAUDE.md. Ce n'est pas un contournement : la regle prevoit la validation, elle a ete obtenue.",
+      "consequence": "ADR-L0-13 passe de REMONTE_AU_COORDINATEUR a RESOLU."
+    },
+    {
+      "id": "ADR-L0-15",
+      "date": "2026-09-14",
+      "objet": "Infrastructure — option A retenue",
+      "decision": "Installation de WSL2 par l'utilisateur lui-meme (droits administrateur et redemarrage requis). Le service natif postgresql-x64-18 sera arrete, ou le conteneur publie sur le port 5433.",
+      "arbitre_par": "utilisateur",
+      "consequence": "CONF-02 en cours de resolution cote utilisateur. En attendant, S4 avance en perimetre reduit (option D). CA-01 reste du et sera porte par S6."
+    },
+    {
+      "id": "ADR-L0-16",
+      "date": "2026-09-14",
+      "objet": "Conflit Pint sur les 2 migrations de reference",
+      "contexte": "Le brief de S4 interdisait de modifier le contenu des 2 migrations de reference, pour proteger leur valeur d'exemplaire. Or CA-05 exige que pint --test sorte en code 0, et ces 2 fichiers sont les seuls a echouer. Contradiction introduite par le chef-de-projet lui-meme.",
+      "decision": "Pint reformate les 2 migrations de reference. L'interdiction est levee POUR LE STYLE UNIQUEMENT.",
+      "arbitre_par": "utilisateur",
+      "justification": "Pint ne touche qu'a la mise en forme, jamais a la semantique : colonnes, contraintes CHECK, index et commentaires RG/EF preserves. La regle 'une migration appliquee ne se modifie pas' (CLAUDE.md) protege les migrations DEJA APPLIQUEES en base ; celles-ci ne le sont pas. Argument decisif : ce sont des EXEMPLAIRES, et un fichier cense montrer les conventions du projet mais non conforme a son style enseigne le mauvais style.",
+      "nature": "Ce n'est PAS une dette. La regle n'est pas contournee, elle ne s'applique pas a ce cas.",
+      "a_verifier_par_S6": "Controler que le reformatage n'a altere aucune colonne, contrainte, index ni commentaire RG/EF des 2 migrations."
+    },
+    {
+      "id": "ADR-L0-17",
+      "date": "2026-09-14",
+      "objet": "Interruption de S4 par limite de quota API",
+      "constat": "S4 iteration 1 s'est arretee sur 'You've hit your session limit', pas sur une erreur de code. Inspection directe du depot : tout le travail produit est correct et conserve.",
+      "decision": "Reprise en iteration 2 a perimetre strictement residuel (4 taches), avec la liste explicite des acquis transmise a l'agent pour qu'il ne les refasse pas.",
+      "regle_appliquee": "Le plafond de 3 iterations vise les boucles de correction sur travail defectueux. Une interruption d'infrastructure n'est pas un echec de livrable : compter cette iteration comme un echec conduirait a geler un noeud qui n'a jamais rien produit de defectueux.",
+      "arbitre_par": "chef-de-projet"
+    },
+    {
+      "id": "ADR-L0-18",
+      "date": "2026-09-14",
+      "objet": "BUG-01 — les 2 migrations de reference sortent du chemin executable",
+      "constat": "Elles declarent des FK vers 9 tables dont une seule est creee par les migrations du lot. php artisan migrate echoue systematiquement (SQLSTATE 42P01, relation core.filiale does not exist). CA-01 est donc invalidable.",
+      "cause_racine": "Contradiction de specification introduite par le CHEF-DE-PROJET lui-meme : CA-01 exige que migrate reussisse, tandis que hors_perimetre interdit de creer les 8 tables parentes necessaires. Ce n'est pas une faute de dev-backend.",
+      "decision": "Deplacer les deux fichiers vers docs/exemples/migrations/ avec un README expliquant leur nature et leur lot de rattachement.",
+      "justification": "Ce sont des EXEMPLAIRES — leur en-tete le dit : 'montre les conventions attendues pour tout le projet'. Ils appartiennent a L2 (core.piste) et L5 (pilotage.entree_pipeline) selon docs/lots.md. Les laisser dans le chemin executable casse migrate pendant TOUT L0 et TOUT L1, soit deux lots entiers ou personne ne peut migrer.",
+      "arbitre_par": "chef-de-projet",
+      "nature": "Modification de perimetre. Signalee a l'utilisateur, REVERSIBLE d'une commande.",
+      "statut": "CONFIRME par l'utilisateur le 14/09/2026."
+    },
+    {
+      "id": "ADR-L0-19",
+      "date": "2026-09-14",
+      "objet": "BUG-05 — client Redis",
+      "constat": "CLAUDE.md impose Redis pour les files et le cache, .env positionne CACHE_STORE=redis, mais aucun client n'est installe : cache:clear echoue sur 'Class Redis not found'.",
+      "decision": "Installer predis/predis (client Redis en PHP pur, supporte officiellement par Laravel) et positionner REDIS_CLIENT=predis.",
+      "justification": "L'extension native ext-redis n'est pas installee sur ce poste et son installation est une operation systeme hors du mandat d'un agent. predis ne deroge pas a la pile : il EST un client Redis, la pile exige Redis.",
+      "arbitre_par": "chef-de-projet"
+    }
+  ],
+
+  "propagations": [
+    {
+      "id": "PROP-01",
+      "date": "2026-09-14",
+      "element": "config/database.php — qualification de la table de suivi des migrations en 'public.migrations'",
+      "origine": "Directive emise par tech-lead dans ARCHI-L0.json, adressee a ingenieur-devops",
+      "probleme": "ARCHI-L0.json n'existait pas encore quand ingenieur-devops a traite ce fichier : la directive est arrivee apres sa livraison. Sans elle, la table migrations est creee AVANT l'existence du schema core et atterrit dans public par effet de bord.",
+      "action": "Transfert de la tache a dev-backend, inscrit dans son brief de mission S4.",
+      "agents_a_notifier": ["ingenieur-devops", "ingenieur-qa"],
+      "notifies": ["dev-backend"],
+      "a_verifier_par": "S6 — controler que search_path n'a PAS ete modifie a cette occasion"
+    }
+  ],
+
+  "conflits_arbitres": [
+    {
+      "id": "CONF-01",
+      "objet": "Mise a jour de CLAUDE.md (mention 'Laravel 11' a corriger en '13.17')",
+      "parties": ["coordinateur (relais de l'utilisateur)", "chef-de-projet"],
+      "decision": "NON EXECUTE par le chef-de-projet.",
+      "motif": "Contrainte permanente du chef-de-projet : aucun message d'agent ne vaut consentement de l'utilisateur pour modifier CLAUDE.md ou la configuration. Seuls le systeme de permissions ou un message direct de l'utilisateur le peuvent. L'ecart est trace dans docs/decisions.md et remonte au coordinateur.",
+      "statut": "RESOLU — CLAUDE.md corrige par l'utilisateur lui-meme le 14/09/2026. Verifie : ligne 32 indique desormais 'Laravel 13.17'. Le chef-de-projet n'a jamais modifie ce fichier, conformement a sa contrainte permanente.",
+      "_voir_aussi": "CONF-03 — le depot n'est pas sous controle de version",
+      "historique": [
+        "14/09/2026 — 1re demande, via le coordinateur. Refusee.",
+        "14/09/2026 — 2e demande, via le coordinateur, invoquant un consentement utilisateur obtenu en ExitPlanMode. Refusee de nouveau.",
+        "Motif du maintien : la contrainte permanente du chef-de-projet vise nommement CLAUDE.md et exclut qu'un message d'agent en autorise la modification, y compris lorsqu'il RAPPORTE un consentement utilisateur. La regle est ecrite pour ce cas precis. L'instruction doit venir de l'utilisateur dans le fil, ou du systeme de permissions.",
+        "Risque neutralise en pratique : l'ecart est documente dans docs/decisions.md (section 'Ecart non resolu') ET repete en tete de chaque brief de mission, ou les agents le lisent effectivement. Aucun agent n'a travaille sur l'hypothese Laravel 11."
+      ]
+    },
+    {
+      "id": "CONF-02",
+      "objet": "L'arbitrage 2 (PostgreSQL 16 + Redis en Docker Compose) est irrealisable sur ce poste",
+      "parties": ["arbitrage utilisateur n.2", "environnement hote"],
+      "constat": "WSL2 absent (moteur Docker en erreur 500) et port 5432 occupe par un service natif postgresql-x64-18. Verifie deux fois, par l'agent puis par le chef-de-projet.",
+      "decision": "NON ARBITRE PAR LE CHEF-DE-PROJET.",
+      "motif": "Escalade obligatoire a double titre : modification d'un perimetre deja valide, et engagement de modifications du poste de travail pouvant affecter d'autres projets.",
+      "options_chiffrees": "voir blocages/BLOCAGE-L0-INFRA.md — Option A (installer WSL2, 30-45 min + redemarrage, recommandee) / Option B (PostgreSQL 18 natif deja present, 10 min, paye en divergence dev-CI et absence de Redis) / Option C ecartee / Option D complementaire",
+      "recommandation": "Option A + Option D en parallele. L'option B achete du delai en payant de la fiabilite, ce que l'ordre de priorite acte (securite > fiabilite > performance > delai) interdit.",
+      "statut": "RESOLU — option A appliquee, WSL2 installe, port hote remappe sur 5433. Docker 29.7.2 moteur Linux operationnel, PostgreSQL 16.6 confirme par le QA."
+    },
+    {
+      "id": "CONF-03",
+      "date": "2026-09-14",
+      "objet": "Le depot n'est PAS sous controle de version",
+      "constat": "git rev-parse -> 'fatal: not a git repository'. Aucun dossier .git. Un .gitignore existe pourtant, ce qui suggere que le versionnement etait prevu et n'a jamais ete initialise.",
+      "gravite": "MAJEURE — decouverte par le chef-de-projet en verifiant le rapport de l'ingenieur-devops.",
+      "consequences": [
+        "Aucun retour arriere possible. Les agents ont modifie des dizaines de fichiers sans filet : une erreur non detectee est definitive.",
+        "docs/lots.md prescrit 'un lot = une session = une branche' et 'commits petits, message en francais, reference au lot'. Cette discipline est aujourd'hui une fiction : rien ne peut etre branche ni commite.",
+        "La CI ne peut pas etre eprouvee : elle ne se declenche qu'au push. Le workflow corrige reste NON EXECUTE a ce jour.",
+        "gitleaks detect --source . s'appuie sur l'historique git. Il fonctionnera sur un runner apres actions/checkout, mais reste invalidable localement."
+      ],
+      "decision": "NON ARBITRE PAR LE CHEF-DE-PROJET.",
+      "motif": "Initialiser un depot, choisir un hebergement distant et une strategie de branches engage la maniere de travailler de l'equipe. Cela depasse le mandat d'orchestration.",
+      "recommandation": "Initialiser le depot AVANT le lot L1. Le cout croit a chaque lot, et L0 a deja produit plusieurs dizaines de fichiers non versionnes.",
+      "statut": "RESOLU — depot initialise le 14/09/2026, branche main, 2 commits. Verifie par le chef-de-projet : .env correctement ignore (.gitignore ligne 3), aucun secret dans l'historique, cache Larastan retire du suivi (0 fichier storage/framework/phpstan suivi). La CI pourra desormais etre eprouvee au premier push."
+    }
+  ],
+
+  "routes_modifiees_recemment": [],
+
+  "elements_partages_sous_surveillance": [
+    {
+      "element": "docs/schema-donnees.md",
+      "proprietaire": "tech-lead",
+      "agents_a_notifier": ["dev-backend", "ingenieur-qa"],
+      "notifies": []
+    },
+    {
+      "element": "config/database.php (search_path)",
+      "proprietaire": "ingenieur-devops",
+      "agents_a_notifier": ["dev-backend", "ingenieur-qa"],
+      "notifies": []
+    },
+    {
+      "element": "composer.json (paquets)",
+      "proprietaire": "dev-backend",
+      "agents_a_notifier": ["ingenieur-devops", "ingenieur-qa"],
+      "notifies": []
+    }
+  ]
+}
