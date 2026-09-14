@@ -59,11 +59,16 @@ tests/{Unit,Feature}/{Core,Suivi,Pilotage}/
 ## Commandes
 
 ```bash
+cp .env.example .env && php artisan key:generate
 composer install && php artisan migrate --seed
 php artisan test              # tous les tests
 ./vendor/bin/pint             # style
 ./vendor/bin/phpstan analyse  # analyse statique
 ```
+
+> Sans `.env`, la configuration retombe sur le port PostgreSQL par défaut (5432) —
+> celui du PostgreSQL natif d'un poste, pas le conteneur Docker du projet (5433) :
+> les migrations partiraient dans la mauvaise base sans erreur visible (`BUG-16`).
 
 ## À ne jamais faire
 
