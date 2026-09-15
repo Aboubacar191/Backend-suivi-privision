@@ -1,11 +1,12 @@
 <?php
 
-// ARCHI-L1 § modele_donnees « core.equipe ». responsable_id est NULL : une
-// equipe peut exister avant que son responsable soit nomme. La regle « le
-// responsable appartient a la meme filiale que l'equipe » est portee par le
-// service et la FormRequest (exists filtre sur filiale_id), pas par la base :
-// utilisateur.filiale_id est nullable (comptes groupe), une FK composite ne
-// saurait pas l'exprimer.
+// ARCHI-L1 § modele_donnees « core.equipe ». Creee AVANT core.utilisateur
+// (conventions.ordre_des_migrations_L1) : le cycle equipe <-> utilisateur
+// (equipe.responsable_id <-> utilisateur.equipe_id) se casse en creant
+// d'abord l'equipe SANS responsable_id. La colonne est ajoutee par un ALTER
+// dedie (000014), une fois core.utilisateur cree. created_by/updated_by sont
+// ajoutes par un second ALTER (000015) pour la meme raison : ils
+// referencent core.utilisateur, qui n'existe pas encore ici.
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
@@ -21,13 +22,11 @@ return new class extends Migration
 
             $table->foreignId('filiale_id')->constrained('core.filiale');
             $table->string('libelle', 150);
-            $table->foreignId('responsable_id')->nullable()->constrained('core.utilisateur');
             $table->boolean('actif')->default(true); // aucune suppression : actif = false
 
             $table->timestampsTz();
 
             $table->index('filiale_id');
-            $table->index('responsable_id');
             $table->index('actif');
         });
 

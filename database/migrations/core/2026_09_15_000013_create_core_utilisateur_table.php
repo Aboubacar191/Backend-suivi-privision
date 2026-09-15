@@ -1,17 +1,17 @@
 <?php
 
 // ARCHI-L1 § modele_donnees « core.utilisateur » et ADR-L1-01 : SEUL modele
-// authentifiable de l'application. equipe_id n'est PAS cree ici : core.equipe
-// ne peut pas encore exister (son responsable_id pointe sur cet utilisateur).
-// La colonne equipe_id est ajoutee par un ALTER dedie (000014), qui casse le
-// cycle utilisateur <-> equipe sans FK differee.
+// authentifiable de l'application. core.equipe existe deja (000012) : cette
+// migration inclut donc equipe_id des la creation. created_by/updated_by
+// (auto-reference sur cette meme table) sont ajoutes par un ALTER dedie
+// (000015), regroupe avec celui de core.equipe qui a la meme dependance
+// (conventions.ordre_des_migrations_L1).
 //
 // AUCUNE colonne remember_token, email_verified_at ni name : non documentees
-// (docs/schema-donnees.md). Le modele surcharge getRememberTokenName() pour
+// (docs/schema-donnees.md). Le modele surcharge $rememberTokenName pour
 // neutraliser le mecanisme de Laravel sans colonne. AUCUNE colonne de
 // compteur d'echecs ni de verrouillage : portee par le RateLimiter Redis
-// (ADR-L1-07). Pas de created_by/updated_by : le premier administrateur n'a
-// pas de createur (tracabilite par core.journal_audit).
+// (securite_authentification.verrouillage).
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
@@ -27,26 +27,39 @@ return new class extends Migration
 
             // NULL = compte groupe (admin_groupe, dirigeant_groupe) — ADR-L1-04.
             $table->foreignId('filiale_id')->nullable()->constrained('core.filiale');
+            // NULL = commercial sans equipe. Colonne de la derivation d'equipe
+            // (ADR-L0-11).
+            $table->foreignId('equipe_id')->nullable()->constrained('core.equipe');
 
             $table->string('nom', 100);
             $table->string('prenom', 100);
-            $table->string('email', 180)->unique();
+            $table->string('email', 180); // unicite portee par un index sur lower(email), voir plus bas
             $table->string('telephone', 30)->nullable();
             $table->string('fonction', 100)->nullable();
             $table->string('password'); // hachage argon2id, jamais expose (CA-13)
             $table->boolean('deux_facteurs')->default(false); // EF-1.6 reporte, reserve R-02
             $table->decimal('taux_remise_max', 5, 2)->nullable();
-            $table->boolean('actif')->default(true); // sa mise a false purge les jetons (ADR-L1-08)
+            $table->boolean('actif')->default(true); // sa mise a false purge les jetons (securite_authentification)
             $table->timestampTz('derniere_connexion_at')->nullable();
 
             $table->timestampsTz();
 
             $table->index('filiale_id');
+            $table->index('equipe_id');
             $table->index('actif');
         });
 
         DB::statement('ALTER TABLE core.utilisateur ADD CONSTRAINT chk_utilisateur_taux_remise_max
                        CHECK (taux_remise_max IS NULL OR taux_remise_max BETWEEN 0 AND 100)');
+
+        // Une equipe appartient a une filiale : un membre d'equipe en a donc
+        // une (ARCHI-L1 § modele_donnees « core.utilisateur »).
+        DB::statement('ALTER TABLE core.utilisateur ADD CONSTRAINT chk_utilisateur_equipe_filiale
+                       CHECK (equipe_id IS NULL OR filiale_id IS NOT NULL)');
+
+        // 'A@x.ci' et 'a@x.ci' seraient deux comptes sans cet index : unicite
+        // insensible a la casse, l'email n'etant normalise qu'au FormRequest.
+        DB::statement('CREATE UNIQUE INDEX uq_utilisateur_email ON core.utilisateur (lower(email))');
     }
 
     public function down(): void

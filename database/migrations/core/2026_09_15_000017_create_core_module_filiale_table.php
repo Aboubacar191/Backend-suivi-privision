@@ -21,11 +21,15 @@ return new class extends Migration
             $table->foreignId('filiale_id')->constrained('core.filiale');
             $table->string('module', 20);
             $table->boolean('actif')->default(false);
+            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
 
             $table->timestampsTz();
 
             // Sert d'index de lecture du middleware module:.
             $table->unique(['filiale_id', 'module']);
+            $table->index('created_by');
+            $table->index('updated_by');
         });
 
         DB::statement("ALTER TABLE core.module_filiale ADD CONSTRAINT chk_module_filiale_module

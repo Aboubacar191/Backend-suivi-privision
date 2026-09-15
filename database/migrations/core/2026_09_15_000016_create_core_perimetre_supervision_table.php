@@ -3,8 +3,10 @@
 // ARCHI-L1 § modele_donnees « core.perimetre_supervision ». Table lue a
 // CHAQUE requete d'un compte groupe (CA-15). Le retrait d'une ligne est une
 // SUPPRESSION physique assumee : le perimetre est un etat courant, pas un
-// historique — l'historique est dans core.journal_audit (avant/apres). Pas
-// de created_by/updated_by : attribue_par les remplace.
+// historique — l'historique est dans core.journal_audit (avant/apres).
+// DEROGATION MOTIVEE ($timestamps = false cote modele) : attribue_par et
+// attribue_at remplacent created_by/created_at ; pas d'updated_by/updated_at,
+// une ligne de perimetre ne se modifie pas, elle est creee ou supprimee.
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
@@ -21,8 +23,6 @@ return new class extends Migration
             $table->foreignId('filiale_id')->constrained('core.filiale');
             $table->foreignId('attribue_par')->constrained('core.utilisateur'); // RG-06
             $table->timestampTz('attribue_at')->useCurrent();
-
-            $table->timestampsTz();
 
             // Sert aussi d'index de lecture, utilisateur_id en tete : c'est
             // l'acces du Global Scope.
