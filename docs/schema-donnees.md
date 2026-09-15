@@ -581,15 +581,20 @@ Volume attendu : **moyen**.
 
 ## Tables d'infrastructure
 
-> Ajoutée le 15/09/2026, transcription de `ADR-L1-02` (`.claude/orchestration/contrats/ARCHI-L1.json`,
-> tech-lead). Ces tables n'étaient décrites nulle part, alors qu'aucune d'elles ne peut
-> apparaître en base sans être documentée (`CLAUDE.md`, « ne jamais inventer une table
-> absente de `docs/schema-donnees.md` »). Cette section **remplace** une version
-> précédente, écrite dans ce fichier avant que `ARCHI-L1.json` ne soit finalisé et
-> validé par le chef de projet : cette version-là plaçait toutes les tables dans
-> `public` et renvoyait vers un `ADR-L1-09` qui n'existe dans aucun contrat du dépôt.
-> `ADR-L1-02`, tel qu'arbitré et versionné dans `ARCHI-L1.json`, est la seule décision
-> qui fait foi ; elle est retranscrite ici sans modification.
+> Ajoutée le 15/09/2026, transcription de `ADR-L1-02`
+> (`.claude/orchestration/contrats/ARCHI-L1.json`, tech-lead). Ces tables n'étaient
+> décrites nulle part, alors qu'aucune d'elles ne peut apparaître en base sans être
+> documentée (`CLAUDE.md`, « ne jamais inventer une table absente de
+> `docs/schema-donnees.md` »).
+>
+> **Collision de livrable, à arbitrer par le coordinateur.** Deux versions de cette
+> section et de `ARCHI-L1.json` ont été écrites le 15/09/2026 par deux processus
+> concurrents, l'une plaçant l'infrastructure dans `public`, l'autre dans `core`. Les
+> deux sont conservées hors du dépôt (`scratchpad/ARCHI-L1.version-concurrente-10h40.json`
+> et `scratchpad/section-infra.version-concurrente-11h02.md`). La version ci-dessous est
+> celle de `ARCHI-L1.json` actuellement versionné, qui sort `CONFORME` de
+> `valider-contrat.mjs` **et** de `auditer-schema.mjs`. Détail dans le champ
+> `_collision_de_livrable` du contrat.
 
 ### Ce qu'elles sont, et ce qu'elles ne sont pas
 
@@ -600,86 +605,101 @@ version. Le trait `AppartientAFiliale` ne s'applique à aucune d'elles, et aucun
 convention de nommage du projet ne leur est opposable : ce sont des tables **de la
 pile**, pas **du métier**.
 
-### Règle de placement (`ADR-L1-02`)
+C'est précisément pourquoi elles ne vivent pas dans un schéma de module.
 
-Deux schémas d'accueil, pas un seul : **une table dont les lignes sont attachées à une
-entité métier de `core` vit dans `core`** (elle disparaît avec le produit) ; **une table
-qui sert le fonctionnement du framework et survit à un vidage des données métier vit
-dans `public`**, aux côtés de `public.migrations` (précédent `ADR-L0-08`).
+### Schéma d'accueil : `public`
 
-Motif : `model_has_roles` et `personal_access_tokens` pointent sur `core.utilisateur`.
-Une FK qui traverserait vers `public` rendrait une restauration partielle du seul
-schéma `core` incohérente (rôles et jetons orphelins), et une installation « Pilocom
-seul » — qui ne crée que `core` et `pilotage` — ne doit laisser aucune table
-d'authentification orpheline dans un schéma qui pourrait ne pas exister (`ET-P06`).
+Toutes vivent dans `public`. Quatre raisons, dans cet ordre :
 
-### Piège du `search_path`
+1. **`public` existe toujours**, sans migration ni script : il est créé par
+   `CREATE DATABASE`, y compris sur une base managée et sur un service `postgres` nu de
+   CI. Les trois schémas de module, eux, n'existent que si les migrations de leur module
+   sont chargées — c'est la propriété posée par `docs/architecture.md` : « les schémas
+   absents n'existent tout simplement pas en base ». Une installation « Pilocom seul »
+   n'a pas de schéma `suivi` ; elle a un schéma `public`.
+2. **Aucune de ces tables ne porte de clé étrangère vers `core`.** Vérifié dans les
+   paquets installés, et non supposé : la migration de Sanctum déclare
+   `$table->morphs('tokenable')`, soit deux colonnes et un index, **sans** `foreign()` ;
+   `model_has_roles` est polymorphe (`model_type` / `model_id`) et ne peut pas porter de
+   FK vers une table d'utilisateurs ; `password_reset_tokens` est indexée sur l'e-mail ;
+   `failed_jobs` n'a pas de propriétaire. Le placement dans `public` ne crée donc
+   **aucune dépendance inter-schéma**, et l'ordre d'exécution des migrations est
+   indifférent.
+3. **`core` est le dictionnaire de données du métier** (`docs/architecture.md`). Y loger
+   des tables anglaises, au pluriel, sans `filiale_id`, dont la DDL est écrite par un
+   paquet tiers, en ferait un fourre-tout et rendrait la convention de nommage
+   invérifiable. De plus, le `down()` de la première migration de `core` exécute
+   `DROP SCHEMA core CASCADE` : il emporterait les jetons et les rôles avec les données
+   métier.
+4. **Le précédent est déjà posé** : `ADR-L0-08` a placé la table `migrations` dans
+   `public` pour la même raison. On prolonge une règle, on n'en ouvre pas une seconde.
 
-`search_path` vaut `core,suivi,pilotage,public`. Un `CREATE TABLE` **non qualifié**
-atterrit dans le **premier** schéma de la liste, soit `core`, silencieusement. Toute
-migration de paquet publiée **doit donc être éditée** pour qualifier son schéma
-explicitement (`Schema::create('public.sessions', …)`, `protected $table =
-'core.roles';`) — un emplacement décidé, jamais subi.
+### Conséquence sur le `search_path`
 
-### Tables créées en L1
+`search_path` vaut `core,suivi,pilotage,public`.
 
-| Table | Schéma | Origine | Motif (`ADR-L1-02`) |
-|---|---|---|---|
-| `personal_access_tokens` | `core` | `laravel/sanctum` | `CA-11` : le jeton est une créance de `core.utilisateur`. Migration du paquet publiée puis qualifiée (`'core.personal_access_tokens'` dans la migration et dans `config/sanctum.php`). |
-| `roles` | `core` | `spatie/laravel-permission` | `RGL1-01` : le rôle est un concept métier de `core`, déjà documenté sous `core.utilisateur`. `config/permission.php` → `table_names` préfixés par `'core.'`. |
-| `permissions` | `core` | `spatie/laravel-permission` | Exigée par `HasRoles`. Reste **vide** en L1 : aucune permission unitaire n'est attribuée (autorisation portée par les rôles seuls). |
-| `model_has_roles` | `core` | `spatie/laravel-permission` | Lie un rôle à `core.utilisateur` : FK intra-schéma, aucune traversée de schéma. |
-| `model_has_permissions` | `core` | `spatie/laravel-permission` | Exigée par `HasRoles`. Reste **vide** en L1. |
-| `role_has_permissions` | `core` | `spatie/laravel-permission` | Exigée par `HasRoles`. Reste **vide** en L1. |
-| `sessions` | `public` | `laravel/framework` | `SESSION_DRIVER=database` (vérifié dans `.env`/`.env.example` le 15/09/2026) et le groupe de middlewares `web` reste actif sur `routes/web.php` : sans la table, la première requête web échoue. **Aucun rôle dans l'authentification de l'API** — celle-ci repose entièrement sur les jetons Sanctum, évalués côté serveur à chaque requête (`RGL1-04`). Table de fonctionnement, pas de donnée métier : `public`. |
-
-Six tables portent un nom anglais pluriel, contre la convention « français, singulier »
-du reste du dictionnaire : écart **assumé** et **circonscrit** à ces tables de paquets
-(`ADR-L1-02`) — renommer les tables de Sanctum et de `spatie/laravel-permission`
-ajouterait un point de divergence à chaque montée de version du paquet, pour un gain
-purement esthétique. Aucune table métier n'est concernée.
-
-### Tables reportées (non migrées en L1)
-
-Leur schéma d'accueil est **déjà décidé**, pour qu'il n'y ait rien à arbitrer le jour où
-elles seront créées.
-
-| Table | Schéma décidé | Origine | Motif du report |
-|---|---|---|---|
-| `password_reset_tokens` | `core` (clé sur `utilisateur.email`) | Laravel | `SPEC-L1` n'expose aucune route de réinitialisation de mot de passe (ni US, ni CA). `config/auth.php` la référence sans la créer, sans effet tant qu'aucun *broker* n'est appelé. |
-| `cache` | `public` | Laravel | `CACHE_STORE=redis` (vérifié dans `.env` et `.env.example`). Le store `database` n'est pas utilisé : ne pas créer une table que rien n'écrit. |
-| `cache_locks` | `public` | Laravel | Même motif que `cache`. `Cache::lock()` sur le store `redis` utilise Redis, pas cette table. |
-| `jobs` | `public` | Laravel | `QUEUE_CONNECTION=redis` (vérifié). Aucun *job* n'est mis en file en L1. |
-| `job_batches` | `public` | Laravel | Aucun lot de *jobs* en L1. |
-| `failed_jobs` | `public` | Laravel | Aucun *job* en L1. **Point de vigilance pour `ingenieur-devops`** : `config/queue.php` pose `QUEUE_FAILED_DRIVER` par défaut à `database-uuids`, qui écrit dans `public.failed_jobs`. Tant que la table n'existe pas, poser `QUEUE_FAILED_DRIVER=null`, ou créer la table au premier lot qui met un *job* en file (L7, notifications). Un échec d'enregistrement d'un *job* échoué serait une perte silencieuse. |
+- **À la création**, une table non qualifiée atterrit dans le **premier** schéma de la
+  liste, soit `core`. Toute migration d'infrastructure **qualifie donc explicitement**
+  le schéma : `Schema::create('public.personal_access_tokens', …)`. Laravel gère la
+  qualification nativement (`Illuminate\Database\Schema\Builder::parseSchemaAndTable`).
+  Omettre le préfixe crée la table **au mauvais endroit, sans erreur**.
+- **À la lecture**, les paquets tiers interrogent ces tables **sans** qualification. Le
+  `search_path` les résout dans `public`, puisque aucun homonyme n'existe dans les trois
+  schémas métier — dont les tables sont françaises et au singulier, ce qui rend la
+  collision structurellement impossible. **Aucune configuration de Sanctum ni de
+  `spatie/laravel-permission` n'a donc à être modifiée** : ni `table_names` préfixés, ni
+  `$table` qualifié dans un modèle de paquet, donc aucun point de divergence
+  supplémentaire à chaque montée de version.
 
 ### Où vivent leurs migrations
 
-**Dans `database/migrations/core/`**, la plage réservée au module `core`
-(`000001`–`000199`) — et non dans un dossier séparé : les six tables créées en L1
-appartiennent à `core` (`ADR-L1-02`), leurs migrations aussi. Numérotation imposée par
-`ARCHI-L1.json § conventions.migrations` : `000030` `personal_access_tokens`,
-`000031`–`000035` les cinq tables `spatie/laravel-permission` (ordre respectant les FK :
-`permissions`, `roles`, `model_has_permissions`, `model_has_roles`,
-`role_has_permissions`), `000040` `public.sessions`.
+Dans `database/migrations/` (**racine**), chargée par défaut par Laravel — et non dans
+l'un des trois sous-dossiers de module, qu'aucune d'elles ne concerne. Plage de
+numérotation réservée : **`2026_09_15_000600` – `000699`**, après les trois plages de
+module (`core` 000001-000199, `suivi` 000200-000399, `pilotage` 000400-000599).
 
-La migration de Sanctum est seulement **publiable** par le paquet, pas chargée
-automatiquement (`publishesMigrations`, et non `loadMigrationsFrom`) : elle est donc
-réécrite dans `database/migrations/core/` avec le schéma qualifié, plutôt que publiée
-telle quelle.
+La migration de Sanctum est seulement **publiable**, pas chargée automatiquement
+(`publishesMigrations`, et non `loadMigrationsFrom`). Elle est donc réécrite dans la
+plage 000600 avec le schéma qualifié, plutôt que publiée telle quelle.
+
+### Les tables
+
+| Table | Fournisseur | Schéma | Requise en L1 | Motif |
+|---|---|---|---|---|
+| `personal_access_tokens` | `laravel/sanctum` | `public` | **Oui** | `US-11`, `CA-11` : sans elle, aucun jeton Bearer. |
+| `password_reset_tokens` | Laravel (`auth.passwords.users.table`) | `public` | **Oui** | `EF-1.5` (« réinitialisation par lien », priorité *Must*) et les deux routes publiées par `docs/api.md` : `POST /auth/mot-de-passe/oubli` et `/reinitialisation`, toutes deux au contrat `API-L1.json`. Clé primaire : l'e-mail. Expiration 60 min. Elle n'est pas reportable : sans elle, deux routes du lot ne fonctionnent pas. |
+| `roles` | `spatie/laravel-permission` | `public` | **Oui** | `RGL1-01` et la matrice du CDC § 6 : cinq rôles. |
+| `model_has_roles` | `spatie/laravel-permission` | `public` | **Oui** | Rattachement rôle ↔ utilisateur. Polymorphe : `model_type` vaudra `Modules\Core\Models\Utilisateur`, ou l'alias `utilisateur` si une *morph map* est déclarée — ce qui est recommandé, pour que la base ne contienne pas un nom de classe PHP. |
+| `permissions` | `spatie/laravel-permission` | `public` | **Oui, vide** | Créée mais **volontairement vide** : la matrice du CDC est **par rôle**, aucune permission granulaire n'est attribuée en v1. Le stub du paquet crée les cinq tables d'un bloc et `PermissionRegistrar` les interroge au démarrage : en omettre une casserait le paquet pour trois tables vides. |
+| `model_has_permissions` | `spatie/laravel-permission` | `public` | **Oui, vide** | Idem. |
+| `role_has_permissions` | `spatie/laravel-permission` | `public` | **Oui, vide** | Idem. |
+| `failed_jobs` | Laravel (`queue.failed`) | `public` | **Oui — anticipée** | Aucun *job* n'est mis en file en L1, et c'est dit. Mais `QUEUE_FAILED_DRIVER` vaut `database-uuids` par défaut : le jour où un écouteur de L2 échoue, l'absence de table produirait une **seconde** exception qui masquerait la première. Une table sur un chemin d'erreur doit exister **avant** l'erreur. Coût : une migration de cinq colonnes, zéro maintenance. |
+| `migrations` | Laravel | `public` | **Oui** | Déjà décidée et déjà câblée en L0 (`ADR-L0-08`) : `config/database.php` pose `'migrations' => ['table' => 'public.migrations']`. Rappelée ici pour que la liste soit complète. |
+
+### Celles qui n'existeront pas, et pourquoi
+
+Vérifié plutôt que supposé — `.env.example`, `config/*.php`, `phpunit.xml` et
+`.github/workflows/integration.yml` ont été lus :
+
+| Table | Statut | Motif |
+|---|---|---|
+| `sessions` | **Non créée** | Le magasin de sessions passe à **Redis** (`ADR-L1-09`). `.env.example` pose `SESSION_DRIVER=database` et `config/session.php` a `'database'` pour défaut, alors qu'aucune table n'existe : un clone sans `.env` chercherait une table absente dès que `routes/web.php` sert `/`. La correction porte sur le **défaut de configuration**, pas sur une table de plus. Redis est déjà requis par le cache et la file : aucune dépendance nouvelle, et le TTL reste **côté serveur**, ce qu'exige `RGL1-04`. |
+| `cache`, `cache_locks` | **Non créées** | `.env.example` et la CI posent `CACHE_STORE=redis`, `phpunit.xml` pose `array`. Aucun environnement n'utilise le pilote `database`. Le défaut de `config/cache.php` doit néanmoins passer à `redis`, pour la même raison que les sessions. |
+| `jobs` | **Non créée** | `.env.example` et la CI posent `QUEUE_CONNECTION=redis`, `phpunit.xml` pose `sync`. Défaut de `config/queue.php` à porter à `redis`. |
+| `job_batches` | **Non créée**, et pas anticipée | Aucun `Bus::batch()` n'est prévu avant L7. À créer dans le lot qui en introduira un — une table que personne ne lit est une table que personne ne saura expliquer. |
+| `users` | **Jamais créée** | `ADR-L1-01` : le modèle d'authentification est `Modules\Core\Models\Utilisateur` sur `core.utilisateur`. Les migrations du squelette (`0001_01_01_*`) ont déjà été retirées en L0 : il n'y a rien à supprimer, seulement à ne pas recréer. |
 
 ### Le filet
 
-Un standard qu'aucune commande ne vérifie n'est pas un standard. Un test de garde
-(`seuils_qualite.tests_de_garde_obligatoires`, `ARCHI-L1.json`) compare la liste des
-tables d'`information_schema` aux tables déclarées ici et dans `modele_donnees` : il
-échoue si une table apparaît en base sans être documentée, au lieu de laisser une table
-anglaise atterrir silencieusement au milieu du dictionnaire métier faute de
-qualification de schéma.
+Un standard qu'aucune commande ne vérifie n'est pas un standard. Un test Pest
+(`tests/Feature/Core/PlacementTablesInfrastructureTest.php`) interroge `pg_tables` pour
+chacune des neuf tables retenues et exige **exactement une ligne, dans `public`**. Une
+migration dont on aurait oublié le préfixe fait échouer ce test, au lieu de créer
+silencieusement une table anglaise au milieu du dictionnaire métier.
 
-**Conséquence d'exploitation** : les sauvegardes d'`ET-07` doivent inclure `core` (pas
-seulement les données métier) **et** `public`. Perdre l'un ou l'autre, c'est perdre les
-jetons, les rôles ou la table `migrations` elle-même.
+**Conséquence d'exploitation** : les sauvegardes d'`ET-07` doivent inclure `public`, et
+pas seulement les trois schémas de module. Perdre `public`, c'est perdre les jetons, les
+rôles et la table `migrations` elle-même.
 
 ## Ce que le schéma interdit
 

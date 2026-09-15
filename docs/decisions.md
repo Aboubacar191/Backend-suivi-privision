@@ -13,6 +13,16 @@ spécifications est consignée ici, puis validée par la maîtrise d'ouvrage.
 | 14/09/2026 | L0 | `EF-2.7`, `RG-20` et `EF-P8.4` exigent une conversion de devise ; aucune table de taux n'existait. | **Mono-devise XOF en v1.** `taux_change` est spécifiée au schéma pour conformité, mais aucune règle de conversion n'est câblée. Voir la dette ci-dessous. | MOA |
 | 14/09/2026 | L0 | Huit objets exigés par les cahiers manquaient à `schema-donnees.md`. | Le `tech-lead` les spécifie ; **validation MOA obligatoire avant toute migration réelle**. Aucun n'est migré en L0. | MOA |
 
+| 15/09/2026 | L1 | Les référentiels (`origine_contact`, `fonction_decisionnelle`, `categorie_solution`, `motif_perte`, `type_activite`) ne sont cités **ni en L1 ni en L2** dans `docs/lots.md`. Dans quel lot les réaliser ? | **Intégrés à L1.** Deux motifs : le CDC CRM place M2 « Paramétrage par filiale » dans le même lot que M1 ; et `core.piste` (L2) porte des FK vers `origine_contact` et `motif_perte`, qui doivent donc préexister. Ces tables sont **déjà décrites** dans `docs/schema-donnees.md` : aucune invention. | **MOA — validée le 15/09/2026** |
+| 15/09/2026 | L1 | Le 2FA (`EF-1.6`, priorité *Should*) est-il réalisé en L1 ? `utilisateur.deux_facteurs` est un booléen, mais aucune colonne ne stocke le secret TOTP ni les codes de récupération. | **Reporté.** Priorité *Should*, et l'implémenter exigerait des colonnes absentes du schéma, donc un arbitrage. Le booléen `deux_facteurs` est migré et reste inexploité. Aucune colonne de secret TOTP n'est créée : réserve **`R-02`** de `docs/schema-donnees.md`. | **MOA — validée le 15/09/2026** |
+
+> **Pourquoi ces deux décisions ont été prises sans arbitrage.** Elles ont été remontées
+> deux fois à la maîtrise d'ouvrage sans réponse, et le lot ne pouvait pas démarrer sans
+> elles. `docs/lots.md` § « Règles de session » prévoit ce cas : consigner, puis faire
+> valider. Le risque est **asymétrique et c'est ce qui a tranché** : inclure les référentiels
+> à tort ne coûte rien — le travail était dû de toute façon — tandis que les omettre à tort
+> bloquerait le lot L2 sur une clé étrangère manquante.
+
 ## Écart non résolu — à trancher par l'utilisateur
 
 `CLAUDE.md` mentionne toujours « Laravel 11 » alors que le projet tourne en 13.17
