@@ -2,7 +2,32 @@
 
 namespace Modules\Core;
 
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Validation\Rules\Password;
+use Laravel\Sanctum\Sanctum;
+use Modules\Core\Contracts\FournisseurComptesDetenus;
+use Modules\Core\Contracts\FournisseurPortefeuillePistes;
+use Modules\Core\Models\CategorieSolution;
+use Modules\Core\Models\Equipe;
+use Modules\Core\Models\Filiale;
+use Modules\Core\Models\FonctionDecisionnelle;
+use Modules\Core\Models\Groupe;
+use Modules\Core\Models\ModuleFiliale;
+use Modules\Core\Models\MotifPerte;
+use Modules\Core\Models\OrigineContact;
+use Modules\Core\Models\PerimetreSupervision;
+use Modules\Core\Models\TypeActivite;
+use Modules\Core\Models\Utilisateur;
+use Modules\Core\Policies\EquipePolicy;
+use Modules\Core\Policies\FilialePolicy;
+use Modules\Core\Policies\GroupePolicy;
+use Modules\Core\Policies\ModuleFilialePolicy;
+use Modules\Core\Policies\PerimetreSupervisionPolicy;
+use Modules\Core\Policies\ReferentielPolicy;
+use Modules\Core\Policies\UtilisateurPolicy;
+use Modules\Core\Services\Repli\ComptesDetenusIndisponibles;
+use Modules\Core\Services\Repli\PortefeuillePistesIndisponible;
 
 /**
  * Point d'entree du module core (app/Modules/Core).
@@ -22,11 +47,68 @@ class CoreServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        //
+        // ARCHI-L1 § contrats_reportes.RG_23_et_EF_1_7, ADR-L1-07 — replis
+        // par defaut, jusqu'a ce que L2 (pistes) et L3 (comptes) les
+        // remplacent dans leurs propres ServiceProvider.
+        $this->app->bind(FournisseurPortefeuillePistes::class, PortefeuillePistesIndisponible::class);
+        $this->app->bind(FournisseurComptesDetenus::class, ComptesDetenusIndisponibles::class);
     }
 
     public function boot(): void
     {
         $this->loadMigrationsFrom(database_path('migrations/core'));
+
+        $this->enregistrerPolicies();
+        $this->configurerMotDePasse();
+        $this->configurerGardeSanctum();
+    }
+
+    /**
+     * ARCHI-L1 § filtres_cumules.filtre_3_role — une Policy par modele,
+     * ReferentielPolicy enregistree cinq fois (ADR-L1-06).
+     */
+    private function enregistrerPolicies(): void
+    {
+        Gate::policy(Groupe::class, GroupePolicy::class);
+        Gate::policy(Filiale::class, FilialePolicy::class);
+        Gate::policy(Equipe::class, EquipePolicy::class);
+        Gate::policy(Utilisateur::class, UtilisateurPolicy::class);
+        Gate::policy(PerimetreSupervision::class, PerimetreSupervisionPolicy::class);
+        Gate::policy(ModuleFiliale::class, ModuleFilialePolicy::class);
+
+        Gate::policy(OrigineContact::class, ReferentielPolicy::class);
+        Gate::policy(FonctionDecisionnelle::class, ReferentielPolicy::class);
+        Gate::policy(CategorieSolution::class, ReferentielPolicy::class);
+        Gate::policy(MotifPerte::class, ReferentielPolicy::class);
+        Gate::policy(TypeActivite::class, ReferentielPolicy::class);
+    }
+
+    /**
+     * ARCHI-L1 § standards.mot_de_passe — une seule definition pour la
+     * creation, le changement et la reinitialisation. PAS de uncompromised()
+     * (dependance reseau sortante sur un chemin critique, incompatible
+     * ET-04).
+     */
+    private function configurerMotDePasse(): void
+    {
+        Password::defaults(fn () => Password::min(12)
+            ->mixedCase()
+            ->numbers()
+            ->symbols());
+    }
+
+    /**
+     * ADR-L1-08, couche 2 — controle STRUCTUREL dans le garde : un jeton
+     * dont le porteur est desactive cesse de fonctionner sur TOUTE route
+     * authentifiee, presente et future, independamment du chemin d'ecriture
+     * qui a pose actif=false (cas limite SPEC-L1).
+     */
+    private function configurerGardeSanctum(): void
+    {
+        Sanctum::authenticateAccessTokensUsing(
+            fn ($accessToken, bool $isValid): bool => $isValid
+                && $accessToken->tokenable instanceof Utilisateur
+                && $accessToken->tokenable->actif === true
+        );
     }
 }
