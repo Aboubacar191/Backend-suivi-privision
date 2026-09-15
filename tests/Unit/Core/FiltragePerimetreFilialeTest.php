@@ -7,9 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Mockery;
 use Modules\Core\Models\Scopes\FiltragePerimetreFiliale;
-use RuntimeException;
 use Tests\Support\UtilisateurAvecFiliales;
-use Tests\Support\UtilisateurFictif;
 use Tests\TestCase;
 
 /**
@@ -44,15 +42,14 @@ class FiltragePerimetreFilialeTest extends TestCase
         $this->addToAssertionCount(1);
     }
 
-    public function test_leve_une_exception_si_lutilisateur_authentifie_nimplemente_pas_le_contrat(): void
-    {
-        Auth::login(new UtilisateurFictif);
-
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessageMatches('/ExposeFilialesAutorisees/');
-
-        (new FiltragePerimetreFiliale)->apply(Mockery::mock(Builder::class), $this->modeleDeTest());
-    }
+    // Le test « leve une exception si l'utilisateur authentifie n'implemente
+    // pas le contrat » de L0 est retire : ADR-L1-01 (contrat gele ARCHI-L1)
+    // rend ce cas IMPOSSIBLE plutot que seulement interdit a l'execution.
+    // Modules\Core\Models\Utilisateur est desormais le SEUL modele
+    // authentifiable de l'application et implemente
+    // ExposeFilialesAutorisees directement (config/auth.php) ; App\Models\User
+    // est supprime. Le garde defensif correspondant a ete retire de
+    // FiltragePerimetreFiliale pour la meme raison (voir son commentaire).
 
     public function test_filtre_sur_les_filiales_autorisees_de_lutilisateur_authentifie(): void
     {

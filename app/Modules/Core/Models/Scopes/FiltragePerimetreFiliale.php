@@ -6,8 +6,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Scope;
 use Illuminate\Support\Facades\Auth;
-use Modules\Core\Contracts\ExposeFilialesAutorisees;
-use RuntimeException;
 
 /**
  * RGL0-05, CA-04 — Global Scope de cloisonnement par filiale.
@@ -48,24 +46,15 @@ class FiltragePerimetreFiliale implements Scope
             return;
         }
 
-        if (! $utilisateur instanceof ExposeFilialesAutorisees) {
-            // Le contrat Modules\Core\Contracts\ExposeFilialesAutorisees
-            // n'est pas honore par le modele utilisateur authentifie. En
-            // l'etat du lot L0, core.utilisateur n'existe pas encore et
-            // App\Models\User ne l'implemente pas : aucun code de ce lot
-            // n'emprunte ce chemin (aucune Policy, aucune route, cf.
-            // hors_perimetre de SPEC-L0). On refuse plutot que de laisser
-            // filer une requete non filtree si un modele venait a etre
-            // interroge en contexte HTTP authentifie sans que le contrat
-            // soit implemente : un oubli silencieux serait une faille de
-            // cloisonnement, pas une simple erreur de type.
-            throw new RuntimeException(sprintf(
-                'RGL0-05 : le modele utilisateur authentifie [%s] doit implementer %s pour que le cloisonnement par filiale (CA-04) s\'applique.',
-                $utilisateur::class,
-                ExposeFilialesAutorisees::class,
-            ));
-        }
-
+        // ADR-L1-01 (contrat gele ARCHI-L1) : Modules\Core\Models\Utilisateur
+        // est le SEUL modele authentifiable de l'application et implemente
+        // Modules\Core\Contracts\ExposeFilialesAutorisees directement (voir
+        // config/auth.php, providers.users.model). Le garde defensif de L0
+        // (« que se passe-t-il si le modele authentifiable n'implemente pas
+        // le contrat ? ») n'a plus d'objet : une seule classe authentifiable
+        // existe, elle porte le contrat, et App\Models\User a ete supprime
+        // (ADR-L1-01) — la coexistence redoutee est devenue IMPOSSIBLE
+        // plutot que seulement interdite par une verification a l'execution.
         $builder->whereIn($model->qualifyColumn('filiale_id'), $utilisateur->filialesAutorisees());
     }
 }

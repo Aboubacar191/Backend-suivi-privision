@@ -1,6 +1,11 @@
 <?php
 
-use App\Models\User;
+// ADR-L1-01 (contrat gele ARCHI-L1) : Modules\Core\Models\Utilisateur est le
+// SEUL modele authentifiable de l'application. La CLE 'users' du provider
+// est CONSERVEE : identifiant de configuration du framework (referencee par
+// defaults.passwords et par le garde sanctum), pas un nom metier — la
+// renommer coute trois points de synchronisation pour un gain cosmetique.
+use Modules\Core\Models\Utilisateur;
 
 return [
 
@@ -64,7 +69,7 @@ return [
     'providers' => [
         'users' => [
             'driver' => 'eloquent',
-            'model' => env('AUTH_MODEL', User::class),
+            'model' => env('AUTH_MODEL', Utilisateur::class),
         ],
 
         // 'users' => [
