@@ -18,7 +18,11 @@ return [
     |
     */
 
-    'driver' => env('SESSION_DRIVER', 'database'),
+    // ADR-L1-09 (contrat gele ARCHI-L1) : defaut 'redis', pas 'database' —
+    // aucune table sessions n'est creee (Redis deja requis par cache/file).
+    // Un clone sans .env ne doit plus chercher une table inexistante
+    // (meme famille de defaut que BUG-16).
+    'driver' => env('SESSION_DRIVER', 'redis'),
 
     /*
     |--------------------------------------------------------------------------

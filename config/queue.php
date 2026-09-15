@@ -13,7 +13,9 @@ return [
     |
     */
 
-    'default' => env('QUEUE_CONNECTION', 'database'),
+    // ADR-L1-09 : defaut 'redis', pas 'database' — coherent avec l'absence
+    // de table jobs (ADR-L1-02, tables_infrastructure).
+    'default' => env('QUEUE_CONNECTION', 'redis'),
 
     /*
     |--------------------------------------------------------------------------

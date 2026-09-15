@@ -15,7 +15,9 @@ return [
     |
     */
 
-    'default' => env('CACHE_STORE', 'database'),
+    // ADR-L1-09 : defaut 'redis', pas 'database' — coherent avec l'absence
+    // de table cache/cache_locks (ADR-L1-02, tables_infrastructure).
+    'default' => env('CACHE_STORE', 'redis'),
 
     /*
     |--------------------------------------------------------------------------
