@@ -2,12 +2,16 @@
 
 namespace Modules\Core\Models;
 
+use Database\Factories\Core\UtilisateurFactory;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
 use Modules\Core\Contracts\ExposeFilialesAutorisees;
+use Modules\Core\Policies\Concerns\RolesCumules;
 use Spatie\Permission\Traits\HasRoles;
 
 /**
@@ -26,6 +30,10 @@ use Spatie\Permission\Traits\HasRoles;
 class Utilisateur extends Authenticatable implements ExposeFilialesAutorisees
 {
     use HasApiTokens;
+
+    /** @use HasFactory<UtilisateurFactory> */
+    use HasFactory;
+
     use HasRoles;
     use Notifiable;
 
@@ -86,6 +94,16 @@ class Utilisateur extends Authenticatable implements ExposeFilialesAutorisees
             'actif' => 'boolean',
             'derniere_connexion_at' => 'datetime',
         ];
+    }
+
+    /**
+     * ADR-L1-01 consequence (5) — la resolution automatique de fabrique ne
+     * trouve pas UtilisateurFactory hors de App\Models : declaree
+     * explicitement.
+     */
+    protected static function newFactory(): UtilisateurFactory
+    {
+        return UtilisateurFactory::new();
     }
 
     /**
@@ -167,5 +185,55 @@ class Utilisateur extends Authenticatable implements ExposeFilialesAutorisees
     public function filialeId(): ?int
     {
         return $this->filiale_id;
+    }
+
+    /**
+     * ARCHI-L1 § filtres_cumules.filtre_2_perimetre, resolution 5 et
+     * ADR-L1-03.tenue_de_CA_15 — narrowing VOLONTAIRE du perimetre memoise
+     * pour la duree de la requete HTTP courante, appele par
+     * Modules\Core\Http\Middleware\ContexteFiliale APRES avoir verifie que
+     * $filialeId figure dans le perimetre complet (filialesAutorisees()).
+     * Ne relit JAMAIS la base : c'est un retrecissement en memoire, jamais
+     * un elargissement — l'appelant est seul responsable d'avoir verifie
+     * l'appartenance au perimetre avant d'appeler cette methode.
+     */
+    public function restreindreFilialesAutoriseesA(int $filialeId): void
+    {
+        $this->filialesAutoriseesMemoisees = [$filialeId];
+    }
+
+    /**
+     * ADR-L1-04 (contrat gele) — core.utilisateur N'UTILISE PAS
+     * AppartientAFiliale ni son Global Scope : la regle de visibilite n'est
+     * pas « la filiale » mais « selon le role : son equipe, sa filiale, ou
+     * tout ». Seul point d'entree autorise pour lister des utilisateurs
+     * (Modules\Core\Services\ServiceUtilisateur) — un controleur qui
+     * appellerait Utilisateur::query() directement est un defaut de revue.
+     *
+     * - responsable_commercial : les membres de SON equipe (equipe_id) ;
+     * - dg_filiale : les utilisateurs de SA filiale ;
+     * - admin_groupe : tous ;
+     * - commercial, dirigeant_groupe : aucun (la Policy refuse avant meme
+     *   que cette methode ne soit appelee — le repli ici est defensif,
+     *   whereRaw('1 = 0') plutot qu'un tableau vide, pour rester un Builder
+     *   composable).
+     *
+     * @return Builder<Utilisateur>
+     */
+    public static function visiblesPar(self $utilisateur): Builder
+    {
+        if (RolesCumules::unRoleParmi($utilisateur, ['admin_groupe'])) {
+            return self::query();
+        }
+
+        if (RolesCumules::unRoleParmi($utilisateur, ['dg_filiale']) && $utilisateur->filiale_id !== null) {
+            return self::query()->where('filiale_id', $utilisateur->filiale_id);
+        }
+
+        if (RolesCumules::unRoleParmi($utilisateur, ['responsable_commercial']) && $utilisateur->equipe_id !== null) {
+            return self::query()->where('equipe_id', $utilisateur->equipe_id);
+        }
+
+        return self::query()->whereRaw('1 = 0');
     }
 }

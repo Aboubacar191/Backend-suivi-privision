@@ -2,6 +2,8 @@
 
 namespace Modules\Core\Models;
 
+use Database\Factories\Core\EquipeFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -16,6 +18,9 @@ use Modules\Core\Models\Concerns\AppartientAFiliale;
 class Equipe extends Model
 {
     use AppartientAFiliale;
+
+    /** @use HasFactory<EquipeFactory> */
+    use HasFactory;
 
     protected $table = 'core.equipe';
 
@@ -76,5 +81,10 @@ class Equipe extends Model
     public function modificateur(): BelongsTo
     {
         return $this->belongsTo(Utilisateur::class, 'updated_by');
+    }
+
+    protected static function newFactory(): EquipeFactory
+    {
+        return EquipeFactory::new();
     }
 }

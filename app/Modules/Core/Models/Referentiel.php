@@ -2,6 +2,8 @@
 
 namespace Modules\Core\Models;
 
+use Illuminate\Database\Eloquent\Factories\Factory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Modules\Core\Exceptions\SuppressionReferentielInterdite;
@@ -15,10 +17,21 @@ use Modules\Core\Models\Concerns\AppartientAFiliale;
  * AUCUNE suppression physique, jamais (RG-18, CA-24) : aucune route DELETE
  * n'est exposee au contrat API-L1, et l'evenement Eloquent deleting() leve
  * SuppressionReferentielInterdite plutot que de laisser la ligne disparaitre.
+ *
+ * @property int $id
+ * @property int $filiale_id
+ * @property string $libelle
+ * @property int $ordre
+ * @property bool $actif
+ * @property int|null $created_by
+ * @property int|null $updated_by
  */
 abstract class Referentiel extends Model
 {
     use AppartientAFiliale;
+
+    /** @use HasFactory<Factory<static>> */
+    use HasFactory;
 
     protected $fillable = [
         'filiale_id',

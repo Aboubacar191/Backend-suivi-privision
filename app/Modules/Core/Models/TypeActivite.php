@@ -2,6 +2,8 @@
 
 namespace Modules\Core\Models;
 
+use Database\Factories\Core\TypeActiviteFactory;
+
 /**
  * ARCHI-L1 § modele_donnees « core.type_activite » — EF-2.1, US-17, RG-P12.
  * Seul des cinq referentiels a porter une colonne propre : compte_rdv, lue
@@ -27,5 +29,10 @@ class TypeActivite extends Referentiel
         return array_merge(parent::casts(), [
             'compte_rdv' => 'boolean',
         ]);
+    }
+
+    protected static function newFactory(): TypeActiviteFactory
+    {
+        return TypeActiviteFactory::new();
     }
 }

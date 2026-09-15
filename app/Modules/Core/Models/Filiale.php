@@ -2,6 +2,8 @@
 
 namespace Modules\Core\Models;
 
+use Database\Factories\Core\FilialeFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -16,6 +18,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  */
 class Filiale extends Model
 {
+    /** @use HasFactory<FilialeFactory> */
+    use HasFactory;
+
     protected $table = 'core.filiale';
 
     protected $fillable = [
@@ -62,5 +67,10 @@ class Filiale extends Model
     public function utilisateurs(): HasMany
     {
         return $this->hasMany(Utilisateur::class, 'filiale_id');
+    }
+
+    protected static function newFactory(): FilialeFactory
+    {
+        return FilialeFactory::new();
     }
 }

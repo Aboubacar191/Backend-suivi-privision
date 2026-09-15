@@ -2,6 +2,8 @@
 
 namespace Modules\Core\Models;
 
+use Database\Factories\Core\GroupeFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -15,6 +17,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  */
 class Groupe extends Model
 {
+    /** @use HasFactory<GroupeFactory> */
+    use HasFactory;
+
     protected $table = 'core.groupe';
 
     protected $fillable = [
@@ -37,5 +42,10 @@ class Groupe extends Model
     public function filiales(): HasMany
     {
         return $this->hasMany(Filiale::class, 'groupe_id');
+    }
+
+    protected static function newFactory(): GroupeFactory
+    {
+        return GroupeFactory::new();
     }
 }
