@@ -118,6 +118,38 @@ class ConversionTiersTest extends TestCase
         $this->assertTrue($service->estAutorisee('ancien_client', 'client'));
     }
 
+    /**
+     * RG-22, ADR-L2-06 — archiver() ecrit l'entite ET sa ligne d'historique
+     * dans la MEME transaction, aucun evenement n'est publie.
+     */
+    public function test_archiver_bascule_le_statut_et_ecrit_lhistorique(): void
+    {
+        $tiers = Tiers::factory()->create(['filiale_id' => $this->filiale->getKey(), 'statut' => 'prospect']);
+
+        app(TransitionStatutTiers::class)->archiver($tiers, 'Doublon confirme', $this->auteur);
+
+        $tiers->refresh();
+        $this->assertSame('archive', $tiers->statut);
+
+        $historique = HistoriqueStatutTiers::query()->where('tiers_id', $tiers->getKey())->where('nouveau_statut', 'archive')->first();
+        $this->assertNotNull($historique);
+        $this->assertSame('prospect', $historique->ancien_statut);
+        $this->assertSame('Doublon confirme', $historique->motif);
+        $this->assertSame($this->auteur->getKey(), $historique->valide_par);
+    }
+
+    public function test_archiver_un_tiers_deja_archive_est_refuse(): void
+    {
+        $tiers = Tiers::factory()->archive()->create(['filiale_id' => $this->filiale->getKey()]);
+
+        try {
+            app(TransitionStatutTiers::class)->archiver($tiers, 'Nouvelle tentative', $this->auteur);
+            $this->fail('ConflitDonnees attendue.');
+        } catch (ConflitDonnees $exception) {
+            $this->assertSame('transition_statut_interdite', $exception->codeMetier);
+        }
+    }
+
     public function test_valider_sans_demande_echoue(): void
     {
         $tiers = Tiers::factory()->create(['filiale_id' => $this->filiale->getKey()]);

@@ -4,6 +4,7 @@ namespace Tests\Feature\Core\Services;
 
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Modules\Core\Exceptions\ConflitDonnees;
 use Modules\Core\Exceptions\UtilisateurHorsFiliale;
 use Modules\Core\Models\AffectationPiste as AffectationPisteModele;
 use Modules\Core\Models\Filiale;
@@ -142,6 +143,28 @@ class AffectationPisteTest extends TestCase
             ->where('role', 'co_commercial')
             ->whereNull('date_fin')
             ->count());
+    }
+
+    /**
+     * ADR-L2-03/ADR-L2-06-style « filet de dernier recours » : ajouter DEUX
+     * FOIS le meme co-commercial actif viole l'index unique
+     * uq_affectation_piste_active, et le SERVICE traduit la violation en
+     * 409 — jamais un 500.
+     */
+    public function test_ajouter_deux_fois_le_meme_co_commercial_actif_est_traduit_en_conflit(): void
+    {
+        $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        $coCommercial = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+
+        $service = app(AffectationPiste::class);
+        $service->ajouterCoCommercial($piste, $coCommercial, $this->auteur);
+
+        try {
+            $service->ajouterCoCommercial($piste, $coCommercial, $this->auteur);
+            $this->fail('ConflitDonnees attendue.');
+        } catch (ConflitDonnees $exception) {
+            $this->assertSame('transition_statut_interdite', $exception->codeMetier);
+        }
     }
 
     public function test_retirer_un_intervenant_renseigne_date_fin_sans_supprimer_la_ligne(): void

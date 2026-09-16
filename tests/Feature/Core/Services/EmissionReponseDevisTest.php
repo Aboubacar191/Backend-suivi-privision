@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Event;
 use Modules\Core\Events\DevisAccepte;
 use Modules\Core\Events\DevisEmis;
 use Modules\Core\Exceptions\ConflitDonnees;
+use Modules\Core\Exceptions\DonneeInvalideMetier;
 use Modules\Core\Models\Devis;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Groupe;
@@ -150,5 +151,17 @@ class EmissionReponseDevisTest extends TestCase
         $this->expectException(ConflitDonnees::class);
 
         app(ReponseDevis::class)->repondre($devis, 'accepte', $this->auteur);
+    }
+
+    public function test_repondre_avec_une_valeur_invalide_est_refuse(): void
+    {
+        $devis = Devis::factory()->emis()->create(['filiale_id' => $this->filiale->getKey(), 'piste_id' => $this->piste->getKey()]);
+
+        try {
+            app(ReponseDevis::class)->repondre($devis, 'en_attente', $this->auteur);
+            $this->fail('DonneeInvalideMetier attendue.');
+        } catch (DonneeInvalideMetier $exception) {
+            $this->assertSame('reponse_devis_invalide', $exception->codeMetier);
+        }
     }
 }
