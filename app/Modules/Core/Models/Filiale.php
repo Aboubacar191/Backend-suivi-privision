@@ -3,6 +3,7 @@
 namespace Modules\Core\Models;
 
 use Database\Factories\Core\FilialeFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -72,5 +73,20 @@ class Filiale extends Model
     protected static function newFactory(): FilialeFactory
     {
         return FilialeFactory::new();
+    }
+
+    /**
+     * BUG-L1-07 (QA-L1) — ARCHI-L1 § modele_donnees « core.filiale »
+     * (contrat gele) annonce ce scope explicite comme co-porteur, avec
+     * FilialePolicy, de la restriction de lecture. Il n'existait pas sur ce
+     * modele ; son comportement etait duplique dans
+     * Modules\Core\Services\ServiceFiliale::liste(), qui l'appelle
+     * desormais au lieu de repeter le whereIn().
+     *
+     * @return Builder<self>
+     */
+    public static function visiblesPar(Utilisateur $utilisateur): Builder
+    {
+        return self::query()->whereIn('id', $utilisateur->filialesAutorisees());
     }
 }
