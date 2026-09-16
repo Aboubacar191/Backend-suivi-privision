@@ -5,6 +5,7 @@ namespace Modules\Core\Models\Concerns;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Modules\Core\Contracts\ExposeFilialesAutorisees;
+use Modules\Core\Enums\NatureCloisonnement;
 use Modules\Core\Models\Scopes\FiltragePerimetreFiliale;
 
 /**
@@ -58,5 +59,20 @@ trait AppartientAFiliale
         }
 
         $model->setAttribute('filiale_id', $utilisateur->filialeId());
+    }
+
+    /**
+     * ARCHI-L1-ADDENDUM § standards.nature_de_cloisonnement_d_un_modele,
+     * ADR-L1-11 point (4) — DEFAUT : ::Commerciale, l'ensemble le PLUS
+     * ETROIT. Un modele qui oublie de se declarer est cloisonne trop fort,
+     * jamais trop faiblement : il echoue en se fermant (des lignes
+     * attendues manquent, les tests du lot tombent), jamais en ouvrant. Le
+     * defaut est un FILET, pas une dispense : chaque modele de nature
+     * Structure DOIT redeclarer explicitement natureCloisonnement() dans SA
+     * PROPRE classe (verifie par reflexion, test d'architecture 2).
+     */
+    public function natureCloisonnement(): NatureCloisonnement
+    {
+        return NatureCloisonnement::Commerciale;
     }
 }

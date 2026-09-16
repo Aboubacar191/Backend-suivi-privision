@@ -48,4 +48,58 @@ final class VerifiePerimetre
 
         return false;
     }
+
+    /**
+     * ARCHI-L1-ADDENDUM, ADR-L1-11 point (7) — destinee a la branche
+     * 'dirigeant_groupe' d'une Policy commerciale. Consulte UNIQUEMENT
+     * perimetreDeSupervision() (via Utilisateur::superviseFiliale()),
+     * jamais filialesAutorisees() : invariant de non-contamination.
+     */
+    public static function superviseCetteFiliale(
+        Utilisateur $utilisateur,
+        ?int $filialeId,
+        string $objetType,
+        ?int $objetId = null,
+    ): bool {
+        if ($filialeId !== null && $utilisateur->superviseFiliale($filialeId)) {
+            return true;
+        }
+
+        app(JournalAudit::class)->refusPerimetre(
+            $utilisateur->getKey(),
+            $filialeId,
+            $objetType,
+            $objetId,
+            request()->ip() ?? '',
+        );
+
+        return false;
+    }
+
+    /**
+     * ARCHI-L1-ADDENDUM, ADR-L1-11 point (7) — destinee aux branches
+     * mono-filiale (commercial, responsable_commercial, dg_filiale) d'une
+     * Policy commerciale. Compare a $utilisateur->filiale_id, jamais a un
+     * ensemble uni.
+     */
+    public static function estSaFiliale(
+        Utilisateur $utilisateur,
+        ?int $filialeId,
+        string $objetType,
+        ?int $objetId = null,
+    ): bool {
+        if ($filialeId !== null && $utilisateur->filiale_id !== null && $utilisateur->filiale_id === $filialeId) {
+            return true;
+        }
+
+        app(JournalAudit::class)->refusPerimetre(
+            $utilisateur->getKey(),
+            $filialeId,
+            $objetType,
+            $objetId,
+            request()->ip() ?? '',
+        );
+
+        return false;
+    }
 }

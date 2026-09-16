@@ -85,6 +85,25 @@ class Utilisateur extends Authenticatable implements ExposeFilialesAutorisees
      */
     private ?array $filialesAutoriseesMemoisees = null;
 
+    /**
+     * ARCHI-L1-ADDENDUM, ADR-L1-11 point (3) — memoisation PROPRE de
+     * perimetreDeSupervision(), independante de $filialesAutoriseesMemoisees.
+     * Chacun des trois ensembles a sa propre propriete : melanger leur
+     * memoisation reviendrait a réintroduire un seul « perimetre » generique
+     * (interdit par conventions.nommage_des_ensembles).
+     *
+     * @var list<int>|null
+     */
+    private ?array $perimetreDeSupervisionMemoise = null;
+
+    /**
+     * ARCHI-L1-ADDENDUM, ADR-L1-11 point (3) — memoisation propre de
+     * perimetreCommercial().
+     *
+     * @var list<int>|null
+     */
+    private ?array $perimetreCommercialMemoise = null;
+
     protected function casts(): array
     {
         return [
@@ -188,6 +207,87 @@ class Utilisateur extends Authenticatable implements ExposeFilialesAutorisees
     }
 
     /**
+     * ARCHI-L1-ADDENDUM, ADR-L1-11 point (3) — lecture NUE de
+     * core.perimetre_supervision pour cet utilisateur, SANS AUCUNE UNION.
+     * Rend [] si le compte ne porte pas dirigeant_groupe (et pour tout
+     * autre compte : cas limite n.2 de SPEC-L1, un perimetre vide est un
+     * etat legitime). C'est la SEULE lecture SQL de perimetre du systeme :
+     * perimetreCommercial() et superviseFiliale() la consomment sans jamais
+     * relire la table (seuils_qualite.requetes_max_resolution_perimetre=1).
+     *
+     * @return list<int>
+     */
+    public function perimetreDeSupervision(): array
+    {
+        if ($this->perimetreDeSupervisionMemoise !== null) {
+            return $this->perimetreDeSupervisionMemoise;
+        }
+
+        if (! $this->hasRole('dirigeant_groupe')) {
+            return $this->perimetreDeSupervisionMemoise = [];
+        }
+
+        return $this->perimetreDeSupervisionMemoise = PerimetreSupervision::query()
+            ->where('utilisateur_id', $this->getKey())
+            ->pluck('filiale_id')
+            ->all();
+    }
+
+    /**
+     * ARCHI-L1-ADDENDUM, ADR-L1-11 point (3) — perimetre de CONTENU
+     * COMMERCIAL : union des CONTRIBUTIONS des seuls roles porteurs d'un
+     * droit commercial (standards.regle_de_composition_des_filtres,
+     * CA-19).
+     *   - commercial / responsable_commercial / dg_filiale versent
+     *     [filiale_id] (leur propre filiale) ;
+     *   - dirigeant_groupe verse perimetreDeSupervision() ;
+     *   - admin_groupe verse l'ENSEMBLE VIDE — absence d'octroi (matrice du
+     *     CDC section 6 : le tiret d'admin_groupe sur tiers/piste/activite/
+     *     devis n'est pas une interdiction), element NEUTRE de l'union :
+     *     il n'apporte rien et ne retire rien a ce qu'un autre role du meme
+     *     compte apporte. Un `if hasRole(admin_groupe) return false` serait
+     *     au contraire un element ABSORBANT, qui casserait le cumul
+     *     admin_groupe + dirigeant_groupe voulu par le CDC (cas limite n.7
+     *     de SPEC-L1) : cette branche n'existe donc PAS ici, volontairement.
+     *
+     * N'execute AUCUNE requete que perimetreDeSupervision() n'ait deja
+     * executee.
+     *
+     * @return list<int>
+     */
+    public function perimetreCommercial(): array
+    {
+        if ($this->perimetreCommercialMemoise !== null) {
+            return $this->perimetreCommercialMemoise;
+        }
+
+        $filiales = [];
+
+        if ($this->filiale_id !== null && $this->hasAnyRole(['commercial', 'responsable_commercial', 'dg_filiale'])) {
+            $filiales[] = $this->filiale_id;
+        }
+
+        $filiales = array_merge($filiales, $this->perimetreDeSupervision());
+
+        // admin_groupe : ABSENCE D'OCTROI volontaire, ensemble vide, jamais
+        // une branche « return [] » anticipee — voir le docbloc ci-dessus.
+
+        return $this->perimetreCommercialMemoise = array_values(array_unique($filiales));
+    }
+
+    /**
+     * ARCHI-L1-ADDENDUM, ADR-L1-11 point (3) — SEULE porte d'entree
+     * autorisee de la branche 'dirigeant_groupe' d'une Policy commerciale
+     * (standards.forme_imposee_des_policies_commerciales). Ne consulte que
+     * perimetreDeSupervision() : jamais un ensemble uni entre plusieurs
+     * roles (invariant de non-contamination).
+     */
+    public function superviseFiliale(int $filialeId): bool
+    {
+        return in_array($filialeId, $this->perimetreDeSupervision(), true);
+    }
+
+    /**
      * ARCHI-L1 § filtres_cumules.filtre_2_perimetre, resolution 5 et
      * ADR-L1-03.tenue_de_CA_15 — narrowing VOLONTAIRE du perimetre memoise
      * pour la duree de la requete HTTP courante, appele par
@@ -196,10 +296,25 @@ class Utilisateur extends Authenticatable implements ExposeFilialesAutorisees
      * Ne relit JAMAIS la base : c'est un retrecissement en memoire, jamais
      * un elargissement — l'appelant est seul responsable d'avoir verifie
      * l'appartenance au perimetre avant d'appeler cette methode.
+     *
+     * ARCHI-L1-ADDENDUM, ADR-L1-11 point (3) — devient une INTERSECTION
+     * appliquee aux TROIS ensembles memoises, jamais une simple
+     * affectation : sans quoi un ensemble encore non resolu au moment du
+     * retrecissement (ex. perimetreCommercial() jamais appelee avant)
+     * repartirait large au premier appel qui le resoudrait APRES coup. On
+     * force donc la resolution des trois AVANT de les intersecter.
      */
     public function restreindreFilialesAutoriseesA(int $filialeId): void
     {
-        $this->filialesAutoriseesMemoisees = [$filialeId];
+        // Force la resolution des trois ensembles avant tout retrecissement
+        // (piege documente ci-dessus).
+        $this->filialesAutorisees();
+        $this->perimetreDeSupervision();
+        $this->perimetreCommercial();
+
+        $this->filialesAutoriseesMemoisees = array_values(array_intersect($this->filialesAutoriseesMemoisees, [$filialeId]));
+        $this->perimetreDeSupervisionMemoise = array_values(array_intersect($this->perimetreDeSupervisionMemoise, [$filialeId]));
+        $this->perimetreCommercialMemoise = array_values(array_intersect($this->perimetreCommercialMemoise, [$filialeId]));
     }
 
     /**

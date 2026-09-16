@@ -6,8 +6,11 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Mockery;
+use Modules\Core\Enums\NatureCloisonnement;
+use Modules\Core\Exceptions\ModeleAuthentifiableNonConforme;
 use Modules\Core\Models\Scopes\FiltragePerimetreFiliale;
 use Tests\Support\UtilisateurAvecFiliales;
+use Tests\Support\UtilisateurFictif;
 use Tests\TestCase;
 
 /**
@@ -42,14 +45,22 @@ class FiltragePerimetreFilialeTest extends TestCase
         $this->addToAssertionCount(1);
     }
 
-    // Le test « leve une exception si l'utilisateur authentifie n'implemente
-    // pas le contrat » de L0 est retire : ADR-L1-01 (contrat gele ARCHI-L1)
-    // rend ce cas IMPOSSIBLE plutot que seulement interdit a l'execution.
-    // Modules\Core\Models\Utilisateur est desormais le SEUL modele
-    // authentifiable de l'application et implemente
-    // ExposeFilialesAutorisees directement (config/auth.php) ; App\Models\User
-    // est supprime. Le garde defensif correspondant a ete retire de
-    // FiltragePerimetreFiliale pour la meme raison (voir son commentaire).
+    // ARCHI-L1-ADDENDUM, ADR-L1-13 — le garde retire en L1 (au motif d'une
+    // impossibilite qu'ADR-L1-01 affirmait a tort structurelle) est
+    // RESTAURE : un utilisateur authentifie qui n'implemente pas
+    // ExposeFilialesAutorisees ferme le systeme (exception dediee), il ne
+    // fait plus « comme si de rien n'etait ».
+    public function test_leve_une_exception_si_lutilisateur_authentifie_nimplemente_pas_le_contrat(): void
+    {
+        Auth::login(new UtilisateurFictif);
+
+        $builder = Mockery::mock(Builder::class);
+        $builder->shouldNotReceive('whereIn');
+
+        $this->expectException(ModeleAuthentifiableNonConforme::class);
+
+        (new FiltragePerimetreFiliale)->apply($builder, $this->modeleDeTest());
+    }
 
     public function test_filtre_sur_les_filiales_autorisees_de_lutilisateur_authentifie(): void
     {
@@ -90,13 +101,42 @@ class FiltragePerimetreFilialeTest extends TestCase
         $this->addToAssertionCount(1);
     }
 
-    private function modeleDeTest(): Model
+    // ARCHI-L1-ADDENDUM, ADR-L1-11 point (6) — un modele de nature
+    // Commerciale fait consulter perimetreCommercial(), jamais
+    // filialesAutorisees() : c'est le mecanisme meme qui tient CA-19 au
+    // niveau du Global Scope (pas seulement au niveau d'une Policy).
+    public function test_un_modele_de_nature_commerciale_consulte_perimetreCommercial(): void
     {
-        return new class extends Model
+        Auth::login(new UtilisateurAvecFiliales([3, 7], perimetreCommercial: [3]));
+
+        $builder = Mockery::mock(Builder::class);
+        $builder->shouldReceive('whereIn')
+            ->once()
+            ->with('core.piste_test.filiale_id', [3])
+            ->andReturnSelf();
+
+        (new FiltragePerimetreFiliale)->apply($builder, $this->modeleDeTest(NatureCloisonnement::Commerciale));
+
+        $this->addToAssertionCount(1);
+    }
+
+    private function modeleDeTest(NatureCloisonnement $nature = NatureCloisonnement::Structure): Model
+    {
+        return new class($nature) extends Model
         {
             protected $table = 'core.piste_test';
 
             public $timestamps = false;
+
+            public function __construct(private readonly NatureCloisonnement $nature = NatureCloisonnement::Structure)
+            {
+                parent::__construct();
+            }
+
+            public function natureCloisonnement(): NatureCloisonnement
+            {
+                return $this->nature;
+            }
         };
     }
 }

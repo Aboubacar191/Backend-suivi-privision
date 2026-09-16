@@ -6,6 +6,9 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Scope;
 use Illuminate\Support\Facades\Auth;
+use Modules\Core\Contracts\ExposeFilialesAutorisees;
+use Modules\Core\Enums\NatureCloisonnement;
+use Modules\Core\Exceptions\ModeleAuthentifiableNonConforme;
 
 /**
  * RGL0-05, CA-04 — Global Scope de cloisonnement par filiale.
@@ -14,6 +17,12 @@ use Illuminate\Support\Facades\Auth;
  * dans l'ordre module actif -> perimetre (ce scope) -> role (Policy). Ce
  * scope porte a lui seul le deuxieme filtre pour tout modele utilisant le
  * trait Modules\Core\Models\Concerns\AppartientAFiliale.
+ *
+ * ARCHI-L1-ADDENDUM, ADR-L1-11 point (6) — choisit l'ensemble a appliquer
+ * selon $model->natureCloisonnement() : ::Structure -> filialesAutorisees(),
+ * ::Commerciale -> perimetreCommercial(). Un ensemble VIDE produit
+ * whereIn(colonne, []) donc zero ligne : le scope ne se retire JAMAIS au
+ * motif que l'ensemble est vide (standards.mode_d_echec_impose).
  *
  * Retirer ce scope via withoutGlobalScope() est interdit hors commande
  * systeme, et doit alors etre commente et justifie a l'endroit de l'appel
@@ -46,15 +55,35 @@ class FiltragePerimetreFiliale implements Scope
             return;
         }
 
-        // ADR-L1-01 (contrat gele ARCHI-L1) : Modules\Core\Models\Utilisateur
-        // est le SEUL modele authentifiable de l'application et implemente
-        // Modules\Core\Contracts\ExposeFilialesAutorisees directement (voir
-        // config/auth.php, providers.users.model). Le garde defensif de L0
-        // (« que se passe-t-il si le modele authentifiable n'implemente pas
-        // le contrat ? ») n'a plus d'objet : une seule classe authentifiable
-        // existe, elle porte le contrat, et App\Models\User a ete supprime
-        // (ADR-L1-01) — la coexistence redoutee est devenue IMPOSSIBLE
-        // plutot que seulement interdite par une verification a l'execution.
-        $builder->whereIn($model->qualifyColumn('filiale_id'), $utilisateur->filialesAutorisees());
+        // ADR-L1-13 — ADR-L1-01 posait un modele authentifiable UNIQUE et en
+        // deduisait une IMPOSSIBILITE structurelle de coexistence. Mesure
+        // (audit QA, storage/app/qa-l1/POINT-E.txt) : cette impossibilite
+        // n'est que CONVENTIONNELLE, elle tient tant que config/auth.php
+        // n'est pas surcharge (AUTH_MODEL, second garde, paquet tiers). Ce
+        // garde restaure ferme le systeme AU POINT D'USAGE si la
+        // contradiction survient malgre tout : il couvre les vecteurs que
+        // la configuration figee (config/auth.php, sans env()) ne couvre
+        // pas.
+        if (! $utilisateur instanceof ExposeFilialesAutorisees) {
+            throw new ModeleAuthentifiableNonConforme($utilisateur::class);
+        }
+
+        // method_exists() et non « instanceof AppartientAFiliale » :
+        // AppartientAFiliale est un TRAIT PHP, jamais un type valide pour
+        // instanceof (silencieusement toujours faux). En pratique ce scope
+        // n'est ajoute que par des modeles utilisant le trait
+        // (bootAppartientAFiliale()) ; le repli ::Commerciale ne joue que
+        // pour un appel direct hors de ce mecanisme (tests unitaires bas
+        // niveau du Scope) — et reste le plus etroit, coherent avec le
+        // defaut du trait.
+        $nature = method_exists($model, 'natureCloisonnement')
+            ? $model->natureCloisonnement()
+            : NatureCloisonnement::Commerciale;
+
+        $filiales = $nature === NatureCloisonnement::Structure
+            ? $utilisateur->filialesAutorisees()
+            : $utilisateur->perimetreCommercial();
+
+        $builder->whereIn($model->qualifyColumn('filiale_id'), $filiales);
     }
 }

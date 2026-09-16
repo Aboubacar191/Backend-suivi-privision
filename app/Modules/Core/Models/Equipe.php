@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Modules\Core\Enums\NatureCloisonnement;
 use Modules\Core\Models\Concerns\AppartientAFiliale;
 
 /**
@@ -86,5 +87,16 @@ class Equipe extends Model
     protected static function newFactory(): EquipeFactory
     {
         return EquipeFactory::new();
+    }
+
+    /**
+     * ARCHI-L1-ADDENDUM § standards.nature_de_cloisonnement_d_un_modele,
+     * ADR-L1-11 point (5) — la matrice du CDC section 6 donne a
+     * admin_groupe C L M A sur les equipes : ce n'est pas du contenu
+     * commercial.
+     */
+    public function natureCloisonnement(): NatureCloisonnement
+    {
+        return NatureCloisonnement::Structure;
     }
 }
