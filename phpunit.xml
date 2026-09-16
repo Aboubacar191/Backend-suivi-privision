@@ -23,10 +23,21 @@
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="BROADCAST_CONNECTION" value="null"/>
         <env name="CACHE_STORE" value="array"/>
-        <!-- Ni DB_CONNECTION ni DB_DATABASE ne sont surcharges ici : le
-             depot n'utilise jamais SQLite (CLAUDE.md, mission dev-backend
-             itr 2). La connexion pgsql de .env s'applique si un test venait
-             a ouvrir une connexion base ; aucun test actuel n'en ouvre. -->
+        <!-- BUG-L1-10 (QA-L1, iteration 1) : php artisan test executait
+             RefreshDatabase sur crm_pilocom — la base de DEVELOPPEMENT elle
+             meme (celle de .env) — faute de surcharge, la detruisant a
+             chaque lancement. DB_CONNECTION reste pgsql (CLAUDE.md : aucune
+             bascule SQLite) ; seul DB_DATABASE change, vers une base de TEST
+             dediee creee dans le MEME conteneur PostgreSQL (port hote 5433).
+             .env.testing porte deja DB_DATABASE=crm_pilocom_test ; les deux
+             valeurs ci-dessous sont volontairement redondantes avec lui :
+             phpunit.xml est charge par TOUT lanceur de tests (y compris hors
+             CLI artisan), .env.testing n'est lu QUE quand APP_ENV=testing
+             est deja positionne avant le bootstrap Laravel — les deux
+             mecanismes doivent donc converger vers la meme base pour ne pas
+             dependre de l'ordre de chargement. -->
+        <env name="DB_CONNECTION" value="pgsql"/>
+        <env name="DB_DATABASE" value="crm_pilocom_test"/>
         <env name="DB_URL" value=""/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
