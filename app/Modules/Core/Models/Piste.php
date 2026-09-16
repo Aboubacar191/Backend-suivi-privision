@@ -1,0 +1,190 @@
+<?php
+
+namespace Modules\Core\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
+use Modules\Core\Enums\NatureCloisonnement;
+use Modules\Core\Models\Concerns\AppartientAFiliale;
+
+/**
+ * ARCHI-L2 § modele_donnees « core.piste » — docs/schema-donnees.md
+ * lignes 219-227.
+ *
+ * AUCUNE colonne equipe_id (ADR-L0-11) : l'equipe d'une piste se DERIVE des
+ * intervenants actifs de core.affectation_piste. Pas de scope de derivation
+ * ici : hors perimetre de cette mission (Policies/Services).
+ *
+ * porteur_id est une valeur COURANTE DENORMALISEE, la source de verite etant
+ * core.affectation_piste. L'invariant (porteur_id == utilisateur_id de
+ * l'unique ligne role='porteur' AND date_fin IS NULL) est verrouille par
+ * Core\Services\AffectationPiste (mission separee), pas par ce modele.
+ *
+ * SUPPRESSION PHYSIQUE INTERDITE (RG-22) : archive = true, aucun SoftDeletes.
+ *
+ * @property int $id
+ * @property int $filiale_id
+ * @property int $tiers_id
+ * @property string $intitule
+ * @property string|null $besoin
+ * @property int|null $budget_alloue
+ * @property string|null $contraintes
+ * @property Carbon|null $date_decision_estimee
+ * @property int|null $origine_contact_id
+ * @property string|null $premier_contact_nom
+ * @property string|null $premier_contact_fonction
+ * @property int|null $premier_contact_pouvoir
+ * @property Carbon|null $date_premier_contact
+ * @property string $statut
+ * @property int|null $motif_id
+ * @property string $concurrence
+ * @property int $porteur_id
+ * @property bool $archive
+ * @property int|null $created_by
+ * @property int|null $updated_by
+ */
+class Piste extends Model
+{
+    use AppartientAFiliale;
+
+    protected $table = 'core.piste';
+
+    protected $fillable = [
+        'filiale_id',
+        'tiers_id',
+        'intitule',
+        'besoin',
+        'budget_alloue',
+        'contraintes',
+        'date_decision_estimee',
+        'origine_contact_id',
+        'premier_contact_nom',
+        'premier_contact_fonction',
+        'premier_contact_pouvoir',
+        'date_premier_contact',
+        'statut',
+        'motif_id',
+        'concurrence',
+        'porteur_id',
+        'archive',
+        'created_by',
+        'updated_by',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'budget_alloue' => 'integer',
+            'date_decision_estimee' => 'date',
+            'premier_contact_pouvoir' => 'integer',
+            'date_premier_contact' => 'date',
+            'archive' => 'boolean',
+        ];
+    }
+
+    /**
+     * ARCHI-L2 § conventions.nature_de_cloisonnement_des_dix_tables_de_L2.
+     */
+    public function natureCloisonnement(): NatureCloisonnement
+    {
+        return NatureCloisonnement::Commerciale;
+    }
+
+    /**
+     * @return BelongsTo<Filiale, $this>
+     */
+    public function filiale(): BelongsTo
+    {
+        return $this->belongsTo(Filiale::class, 'filiale_id');
+    }
+
+    /**
+     * @return BelongsTo<Tiers, $this>
+     */
+    public function tiers(): BelongsTo
+    {
+        return $this->belongsTo(Tiers::class, 'tiers_id');
+    }
+
+    /**
+     * @return BelongsTo<OrigineContact, $this>
+     */
+    public function origineContact(): BelongsTo
+    {
+        return $this->belongsTo(OrigineContact::class, 'origine_contact_id');
+    }
+
+    /**
+     * @return BelongsTo<MotifPerte, $this>
+     */
+    public function motif(): BelongsTo
+    {
+        return $this->belongsTo(MotifPerte::class, 'motif_id');
+    }
+
+    /**
+     * @return BelongsTo<Utilisateur, $this>
+     */
+    public function porteur(): BelongsTo
+    {
+        return $this->belongsTo(Utilisateur::class, 'porteur_id');
+    }
+
+    /**
+     * @return HasMany<AffectationPiste, $this>
+     */
+    public function affectations(): HasMany
+    {
+        return $this->hasMany(AffectationPiste::class, 'piste_id');
+    }
+
+    /**
+     * @return HasMany<PisteCategorieSolution, $this>
+     */
+    public function categoriesSolution(): HasMany
+    {
+        return $this->hasMany(PisteCategorieSolution::class, 'piste_id');
+    }
+
+    /**
+     * @return HasMany<HistoriqueStatutPiste, $this>
+     */
+    public function historiqueStatuts(): HasMany
+    {
+        return $this->hasMany(HistoriqueStatutPiste::class, 'piste_id');
+    }
+
+    /**
+     * @return HasMany<Activite, $this>
+     */
+    public function activites(): HasMany
+    {
+        return $this->hasMany(Activite::class, 'piste_id');
+    }
+
+    /**
+     * @return HasMany<Devis, $this>
+     */
+    public function devis(): HasMany
+    {
+        return $this->hasMany(Devis::class, 'piste_id');
+    }
+
+    /**
+     * @return BelongsTo<Utilisateur, $this>
+     */
+    public function createur(): BelongsTo
+    {
+        return $this->belongsTo(Utilisateur::class, 'created_by');
+    }
+
+    /**
+     * @return BelongsTo<Utilisateur, $this>
+     */
+    public function modificateur(): BelongsTo
+    {
+        return $this->belongsTo(Utilisateur::class, 'updated_by');
+    }
+}
