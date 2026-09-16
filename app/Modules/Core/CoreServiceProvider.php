@@ -16,14 +16,12 @@ use Modules\Core\Models\Groupe;
 use Modules\Core\Models\ModuleFiliale;
 use Modules\Core\Models\MotifPerte;
 use Modules\Core\Models\OrigineContact;
-use Modules\Core\Models\PerimetreSupervision;
 use Modules\Core\Models\TypeActivite;
 use Modules\Core\Models\Utilisateur;
 use Modules\Core\Policies\EquipePolicy;
 use Modules\Core\Policies\FilialePolicy;
 use Modules\Core\Policies\GroupePolicy;
 use Modules\Core\Policies\ModuleFilialePolicy;
-use Modules\Core\Policies\PerimetreSupervisionPolicy;
 use Modules\Core\Policies\ReferentielPolicy;
 use Modules\Core\Policies\UtilisateurPolicy;
 use Modules\Core\Services\Repli\ComptesDetenusIndisponibles;
@@ -66,6 +64,19 @@ class CoreServiceProvider extends ServiceProvider
     /**
      * ARCHI-L1 § filtres_cumules.filtre_3_role — une Policy par modele,
      * ReferentielPolicy enregistree cinq fois (ADR-L1-06).
+     *
+     * ARCHI-L1-ADDENDUM, ADR-L1-12 — core.perimetre_supervision N'A PAS de
+     * Policy propre, VOLONTAIREMENT : l'autorisation de voir/gerer le
+     * perimetre d'un utilisateur est deja portee, seule, par
+     * UtilisateurPolicy::voirPerimetre/gererPerimetre (le sujet reel de
+     * l'autorisation est l'utilisateur CIBLE, pas une ligne de perimetre).
+     * PerimetreSupervisionPolicy en portait une copie STRICTEMENT
+     * IDENTIQUE, jamais atteinte par aucune route (mesuree par sonde de
+     * substitution, storage/app/qa-l1/C5-SONDE-POLICY.txt) : supprimee ici
+     * plutot que maintenue morte. Un Gate::allows() sur
+     * core.perimetre_supervision refuse donc par defaut pour TOUS les
+     * roles (comportement Laravel standard, desormais teste explicitement —
+     * voir tests/Feature/Core/PerimetreSupervisionSansPolicyTest.php).
      */
     private function enregistrerPolicies(): void
     {
@@ -73,7 +84,6 @@ class CoreServiceProvider extends ServiceProvider
         Gate::policy(Filiale::class, FilialePolicy::class);
         Gate::policy(Equipe::class, EquipePolicy::class);
         Gate::policy(Utilisateur::class, UtilisateurPolicy::class);
-        Gate::policy(PerimetreSupervision::class, PerimetreSupervisionPolicy::class);
         Gate::policy(ModuleFiliale::class, ModuleFilialePolicy::class);
 
         Gate::policy(OrigineContact::class, ReferentielPolicy::class);

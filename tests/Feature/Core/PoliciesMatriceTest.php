@@ -190,15 +190,21 @@ class PoliciesMatriceTest extends TestCase
         $this->assertTrue(Gate::forUser($admin)->allows('viewAny', Utilisateur::class));
     }
 
-    // CA-19 volet L1 (b) — le mecanisme RolesCumules lui-meme, sur une
-    // Policy TEMOIN de ressource commerciale (aucune n'existe avant L2) :
-    // admin_groupe SEUL -> false ; CUMUL admin_groupe + dirigeant_groupe ->
-    // true dans le perimetre du second role. C'est le test qui interdit un
-    // `if hasRole(admin_groupe) return false` en tete de methode.
+    // ARCHI-L1-ADDENDUM, ADR-L1-11 — conventions.strategie_tests
+    // .test_discriminant, PERMANENT (remplace
+    // tests/Feature/QA/AuditL1Test::test_ca19_admin_groupe_et_cumul,
+    // instrumentation d'audit destinee a etre retiree une fois l'anomalie
+    // fermee). Compte cumulant admin_groupe + dirigeant_groupe,
+    // perimetre_supervision = [filiale A] SEULE, un objet commercial en A
+    // et un en B : true sur A, FALSE sur B — c'est ce second cas qui
+    // distingue une branche de match ('admin_groupe' => false) d'un return
+    // anticipe (qui aurait aussi donne false sur A, masquant le defaut).
+    // Complete par son miroir : admin_groupe SEUL -> false sur A et B.
     public function test_ca19_cumul_admin_et_dirigeant_groupe_accede_au_titre_de_dirigeant(): void
     {
         $groupe = Groupe::factory()->create();
-        $filiale = Filiale::factory()->for($groupe)->create();
+        $filialeA = Filiale::factory()->for($groupe)->create();
+        $filialeB = Filiale::factory()->for($groupe)->create();
 
         $adminSeul = Utilisateur::factory()->compteGroupe()->create();
         $adminSeul->assignRole('admin_groupe');
@@ -209,7 +215,7 @@ class PoliciesMatriceTest extends TestCase
 
         PerimetreSupervision::query()->create([
             'utilisateur_id' => $cumul->getKey(),
-            'filiale_id' => $filiale->getKey(),
+            'filiale_id' => $filialeA->getKey(),
             'attribue_par' => $attributeur->getKey(),
             'attribue_at' => now(),
         ]);
@@ -217,12 +223,20 @@ class PoliciesMatriceTest extends TestCase
         $temoin = new PolicyTemoinCommerciale;
 
         $this->assertFalse(
-            $temoin->view($adminSeul, $filiale->getKey()),
+            $temoin->view($adminSeul, $filialeA->getKey()),
             'admin_groupe SEUL ne doit avoir AUCUN acces au contenu commercial (CA-19).'
         );
+        $this->assertFalse(
+            $temoin->view($adminSeul, $filialeB->getKey()),
+            'admin_groupe SEUL ne doit avoir AUCUN acces au contenu commercial (CA-19), quelle que soit la filiale.'
+        );
         $this->assertTrue(
-            $temoin->view($cumul, $filiale->getKey()),
-            'Le cumul admin_groupe + dirigeant_groupe doit acceder au titre de dirigeant_groupe (conventions.roles_cumules).'
+            $temoin->view($cumul, $filialeA->getKey()),
+            'Le cumul admin_groupe + dirigeant_groupe doit acceder au titre de dirigeant_groupe, DANS son perimetre (conventions.roles_cumules).'
+        );
+        $this->assertFalse(
+            $temoin->view($cumul, $filialeB->getKey()),
+            'CA-19 cumul : acces hors du perimetre de supervision (filiale B non couverte par perimetre_supervision).'
         );
     }
 }

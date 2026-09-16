@@ -62,6 +62,13 @@ class UtilisateurPolicy
      * — « dirigeant_groupe lit SON perimetre et seulement le sien :
      * GET /utilisateurs/{id}/perimetre est autorise si {id} est lui-meme,
      * 403 sinon. »
+     *
+     * ARCHI-L1-ADDENDUM, ADR-L1-12 — cette methode porte SEULE la ligne
+     * perimetres_de_supervision de la matrice du CDC section 6 :
+     * core.perimetre_supervision n'a volontairement PAS de Policy propre
+     * (PerimetreSupervisionPolicy supprimee, jamais atteinte par aucune
+     * route). Le sujet reel de l'autorisation est l'utilisateur CIBLE dont
+     * on consulte le perimetre, pas une ligne de perimetre.
      */
     public function voirPerimetre(Utilisateur $utilisateur, Utilisateur $cible): bool
     {
@@ -72,6 +79,11 @@ class UtilisateurPolicy
         });
     }
 
+    /**
+     * ARCHI-L1-ADDENDUM, ADR-L1-12 — porte SEULE, avec voirPerimetre()
+     * ci-dessus, l'autorisation de gerer core.perimetre_supervision (voir
+     * son docbloc pour la raison de l'absence de Policy dediee).
+     */
     public function gererPerimetre(Utilisateur $utilisateur): bool
     {
         return RolesCumules::unRoleParmi($utilisateur, ['admin_groupe']);

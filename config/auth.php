@@ -5,6 +5,17 @@
 // est CONSERVEE : identifiant de configuration du framework (referencee par
 // defaults.passwords et par le garde sanctum), pas un nom metier — la
 // renommer coute trois points de synchronisation pour un gain cosmetique.
+//
+// ARCHI-L1-ADDENDUM, ADR-L1-13 point (1) : 'model' ci-dessous n'est PLUS lu
+// via env('AUTH_MODEL', ...). ADR-L1-01 posait un modele authentifiable
+// UNIQUE ; ADR-L1-13 a mesure que cette unicite n'etait que
+// CONVENTIONNELLE (une variable d'environnement pouvait la contredire, la
+// plus mutable et la moins auditee des surfaces d'un deploiement — OWASP
+// Top 10 A05). Aucune exigence ne porte le besoin de changer de modele
+// authentifiable par environnement : cette cle n'est PAS un point
+// d'extension. Le vecteur restant (second garde, paquet tiers) est couvert
+// par le garde restaure dans
+// Modules\Core\Models\Scopes\FiltragePerimetreFiliale.
 use Modules\Core\Models\Utilisateur;
 
 return [
@@ -69,7 +80,7 @@ return [
     'providers' => [
         'users' => [
             'driver' => 'eloquent',
-            'model' => env('AUTH_MODEL', Utilisateur::class),
+            'model' => Utilisateur::class,
         ],
 
         // 'users' => [
