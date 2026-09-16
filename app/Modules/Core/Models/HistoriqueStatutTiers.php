@@ -2,6 +2,7 @@
 
 namespace Modules\Core\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -122,5 +123,20 @@ class HistoriqueStatutTiers extends Model
     public function modificateur(): BelongsTo
     {
         return $this->belongsTo(Utilisateur::class, 'updated_by');
+    }
+
+    /**
+     * ADR-L2-04 point (5) — toute lecture destinee a l'AFFICHAGE ou au
+     * COMPTAGE filtre valide_par IS NOT NULL : sans ce scope, une demande de
+     * conversion EN ATTENTE (fait non encore survenu) serait comptee comme
+     * une conversion averee. C'est LUI qui doit etre utilise, jamais un
+     * where ecrit a la main.
+     *
+     * @param  Builder<self>  $query
+     * @return Builder<self>
+     */
+    public function scopeValides(Builder $query): Builder
+    {
+        return $query->whereNotNull('valide_par');
     }
 }

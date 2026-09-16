@@ -202,4 +202,14 @@ class Tiers extends Model
     {
         return $this->belongsTo(Utilisateur::class, 'updated_by');
     }
+
+    /**
+     * ARCHI-L2 § ADR-L2-02, branche 'responsable_commercial' de TiersPolicy —
+     * un tiers releve de l'equipe du titulaire courant. Predicat du MODELE
+     * (GARDE 1 ne porte que sur les fichiers de Policy).
+     */
+    public function releveDeLequipe(?int $equipeId): bool
+    {
+        return $equipeId !== null && $this->titulaire?->equipe_id === $equipeId;
+    }
 }

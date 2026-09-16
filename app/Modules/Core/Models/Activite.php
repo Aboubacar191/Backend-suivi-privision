@@ -157,4 +157,38 @@ class Activite extends Model
     {
         return $this->belongsTo(Utilisateur::class, 'updated_by');
     }
+
+    /**
+     * ARCHI-L2 § ADR-L2-02, branche 'commercial' d'ActivitePolicy — l'auteur
+     * voit toujours ce qu'il a saisi ; a defaut, l'acces se DERIVE de la
+     * piste rattachee (porteur ou co-commercial), quand elle existe
+     * (piste_id NULLABLE : prospection amont, EF-5.7). Predicat du MODELE.
+     */
+    public function appartientA(Utilisateur $utilisateur): bool
+    {
+        if ($this->auteur_id === $utilisateur->getKey()) {
+            return true;
+        }
+
+        return $this->piste !== null
+            && ($this->piste->porteur_id === $utilisateur->getKey() || $this->piste->estCoCommercial($utilisateur));
+    }
+
+    /**
+     * Branche 'responsable_commercial' — l'activite releve de l'equipe si sa
+     * piste en releve, ou a defaut si son auteur en fait partie (activite
+     * sans piste, prospection amont).
+     */
+    public function releveDeLequipe(?int $equipeId): bool
+    {
+        if ($equipeId === null) {
+            return false;
+        }
+
+        if ($this->piste !== null && $this->piste->releveDeLequipe($equipeId)) {
+            return true;
+        }
+
+        return $this->auteur?->equipe_id === $equipeId;
+    }
 }

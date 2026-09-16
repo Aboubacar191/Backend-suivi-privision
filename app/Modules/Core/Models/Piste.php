@@ -141,6 +141,19 @@ class Piste extends Model
     }
 
     /**
+     * docs/securite-droits.md § « Derivation de l'equipe d'une piste »
+     * (ADR-L0-11) — intervenants ACTIFS (date_fin IS NULL), porteur et
+     * co-commerciaux. Source de PistePolicy::estCoCommercial() et
+     * ::releveDeLequipe() : jamais une colonne denormalisee.
+     *
+     * @return HasMany<AffectationPiste, $this>
+     */
+    public function affectationsActives(): HasMany
+    {
+        return $this->hasMany(AffectationPiste::class, 'piste_id')->whereNull('date_fin');
+    }
+
+    /**
      * @return HasMany<PisteCategorieSolution, $this>
      */
     public function categoriesSolution(): HasMany
@@ -186,5 +199,34 @@ class Piste extends Model
     public function modificateur(): BelongsTo
     {
         return $this->belongsTo(Utilisateur::class, 'updated_by');
+    }
+
+    /**
+     * RG-02, EF-7.2 — ARCHI-L2 § ADR-L2-02, appelee depuis la branche
+     * 'commercial' de PistePolicy. $utilisateur est co-commercial (pas
+     * porteur) si une affectation ACTIVE role='co_commercial' le rattache.
+     * Predicat du MODELE, pas de la Policy : GARDE 1 (aucun flot de
+     * controle dans un fichier de Policy) ne s'applique pas ici.
+     */
+    public function estCoCommercial(Utilisateur $utilisateur): bool
+    {
+        return $this->affectationsActives
+            ->where('role', 'co_commercial')
+            ->contains(fn (AffectationPiste $affectation): bool => $affectation->utilisateur_id === $utilisateur->getKey());
+    }
+
+    /**
+     * docs/securite-droits.md § « Derivation de l'equipe d'une piste »
+     * (ADR-L0-11, correction du 14/09/2026) — une piste RELEVE D'UNE EQUIPE
+     * si au moins un de ses intervenants actifs (porteur OU co-commercial)
+     * appartient a cette equipe. AUCUNE colonne equipe_id : $equipeId===null
+     * refuse toujours (un responsable_commercial sans equipe ne voit rien).
+     */
+    public function releveDeLequipe(?int $equipeId): bool
+    {
+        return $equipeId !== null
+            && $this->affectationsActives->contains(
+                fn (AffectationPiste $affectation): bool => $affectation->utilisateur?->equipe_id === $equipeId
+            );
     }
 }

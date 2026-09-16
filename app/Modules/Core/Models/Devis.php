@@ -161,4 +161,19 @@ class Devis extends Model
     {
         return $this->belongsTo(Utilisateur::class, 'updated_by');
     }
+
+    /**
+     * ARCHI-L2 § ADR-L2-02 — un devis n'a pas de porteur propre : son acces
+     * se DERIVE ENTIEREMENT de sa piste (piste_id NOT NULL). Predicats du
+     * MODELE, appeles depuis DevisPolicy.
+     */
+    public function appartientA(Utilisateur $utilisateur): bool
+    {
+        return $this->piste->porteur_id === $utilisateur->getKey() || $this->piste->estCoCommercial($utilisateur);
+    }
+
+    public function releveDeLequipe(?int $equipeId): bool
+    {
+        return $this->piste->releveDeLequipe($equipeId);
+    }
 }
