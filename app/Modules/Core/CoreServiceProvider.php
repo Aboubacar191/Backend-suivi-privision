@@ -8,7 +8,11 @@ use Illuminate\Validation\Rules\Password;
 use Laravel\Sanctum\Sanctum;
 use Modules\Core\Contracts\FournisseurComptesDetenus;
 use Modules\Core\Contracts\FournisseurPortefeuillePistes;
+use Modules\Core\Contracts\ResolveurParametreFiliale;
+use Modules\Core\Models\Activite;
 use Modules\Core\Models\CategorieSolution;
+use Modules\Core\Models\Contact;
+use Modules\Core\Models\Devis;
 use Modules\Core\Models\Equipe;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\FonctionDecisionnelle;
@@ -16,6 +20,8 @@ use Modules\Core\Models\Groupe;
 use Modules\Core\Models\ModuleFiliale;
 use Modules\Core\Models\MotifPerte;
 use Modules\Core\Models\OrigineContact;
+use Modules\Core\Models\Piste;
+use Modules\Core\Models\Tiers;
 use Modules\Core\Models\TypeActivite;
 use Modules\Core\Models\Utilisateur;
 use Modules\Core\Policies\EquipePolicy;
@@ -24,7 +30,13 @@ use Modules\Core\Policies\GroupePolicy;
 use Modules\Core\Policies\ModuleFilialePolicy;
 use Modules\Core\Policies\ReferentielPolicy;
 use Modules\Core\Policies\UtilisateurPolicy;
+use Modules\Core\Policies\ActivitePolicy;
+use Modules\Core\Policies\ContactPolicy;
+use Modules\Core\Policies\DevisPolicy;
+use Modules\Core\Policies\PistePolicy;
+use Modules\Core\Policies\TiersPolicy;
 use Modules\Core\Services\Repli\ComptesDetenusIndisponibles;
+use Modules\Core\Services\Repli\ParametresFilialeParDefaut;
 use Modules\Core\Services\Repli\PortefeuillePistesIndisponible;
 
 /**
@@ -50,6 +62,11 @@ class CoreServiceProvider extends ServiceProvider
         // remplacent dans leurs propres ServiceProvider.
         $this->app->bind(FournisseurPortefeuillePistes::class, PortefeuillePistesIndisponible::class);
         $this->app->bind(FournisseurComptesDetenus::class, ComptesDetenusIndisponibles::class);
+
+        // ARCHI-L2, Modules\Core\Contracts\ResolveurParametreFiliale — repli
+        // par defaut tant que core.parametre_filiale n'est pas migree (voir
+        // le docbloc du contrat).
+        $this->app->bind(ResolveurParametreFiliale::class, ParametresFilialeParDefaut::class);
     }
 
     public function boot(): void
@@ -91,6 +108,16 @@ class CoreServiceProvider extends ServiceProvider
         Gate::policy(CategorieSolution::class, ReferentielPolicy::class);
         Gate::policy(MotifPerte::class, ReferentielPolicy::class);
         Gate::policy(TypeActivite::class, ReferentielPolicy::class);
+
+        // ARCHI-L2 § ADR-L2-02 — les cinq PREMIERES Policies commerciales du
+        // projet. Leur decouverte par reflexion sur Gate::policy() est ce
+        // qui alimente le test generique de monotonie
+        // (seuils_qualite.policies_commerciales_couvertes_par_le_test_de_monotonie).
+        Gate::policy(Tiers::class, TiersPolicy::class);
+        Gate::policy(Contact::class, ContactPolicy::class);
+        Gate::policy(Piste::class, PistePolicy::class);
+        Gate::policy(Activite::class, ActivitePolicy::class);
+        Gate::policy(Devis::class, DevisPolicy::class);
     }
 
     /**
