@@ -53,7 +53,8 @@ final class VerifiePerimetre
      * ARCHI-L1-ADDENDUM, ADR-L1-11 point (7) — destinee a la branche
      * 'dirigeant_groupe' d'une Policy commerciale. Consulte UNIQUEMENT
      * perimetreDeSupervision() (via Utilisateur::superviseFiliale()),
-     * jamais filialesAutorisees() : invariant de non-contamination.
+     * jamais l'ensemble UNI entre roles (Utilisateur::filialesAutorisees,
+     * ensemble de STRUCTURE) : invariant de non-contamination.
      */
     public static function superviseCetteFiliale(
         Utilisateur $utilisateur,
