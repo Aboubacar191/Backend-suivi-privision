@@ -1,8 +1,6 @@
 <?php
 
-use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
-use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -11,6 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Modules\Core\Http\Middleware\ContexteFiliale;
 use Modules\Core\Http\Middleware\ModuleActif;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -50,16 +49,33 @@ return Application::configure(basePath: dirname(__DIR__))
             'code' => 'EF-1.3',
         ], 401));
 
-        $exceptions->render(fn (AuthorizationException $e, Request $request): JsonResponse => response()->json([
-            'message' => $e->getMessage() !== '' ? $e->getMessage() : 'Cette action n\'est pas autorisee.',
-            'code' => 'RG-06',
-        ], 403));
+        // BUG-L1-02 (QA-L1) — le renderer etait enregistre sur
+        // Illuminate\Auth\Access\AuthorizationException, mais
+        // Handler::prepareException() la CONVERTIT en
+        // Symfony\...\AccessDeniedHttpException AVANT que les renderers ne
+        // soient consultes (meme mecanisme que ModelNotFoundException ->
+        // NotFoundHttpException ci-dessous) : le callback ne correspondait
+        // donc JAMAIS et le 403 d'une Policy sortait sans le champ `code`,
+        // avec le message anglais par defaut de Laravel. On enregistre le
+        // renderer sur le type REELLEMENT recu par le dispatcher.
+        $exceptions->render(function (AccessDeniedHttpException $e, Request $request): JsonResponse {
+            $message = $e->getMessage();
 
-        $exceptions->render(fn (ModelNotFoundException $e, Request $request): JsonResponse => response()->json([
-            'message' => 'Ressource introuvable.',
-            'code' => 'RGL1-02',
-        ], 404));
+            return response()->json([
+                'message' => $message !== '' && $message !== 'This action is unauthorized.'
+                    ? $message
+                    : 'Cette action n\'est pas autorisee.',
+                'code' => 'RG-06',
+            ], 403);
+        });
 
+        // Le renderer ModelNotFoundException a ete retire : il souffrait de
+        // la MEME conversion prealable (ModelNotFoundException devient
+        // NotFoundHttpException dans prepareException() avant tout
+        // renderer), verifie par sonde avant suppression (QA-L1,
+        // action_requise BUG-L1-02). Il n'a jamais ete atteint ; le
+        // renderer NotFoundHttpException ci-dessous couvre deja les deux cas
+        // (route absente ET findOrFail en echec) avec le meme code RGL1-02.
         $exceptions->render(fn (NotFoundHttpException $e, Request $request): JsonResponse => response()->json([
             'message' => 'Ressource introuvable.',
             'code' => 'RGL1-02',

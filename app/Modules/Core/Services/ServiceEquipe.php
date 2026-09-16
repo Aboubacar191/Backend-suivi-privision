@@ -50,7 +50,10 @@ class ServiceEquipe
         $donnees['created_by'] = $auteur->getKey();
         $donnees['updated_by'] = $auteur->getKey();
 
-        $equipe = Equipe::query()->create($donnees);
+        // BUG-L1-03 : refresh() obligatoire pour relire le DEFAULT PostgreSQL
+        // de actif, sans quoi la reponse 201 rend actif=null (voir
+        // ServiceFiliale::creer pour la meme cause).
+        $equipe = Equipe::query()->create($donnees)->refresh();
 
         $this->journal->enregistrer(
             utilisateurId: $auteur->getKey(),

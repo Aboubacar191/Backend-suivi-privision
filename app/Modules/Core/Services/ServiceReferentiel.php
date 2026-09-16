@@ -43,7 +43,13 @@ class ServiceReferentiel
         $donnees['created_by'] = $auteur->getKey();
         $donnees['updated_by'] = $auteur->getKey();
 
-        return $modele::query()->create($donnees);
+        /** @var TReferentiel $ligne */
+        $ligne = $modele::query()->create($donnees);
+
+        // BUG-L1-03 : refresh() obligatoire pour relire les DEFAULT
+        // PostgreSQL (ordre, actif, compte_rdv pour TypeActivite), sans quoi
+        // la reponse 201 rend ces champs requis a null (conformite API-L1).
+        return $ligne->refresh();
     }
 
     /**

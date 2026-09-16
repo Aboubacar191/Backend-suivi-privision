@@ -15,12 +15,12 @@ use Modules\Core\Models\Utilisateur;
  * ServiceUtilisateur, ServiceReferentiel, GestionPerimetre, ActivationModule
  * et Authentification existent). CLAUDE.md § regle 2 interdit toute logique
  * metier dans un controleur : ce service est donc ajoute pour porter
- * l'unicite du code, le filtrage par perimetre (Filiale ne porte pas le
- * trait AppartientAFiliale — ADR-L1-04 analogue) et le refus EF-1.1. A
- * signaler au tech-lead : ARCHI-L1 § modele_donnees « core.filiale »
- * mentionne un « scope explicite Filiale::visiblesPar() » qui n'existe pas
- * sur le modele livre ; ce service en reproduit le comportement sans
- * modifier le modele (hors perimetre de cette mission).
+ * l'unicite du code, le filtrage par perimetre et le refus EF-1.1.
+ *
+ * BUG-L1-07 (QA-L1) : le filtrage par perimetre est desormais delegue a
+ * Modules\Core\Models\Filiale::visiblesPar() (le scope explicite annonce
+ * par ARCHI-L1 § modele_donnees « core.filiale », ajoute a ce modele), au
+ * lieu de repeter le whereIn() ici.
  */
 class ServiceFiliale
 {
@@ -31,7 +31,7 @@ class ServiceFiliale
      */
     public function liste(Utilisateur $courant, ?string $q, ?bool $actif, int $parPage = 25): LengthAwarePaginator
     {
-        $requete = Filiale::query()->whereIn('id', $courant->filialesAutorisees());
+        $requete = Filiale::visiblesPar($courant);
 
         if ($q !== null && $q !== '') {
             $requete->where(function ($sous) use ($q): void {
@@ -54,7 +54,11 @@ class ServiceFiliale
     {
         $donnees['devise'] ??= 'XOF';
 
-        $filiale = Filiale::query()->create($donnees);
+        // BUG-L1-03 : create() ne relit pas les DEFAULT poses cote PostgreSQL
+        // (actif notamment) — refresh() obligatoire avant toute projection en
+        // DTO, sans quoi la Resource sert un champ requis a null (contrat
+        // API-L1, conformite_contrat_openapi.corps_de_reponse).
+        $filiale = Filiale::query()->create($donnees)->refresh();
 
         $this->journal->enregistrer(
             utilisateurId: $auteur->getKey(),

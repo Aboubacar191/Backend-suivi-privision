@@ -45,6 +45,11 @@ class ReferentielsHttpTest extends TestCase
             ->postJson('/api/v1/referentiels/origines-contact', ['libelle' => 'Salon professionnel']);
         $creation->assertStatus(201);
         $creation->assertJsonPath('filiale_id', $filiale->getKey());
+        // BUG-L1-03 (QA-L1) : create() ne relit pas les DEFAULT PostgreSQL —
+        // sans refresh() dans ServiceReferentiel::creer(), ces deux champs
+        // requis par API-L1 sortaient a null dans le 201.
+        $creation->assertJsonPath('actif', true);
+        $creation->assertJsonPath('ordre', 0);
         $id = $creation->json('id');
 
         $modification = $this->withHeader('Authorization', 'Bearer '.$jeton)
@@ -225,5 +230,24 @@ class ReferentielsHttpTest extends TestCase
             ->getJson('/api/v1/referentiels/types-activite?compte_rdv=true');
         $filtre->assertOk();
         $this->assertCount(1, $filtre->json('data'));
+    }
+
+    // BUG-L1-03 (QA-L1) : compte_rdv absent du corps -> DEFAULT PostgreSQL
+    // (false) doit etre relu et rendu, pas null.
+    public function test_creation_type_activite_sans_compte_rdv_rend_le_defaut_false(): void
+    {
+        $groupe = Groupe::factory()->create();
+        $filiale = Filiale::factory()->for($groupe)->create();
+        $responsable = Utilisateur::factory()->for($filiale, 'filiale')->create();
+        $responsable->assignRole('responsable_commercial');
+        $jeton = $responsable->createToken('api')->plainTextToken;
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$jeton)
+            ->postJson('/api/v1/referentiels/types-activite', ['libelle' => 'Appel de qualification']);
+
+        $reponse->assertStatus(201);
+        $reponse->assertJsonPath('compte_rdv', false);
+        $reponse->assertJsonPath('actif', true);
+        $reponse->assertJsonPath('ordre', 0);
     }
 }

@@ -49,6 +49,9 @@ class UtilisateursHttpTest extends TestCase
         $reponse->assertStatus(201);
         $reponse->assertJsonPath('email', 'fatou.diallo@pilocom.test');
         $reponse->assertJsonPath('roles', ['commercial']);
+        // BUG-L1-03 (QA-L1) : sans refresh() dans ServiceUtilisateur::creer(),
+        // actif (DEFAULT PostgreSQL) sortait a null dans le 201.
+        $reponse->assertJsonPath('actif', true);
         $this->assertStringNotContainsString('password', $reponse->getContent());
 
         $cree = Utilisateur::query()->where('email', 'fatou.diallo@pilocom.test')->firstOrFail();
@@ -73,6 +76,7 @@ class UtilisateursHttpTest extends TestCase
         ]);
 
         $reponse->assertStatus(403);
+        $reponse->assertJsonPath('code', 'RG-06'); // BUG-L1-02 (QA-L1)
     }
 
     // Email deja utilise -> 409 code EF-1.3 (pas 422).

@@ -47,6 +47,9 @@ class OrganisationHttpTest extends TestCase
         $reponse->assertStatus(201);
         $reponse->assertJsonPath('code', 'ABJ01');
         $reponse->assertJsonPath('devise', 'XOF');
+        // BUG-L1-03 (QA-L1) : sans refresh() dans ServiceFiliale::creer(),
+        // actif (DEFAULT PostgreSQL) sortait a null dans le 201.
+        $reponse->assertJsonPath('actif', true);
 
         $filiale = Filiale::query()->where('code', 'ABJ01')->firstOrFail();
 
@@ -66,6 +69,13 @@ class OrganisationHttpTest extends TestCase
             'groupe_id' => $groupe->getKey(), 'code' => 'ABJ02', 'raison_sociale' => 'Autre', 'pays' => 'CI',
         ]);
         $refuse->assertStatus(403);
+        // BUG-L1-02 (QA-L1) : le renderer etait enregistre sur
+        // AuthorizationException, jamais atteint (convertie en
+        // AccessDeniedHttpException avant tout renderer) — le 403 sortait
+        // sans code, en anglais. Enregistre desormais sur
+        // AccessDeniedHttpException.
+        $refuse->assertJsonPath('code', 'RG-06');
+        $this->assertSame('Cette action n\'est pas autorisee.', $refuse->json('message'));
     }
 
     // EF-1.1 : 409 si la filiale porte encore des utilisateurs actifs.
@@ -101,6 +111,26 @@ class OrganisationHttpTest extends TestCase
         ]);
 
         $reponse->assertStatus(403);
+        $reponse->assertJsonPath('code', 'RG-06'); // BUG-L1-02 (QA-L1)
+    }
+
+    // BUG-L1-03 (QA-L1) : sans refresh() dans ServiceEquipe::creer(), actif
+    // (DEFAULT PostgreSQL) sortait a null dans le 201.
+    public function test_creation_equipe_rend_actif_non_nul(): void
+    {
+        $groupe = Groupe::factory()->create();
+        $filiale = Filiale::factory()->for($groupe)->create();
+        $admin = Utilisateur::factory()->compteGroupe()->create();
+        $admin->assignRole('admin_groupe');
+        $jeton = $admin->createToken('api')->plainTextToken;
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$jeton)->postJson('/api/v1/equipes', [
+            'filiale_id' => $filiale->getKey(),
+            'libelle' => 'Equipe commerciale',
+        ]);
+
+        $reponse->assertStatus(201);
+        $reponse->assertJsonPath('actif', true);
     }
 
     // responsable_id doit appartenir a la MEME filiale que l'equipe -> 422.
