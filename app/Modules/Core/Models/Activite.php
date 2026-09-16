@@ -2,6 +2,8 @@
 
 namespace Modules\Core\Models;
 
+use Database\Factories\Core\ActiviteFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -41,6 +43,9 @@ class Activite extends Model
 {
     use AppartientAFiliale;
 
+    /** @use HasFactory<ActiviteFactory> */
+    use HasFactory;
+
     protected $table = 'core.activite';
 
     protected $fillable = [
@@ -76,6 +81,11 @@ class Activite extends Model
     public function natureCloisonnement(): NatureCloisonnement
     {
         return NatureCloisonnement::Commerciale;
+    }
+
+    protected static function newFactory(): ActiviteFactory
+    {
+        return ActiviteFactory::new();
     }
 
     /**

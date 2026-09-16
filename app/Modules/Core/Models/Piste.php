@@ -2,6 +2,8 @@
 
 namespace Modules\Core\Models;
 
+use Database\Factories\Core\PisteFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -49,6 +51,9 @@ class Piste extends Model
 {
     use AppartientAFiliale;
 
+    /** @use HasFactory<PisteFactory> */
+    use HasFactory;
+
     protected $table = 'core.piste';
 
     protected $fillable = [
@@ -90,6 +95,11 @@ class Piste extends Model
     public function natureCloisonnement(): NatureCloisonnement
     {
         return NatureCloisonnement::Commerciale;
+    }
+
+    protected static function newFactory(): PisteFactory
+    {
+        return PisteFactory::new();
     }
 
     /**

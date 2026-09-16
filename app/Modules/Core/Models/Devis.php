@@ -2,6 +2,8 @@
 
 namespace Modules\Core\Models;
 
+use Database\Factories\Core\DevisFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -54,6 +56,9 @@ class Devis extends Model
 {
     use AppartientAFiliale;
 
+    /** @use HasFactory<DevisFactory> */
+    use HasFactory;
+
     protected $table = 'core.devis';
 
     protected $fillable = [
@@ -104,6 +109,11 @@ class Devis extends Model
     public function natureCloisonnement(): NatureCloisonnement
     {
         return NatureCloisonnement::Commerciale;
+    }
+
+    protected static function newFactory(): DevisFactory
+    {
+        return DevisFactory::new();
     }
 
     /**

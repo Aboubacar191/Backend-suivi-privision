@@ -2,6 +2,8 @@
 
 namespace Modules\Core\Models;
 
+use Database\Factories\Core\ContactFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Modules\Core\Enums\NatureCloisonnement;
@@ -30,6 +32,9 @@ use Modules\Core\Models\Concerns\AppartientAFiliale;
 class Contact extends Model
 {
     use AppartientAFiliale;
+
+    /** @use HasFactory<ContactFactory> */
+    use HasFactory;
 
     protected $table = 'core.contact';
 
@@ -60,6 +65,11 @@ class Contact extends Model
     public function natureCloisonnement(): NatureCloisonnement
     {
         return NatureCloisonnement::Commerciale;
+    }
+
+    protected static function newFactory(): ContactFactory
+    {
+        return ContactFactory::new();
     }
 
     /**
