@@ -24,18 +24,25 @@ class ReferentielPolicy
         ]);
     }
 
+    /**
+     * BUG-L1-14 : chaque branche accorde ou n'accorde pas, jamais de
+     * `return` anticipe au nom d'un role qui matche seul — les roles
+     * s'UNISSENT (RolesCumules). Voir docs/dette-bugs.md.
+     */
     public function view(Utilisateur $utilisateur, Referentiel $referentiel): bool
     {
         if (RolesCumules::unRoleParmi($utilisateur, ['admin_groupe'])) {
             return true;
         }
 
-        if (RolesCumules::unRoleParmi($utilisateur, ['commercial', 'responsable_commercial', 'dg_filiale'])) {
-            return $utilisateur->filiale_id === $referentiel->filiale_id;
+        if (RolesCumules::unRoleParmi($utilisateur, ['commercial', 'responsable_commercial', 'dg_filiale'])
+            && $utilisateur->filiale_id === $referentiel->filiale_id) {
+            return true;
         }
 
-        if (RolesCumules::unRoleParmi($utilisateur, ['dirigeant_groupe'])) {
-            return VerifiePerimetre::dansLePerimetre($utilisateur, $referentiel->filiale_id, $referentiel::class, $referentiel->getKey());
+        if (RolesCumules::unRoleParmi($utilisateur, ['dirigeant_groupe'])
+            && VerifiePerimetre::dansLePerimetre($utilisateur, $referentiel->filiale_id, $referentiel::class, $referentiel->getKey())) {
+            return true;
         }
 
         return false;

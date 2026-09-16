@@ -18,14 +18,22 @@ use Modules\Core\Policies\Concerns\VerifiePerimetre;
  */
 class ModuleFilialePolicy
 {
+    /**
+     * BUG-L1-14 : chaque branche accorde ou n'accorde pas, mais ne renvoie
+     * jamais un refus au nom de l'utilisateur — les roles s'UNISSENT
+     * (RolesCumules), un `return` anticipe sur le premier role qui matche
+     * empechait un cumul (ex. dg_filiale + dirigeant_groupe) d'atteindre la
+     * branche qui l'aurait accepte. Voir docs/dette-bugs.md.
+     */
     public function view(Utilisateur $utilisateur, ModuleFiliale $moduleFiliale): bool
     {
         if (RolesCumules::unRoleParmi($utilisateur, ['admin_groupe'])) {
             return true;
         }
 
-        if (RolesCumules::unRoleParmi($utilisateur, ['commercial', 'responsable_commercial', 'dg_filiale'])) {
-            return $utilisateur->filiale_id === $moduleFiliale->filiale_id;
+        if (RolesCumules::unRoleParmi($utilisateur, ['commercial', 'responsable_commercial', 'dg_filiale'])
+            && $utilisateur->filiale_id === $moduleFiliale->filiale_id) {
+            return true;
         }
 
         if (RolesCumules::unRoleParmi($utilisateur, ['dirigeant_groupe'])) {
@@ -39,7 +47,9 @@ class ModuleFilialePolicy
             // est toujours connu, persiste ou non), pas la ligne
             // module_filiale qui peut ne pas exister. Meme convention que
             // Modules\Core\Http\Middleware\ContexteFiliale.
-            return VerifiePerimetre::dansLePerimetre($utilisateur, $moduleFiliale->filiale_id, 'contexte_filiale', $moduleFiliale->filiale_id);
+            if (VerifiePerimetre::dansLePerimetre($utilisateur, $moduleFiliale->filiale_id, 'contexte_filiale', $moduleFiliale->filiale_id)) {
+                return true;
+            }
         }
 
         return false;
