@@ -109,7 +109,7 @@ class EnregistrementActivite
         if ($activite->created_at !== null && $activite->created_at->diffInHours(now()) > $delaiHeures) {
             throw new RefusMetier(
                 'activite_hors_delai_modification',
-                "Le delai de modification de cette activite est depasse (RG-10) : utilisez un correctif."
+                'Le delai de modification de cette activite est depasse (RG-10) : utilisez un correctif.'
             );
         }
     }
