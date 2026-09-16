@@ -1,0 +1,164 @@
+<?php
+
+namespace Tests\Feature\Core\Services;
+
+use Illuminate\Database\QueryException;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Modules\Core\Exceptions\UtilisateurHorsFiliale;
+use Modules\Core\Models\AffectationPiste as AffectationPisteModele;
+use Modules\Core\Models\Filiale;
+use Modules\Core\Models\Groupe;
+use Modules\Core\Models\Piste;
+use Modules\Core\Models\Utilisateur;
+use Modules\Core\Services\AffectationPiste;
+use Tests\TestCase;
+
+/**
+ * ARCHI-L2 § modele_donnees « core.affectation_piste » — RG-02, EF-7.2,
+ * EF-7.6. CA-33.
+ */
+class AffectationPisteTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Filiale $filiale;
+
+    private Filiale $autreFiliale;
+
+    private Utilisateur $auteur;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $groupe = Groupe::factory()->create();
+        $this->filiale = Filiale::factory()->for($groupe)->create();
+        $this->autreFiliale = Filiale::factory()->for($groupe)->create();
+        $this->auteur = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+    }
+
+    public function test_definir_porteur_ecrit_laffectation_et_le_denormalise_dans_la_meme_transaction(): void
+    {
+        $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        $porteur = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+
+        app(AffectationPiste::class)->definirPorteur($piste, $porteur, $this->auteur);
+
+        $piste->refresh();
+        $this->assertSame($porteur->getKey(), $piste->porteur_id);
+
+        $this->assertSame(1, AffectationPisteModele::query()
+            ->where('piste_id', $piste->getKey())
+            ->where('role', 'porteur')
+            ->whereNull('date_fin')
+            ->count());
+    }
+
+    /**
+     * CA-33 — reaffecter le porteur cloture l'ancienne ligne (date_fin) et
+     * en ouvre une nouvelle : EXACTEMENT un porteur actif a tout instant.
+     */
+    public function test_reaffecter_le_porteur_cloture_lancienne_ligne(): void
+    {
+        $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        $premierPorteur = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        $nouveauPorteur = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+
+        $service = app(AffectationPiste::class);
+        $service->definirPorteur($piste, $premierPorteur, $this->auteur);
+        $service->definirPorteur($piste, $nouveauPorteur, $this->auteur);
+
+        $this->assertSame(1, AffectationPisteModele::query()
+            ->where('piste_id', $piste->getKey())
+            ->where('role', 'porteur')
+            ->whereNull('date_fin')
+            ->count(), 'Un seul porteur ACTIF a la fois.');
+
+        $this->assertSame(2, AffectationPisteModele::query()->where('piste_id', $piste->getKey())->count(), 'Aucune ligne supprimee (RG-22).');
+
+        $piste->refresh();
+        $this->assertSame($nouveauPorteur->getKey(), $piste->porteur_id);
+    }
+
+    /**
+     * CA-33 — « la base le refuse (index unique partiel) » : deux porteurs
+     * actifs simultanes sur la meme piste violent
+     * uq_affectation_piste_porteur.
+     */
+    public function test_deux_porteurs_actifs_simultanes_sont_refuses_par_lindex_unique(): void
+    {
+        $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        $premierPorteur = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        $secondPorteur = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+
+        AffectationPisteModele::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'piste_id' => $piste->getKey(),
+            'utilisateur_id' => $premierPorteur->getKey(),
+            'role' => 'porteur',
+            'attribue_par' => $this->auteur->getKey(),
+        ]);
+
+        $this->expectException(QueryException::class);
+
+        // INSERT brut, hors service : preuve que la base elle-meme, pas
+        // seulement la discipline applicative, refuse un second porteur actif.
+        AffectationPisteModele::query()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'piste_id' => $piste->getKey(),
+            'utilisateur_id' => $secondPorteur->getKey(),
+            'role' => 'porteur',
+            'date_debut' => now()->toDateString(),
+            'attribue_par' => $this->auteur->getKey(),
+        ]);
+    }
+
+    /**
+     * CA-33 — « un co-commercial d'une autre filiale est refuse ».
+     */
+    public function test_un_co_commercial_dune_autre_filiale_est_refuse(): void
+    {
+        $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        $utilisateurHorsFiliale = Utilisateur::factory()->create(['filiale_id' => $this->autreFiliale->getKey()]);
+
+        $this->expectException(UtilisateurHorsFiliale::class);
+
+        app(AffectationPiste::class)->ajouterCoCommercial($piste, $utilisateurHorsFiliale, $this->auteur);
+    }
+
+    public function test_ajouter_un_co_commercial_de_la_meme_filiale_reussit_sans_toucher_le_porteur(): void
+    {
+        $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        $coCommercial = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        $porteurInitial = $piste->porteur_id;
+
+        app(AffectationPiste::class)->ajouterCoCommercial($piste, $coCommercial, $this->auteur);
+
+        $piste->refresh();
+        $this->assertSame($porteurInitial, $piste->porteur_id);
+        $this->assertSame(1, AffectationPisteModele::query()
+            ->where('piste_id', $piste->getKey())
+            ->where('utilisateur_id', $coCommercial->getKey())
+            ->where('role', 'co_commercial')
+            ->whereNull('date_fin')
+            ->count());
+    }
+
+    public function test_retirer_un_intervenant_renseigne_date_fin_sans_supprimer_la_ligne(): void
+    {
+        $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        $coCommercial = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+
+        $service = app(AffectationPiste::class);
+        $service->ajouterCoCommercial($piste, $coCommercial, $this->auteur);
+        $service->retirer($piste, $coCommercial, $this->auteur, 'reaffectation');
+
+        $ligne = AffectationPisteModele::query()
+            ->where('piste_id', $piste->getKey())
+            ->where('utilisateur_id', $coCommercial->getKey())
+            ->first();
+
+        $this->assertNotNull($ligne, 'RG-22 : aucune suppression physique.');
+        $this->assertNotNull($ligne->date_fin);
+    }
+}
