@@ -7,9 +7,11 @@ Montants : `bigint` (FCFA entiers). Probabilités : `decimal(5,4)` dans [0,1].
 Index systématique sur `filiale_id` et sur toute FK.
 
 > **Objets marqués « à migrer »** — les huit objets ajoutés le 14/09/2026 (`ADR-L0-07`)
-> sont **spécifiés, pas créés**. Aucune migration ne les porte en base tant que la
-> maîtrise d'ouvrage n'a pas validé cette section. Ils sont identifiés par le
-> marqueur `[À MIGRER — validation MOA requise]`.
+> sont **validés par la MOA le 14/09/2026** (`docs/decisions.md`), **spécifiés mais pas
+> encore créés en base**. Le marqueur `[À MIGRER — validation MOA requise]` documente
+> un état d'avancement — « pas encore migré » — pas une validation en attente : celle-ci
+> est acquise pour les 8, sans réserve. Un lot qui a besoin de l'un de ces objets peut le
+> migrer directement, sans redemander de validation.
 
 ## Création des schémas PostgreSQL
 
