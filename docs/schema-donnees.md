@@ -55,8 +55,12 @@ un emplacement subi. À vérifier par une migration à blanc sur base vierge.
 
 ### filiale
 `groupe_id FK`, `code varchar(10) UNIQUE`, `raison_sociale`, `pays char(2)`, `devise char(3)`,
-`rccm varchar(50)`, `compte_contribuable varchar(50)`, `adresse`, `telephone`, `email`, `logo_path`, `actif bool`
+`rccm varchar(50)`, `compte_contribuable varchar(50)`, `adresse`, `telephone varchar(40)`, `email`, `logo_path`, `actif bool`
 > `code` immuable dès qu'un devis est numéroté (`RG-32`).
+> `telephone varchar(40)` (élargi depuis `varchar(30)`) : `API-L1.json`
+> (`components.schemas.Filiale.properties.telephone.maxLength = 40`) fait foi sur un
+> contrat gelé — `ARB-L1-01`, migration
+> `2026_09_16_000031_elargir_longueurs_conformes_a_api_l1` (`BUG-L1-05`).
 
 ### taux_change  `[À MIGRER — validation MOA requise]`
 Sert `EF-2.7` (« au niveau **groupe**, les taux de conversion de référence pour la
@@ -99,9 +103,14 @@ Volume attendu : **faible**.
 
 ### utilisateur
 `filiale_id FK NULL` (null pour groupe), `equipe_id FK NULL`, `nom`, `prenom`, `email UNIQUE`,
-`telephone`, `fonction`, `password`, `deux_facteurs bool`, `taux_remise_max decimal(5,2) NULL`,
+`telephone varchar(40)`, `fonction varchar(120)`, `password`, `deux_facteurs bool`, `taux_remise_max decimal(5,2) NULL`,
 `actif bool`, `derniere_connexion_at`
 > Rôles via `spatie/laravel-permission` : `admin_groupe`, `dirigeant_groupe`, `dg_filiale`, `responsable_commercial`, `commercial`.
+> `telephone varchar(40)` (élargi depuis `varchar(30)`) et `fonction varchar(120)`
+> (élargi depuis `varchar(100)`) : `API-L1.json`
+> (`components.schemas.Utilisateur.properties.telephone/fonction.maxLength`) fait foi
+> sur un contrat gelé — `ARB-L1-01`, migration
+> `2026_09_16_000031_elargir_longueurs_conformes_a_api_l1` (`BUG-L1-05`).
 
 ### perimetre_supervision
 `utilisateur_id FK`, `filiale_id FK`, `attribue_par FK`, `attribue_at` · UNIQUE(utilisateur_id, filiale_id)
@@ -300,8 +309,10 @@ Volume attendu : **élevé**.
 `activite_id FK`, `contact_id FK NULL`, `utilisateur_id FK NULL` (l'un des deux)
 
 ### type_activite
-`filiale_id FK`, `libelle`, `ordre smallint`, `compte_rdv bool`, `actif bool`
+`filiale_id FK`, `libelle varchar(120)`, `ordre smallint`, `compte_rdv bool`, `actif bool`
 > `compte_rdv` : ce type compte comme rendez-vous qualifié (`RG-P12`).
+> `libelle varchar(120)` (élargi depuis `varchar(100)`) : voir la note sous
+> « referentiels » ci-dessus (`ARB-L1-01`, `BUG-L1-05`).
 
 ### devis
 `piste_id FK`, `numero varchar(30) NULL UNIQUE par filiale`, `version smallint default 1`,
@@ -408,8 +419,12 @@ Volume attendu : **élevé** → liste **obligatoirement paginée** (défaut 25,
 > couvert par aucun des huit objets validés** — voir « Réserves ouvertes » en fin de
 > document. Aucune table n'est inventée ici pour le couvrir.
 
-### referentiels (une table chacun, mêmes colonnes : `filiale_id`, `libelle`, `ordre`, `actif`)
+### referentiels (une table chacun, mêmes colonnes : `filiale_id`, `libelle varchar(120)`, `ordre`, `actif`)
 `origine_contact`, `fonction_decisionnelle`, `categorie_solution`, `motif_perte`
+> `libelle varchar(120)` (élargi depuis `varchar(100)`, les quatre tables ci-dessus et
+> `type_activite`) : `API-L1.json` (`maxLength = 120` sur les schémas de référentiel)
+> fait foi sur un contrat gelé — `ARB-L1-01`, migration
+> `2026_09_16_000031_elargir_longueurs_conformes_a_api_l1` (`BUG-L1-05`).
 
 ### document
 `documentable_type`, `documentable_id`, `nom`, `mime`, `taille`, `chemin` (polymorphe)
