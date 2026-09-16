@@ -6,7 +6,6 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Modules\Core\Models\CategorieSolution;
-use PHPUnit\Framework\Attributes\DataProvider;
 use Modules\Core\Models\Equipe;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\FonctionDecisionnelle;
@@ -16,6 +15,7 @@ use Modules\Core\Models\MotifPerte;
 use Modules\Core\Models\OrigineContact;
 use Modules\Core\Models\TypeActivite;
 use Modules\Core\Models\Utilisateur;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\CreeLesRoles;
 use Tests\TestCase;
 
@@ -122,6 +122,9 @@ class DoublurePolicyRefuseTout
     /** @var list<string> */
     public static array $appels = [];
 
+    /**
+     * @param  array<int, mixed>  $arguments
+     */
     public function __call(string $name, array $arguments): bool
     {
         self::$appels[] = $name;

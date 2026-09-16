@@ -306,15 +306,17 @@ class Utilisateur extends Authenticatable implements ExposeFilialesAutorisees
      */
     public function restreindreFilialesAutoriseesA(int $filialeId): void
     {
-        // Force la resolution des trois ensembles avant tout retrecissement
-        // (piege documente ci-dessus).
-        $this->filialesAutorisees();
-        $this->perimetreDeSupervision();
-        $this->perimetreCommercial();
+        // Force la resolution des trois ensembles AVANT tout retrecissement
+        // (piege documente ci-dessus) — captures en variables locales
+        // (list<int> non nullable, jamais les proprietes memoisees
+        // directement) pour que l'intersection reste correctement typee.
+        $filialesAutorisees = $this->filialesAutorisees();
+        $perimetreDeSupervision = $this->perimetreDeSupervision();
+        $perimetreCommercial = $this->perimetreCommercial();
 
-        $this->filialesAutoriseesMemoisees = array_values(array_intersect($this->filialesAutoriseesMemoisees, [$filialeId]));
-        $this->perimetreDeSupervisionMemoise = array_values(array_intersect($this->perimetreDeSupervisionMemoise, [$filialeId]));
-        $this->perimetreCommercialMemoise = array_values(array_intersect($this->perimetreCommercialMemoise, [$filialeId]));
+        $this->filialesAutoriseesMemoisees = array_values(array_intersect($filialesAutorisees, [$filialeId]));
+        $this->perimetreDeSupervisionMemoise = array_values(array_intersect($perimetreDeSupervision, [$filialeId]));
+        $this->perimetreCommercialMemoise = array_values(array_intersect($perimetreCommercial, [$filialeId]));
     }
 
     /**

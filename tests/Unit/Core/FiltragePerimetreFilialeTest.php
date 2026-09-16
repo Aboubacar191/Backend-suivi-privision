@@ -105,7 +105,7 @@ class FiltragePerimetreFilialeTest extends TestCase
     // Commerciale fait consulter perimetreCommercial(), jamais
     // filialesAutorisees() : c'est le mecanisme meme qui tient CA-19 au
     // niveau du Global Scope (pas seulement au niveau d'une Policy).
-    public function test_un_modele_de_nature_commerciale_consulte_perimetreCommercial(): void
+    public function test_un_modele_de_nature_commerciale_consulte_perimetre_commercial(): void
     {
         Auth::login(new UtilisateurAvecFiliales([3, 7], perimetreCommercial: [3]));
 

@@ -33,7 +33,7 @@ class AucunAppelFilialesAutoriseesDansPoliciesTest extends TestCase
 {
     private const FICHIER_EXCEPTE = 'app/Modules/Core/Policies/Concerns/VerifiePerimetre.php';
 
-    public function test_aucune_policy_commerciale_ne_lit_filialesAutorisees_hors_exception_nommee(): void
+    public function test_aucune_policy_commerciale_ne_lit_filiales_autorisees_hors_exception_nommee(): void
     {
         $racine = dirname(__DIR__, 3);
         $violations = [];

@@ -5,10 +5,10 @@ namespace Tests\Unit\Architecture;
 use Illuminate\Database\Eloquent\Model;
 use Modules\Core\Models\Concerns\AppartientAFiliale;
 use PHPUnit\Framework\TestCase;
-use ReflectionClass;
-use ReflectionMethod;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
+use ReflectionClass;
+use ReflectionMethod;
 use SplFileInfo;
 
 /**
