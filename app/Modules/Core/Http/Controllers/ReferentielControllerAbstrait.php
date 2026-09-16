@@ -157,7 +157,15 @@ abstract class ReferentielControllerAbstrait extends ControllerAbstrait
     private function resoudreFilialeCible(?int $filialeIdFournie, Utilisateur $utilisateur): int
     {
         if ($filialeIdFournie !== null) {
-            if (! VerifiePerimetre::dansLePerimetre($utilisateur, $filialeIdFournie, $this->modele(), null)) {
+            // BUG-L1-01 (QA-L1, CA-14) : objet_id=null litteral alors que
+            // objet_type=$this->modele() (une classe, jamais nulle) violait
+            // core.journal_audit.chk_journal_audit_objet ; la ligne
+            // n'etait de toute facon pas creee au moment du refus (aucune
+            // instance de $this->modele() n'existe encore). L'objet
+            // REELLEMENT refuse est la filiale visee par la creation, dont
+            // l'identifiant est deja connu ici — meme convention que
+            // ContexteFiliale et ModuleFilialePolicy::view().
+            if (! VerifiePerimetre::dansLePerimetre($utilisateur, $filialeIdFournie, 'contexte_filiale', $filialeIdFournie)) {
                 throw new AccesHorsPerimetre;
             }
 

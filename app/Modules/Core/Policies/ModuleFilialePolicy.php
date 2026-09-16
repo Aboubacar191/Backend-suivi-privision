@@ -29,7 +29,17 @@ class ModuleFilialePolicy
         }
 
         if (RolesCumules::unRoleParmi($utilisateur, ['dirigeant_groupe'])) {
-            return VerifiePerimetre::dansLePerimetre($utilisateur, $moduleFiliale->filiale_id, ModuleFiliale::class, $moduleFiliale->getKey());
+            // BUG-L1-01 (QA-L1, CA-14) : $moduleFiliale est une instance
+            // TEMOIN non persistee (ModuleFilialeController::index()),
+            // getKey() vaut donc NULL alors que objet_type ne l'est pas —
+            // violation garantie de
+            // core.journal_audit.chk_journal_audit_objet CHECK
+            // ((objet_type IS NULL) = (objet_id IS NULL)). L'objet
+            // REELLEMENT refuse ici est la filiale visee (son identifiant
+            // est toujours connu, persiste ou non), pas la ligne
+            // module_filiale qui peut ne pas exister. Meme convention que
+            // Modules\Core\Http\Middleware\ContexteFiliale.
+            return VerifiePerimetre::dansLePerimetre($utilisateur, $moduleFiliale->filiale_id, 'contexte_filiale', $moduleFiliale->filiale_id);
         }
 
         return false;
