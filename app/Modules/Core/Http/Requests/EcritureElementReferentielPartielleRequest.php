@@ -24,7 +24,7 @@ class EcritureElementReferentielPartielleRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'libelle' => ['sometimes', 'string', 'min:1', 'max:100'],
+            'libelle' => ['sometimes', 'string', 'min:1', 'max:120'],
             'ordre' => ['sometimes', 'integer', 'min:0', 'max:32767'],
             'actif' => ['sometimes', 'boolean'],
         ];

@@ -11,12 +11,11 @@ use Modules\Core\Http\Requests\Concerns\ValideExistenceDeTable;
  * via FilialePolicy, pas ici (Zero Trust : cette classe ne valide QUE la
  * forme du corps).
  *
- * Longueur de telephone bornee a 30 et non 40 comme l'annonce le schema
- * OpenAPI : la colonne core.filiale.telephone est un varchar(30)
- * (database/migrations/core/..._create_core_filiale_table.php). Ecart a
- * signaler au tech-lead (contrat non rouvert) — la contrainte la PLUS
- * stricte des deux est retenue pour ne jamais produire une erreur SQL de
- * troncature a la place d'un 422 propre.
+ * telephone borne a 40 (BUG-L1-05, QA-L1 iteration 1) : la colonne
+ * core.filiale.telephone a ete elargie de varchar(30) a varchar(40) par
+ * database/migrations/core/2026_09_16_000031_elargir_longueurs_conformes_a_api_l1.php
+ * pour rejoindre le maxLength du contrat OpenAPI gele — c'est desormais la
+ * base qui suit le contrat, plus l'inverse.
  *
  * regleExiste()/regleUnique() (Modules\Core\Http\Requests\Concerns\ValideExistenceDeTable)
  * remplacent 'exists:core.groupe,id' / 'unique:core.filiale,code' :
@@ -49,7 +48,7 @@ class EcritureFilialeRequest extends FormRequest
             'rccm' => ['nullable', 'string', 'max:50'],
             'compte_contribuable' => ['nullable', 'string', 'max:50'],
             'adresse' => ['nullable', 'string', 'max:255'],
-            'telephone' => ['nullable', 'string', 'max:30'],
+            'telephone' => ['nullable', 'string', 'max:40'],
             'email' => ['nullable', 'string', 'email', 'max:180'],
         ];
     }

@@ -13,9 +13,10 @@ use Modules\Core\Http\Requests\Concerns\ValideExistenceDeTable;
  * (Modules\Core\Http\Requests\EcritureTypeActiviteRequest) pour ajouter
  * compte_rdv.
  *
- * libelle borne a 100 et non 120 comme l'annonce le schema OpenAPI : les
- * cinq tables de referentiel sont varchar(100) en base (meme ecart, memes
- * raisons, que EcritureFilialeRequest).
+ * libelle borne a 120 (BUG-L1-05, QA-L1 iteration 1) : les cinq tables de
+ * referentiel ont ete elargies de varchar(100) a varchar(120) par
+ * database/migrations/core/2026_09_16_000031_elargir_longueurs_conformes_a_api_l1.php
+ * pour rejoindre le maxLength du contrat OpenAPI gele.
  */
 class EcritureElementReferentielRequest extends FormRequest
 {
@@ -32,7 +33,7 @@ class EcritureElementReferentielRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'libelle' => ['required', 'string', 'min:1', 'max:100'],
+            'libelle' => ['required', 'string', 'min:1', 'max:120'],
             'ordre' => ['sometimes', 'integer', 'min:0', 'max:32767'],
             'filiale_id' => ['sometimes', 'integer', 'min:1', $this->regleExiste('core.filiale')],
         ];

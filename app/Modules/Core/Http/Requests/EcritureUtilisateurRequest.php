@@ -14,9 +14,10 @@ use Modules\Core\Http\Requests\Concerns\ValideExistenceDeTable;
  * erreur de validation. Le controleur traduit la contrainte UNIQUE de base
  * (core.utilisateur, index sur lower(email)) en 409 code EF-1.3.
  *
- * telephone/fonction bornes a 30/100 et non 40/120 comme l'annonce le
- * schema OpenAPI : core.utilisateur.telephone est varchar(30) et .fonction
- * varchar(100) (meme ecart, memes raisons, que EcritureFilialeRequest).
+ * telephone/fonction bornes a 40/120 (BUG-L1-05, QA-L1 iteration 1) :
+ * core.utilisateur.telephone et .fonction ont ete elargies par
+ * database/migrations/core/2026_09_16_000031_elargir_longueurs_conformes_a_api_l1.php
+ * pour rejoindre le maxLength du contrat OpenAPI gele.
  */
 class EcritureUtilisateurRequest extends FormRequest
 {
@@ -36,8 +37,8 @@ class EcritureUtilisateurRequest extends FormRequest
             'nom' => ['required', 'string', 'min:1', 'max:100'],
             'prenom' => ['required', 'string', 'min:1', 'max:100'],
             'email' => ['required', 'string', 'email', 'max:180'],
-            'telephone' => ['nullable', 'string', 'max:30'],
-            'fonction' => ['nullable', 'string', 'max:100'],
+            'telephone' => ['nullable', 'string', 'max:40'],
+            'fonction' => ['nullable', 'string', 'max:120'],
             'filiale_id' => ['nullable', 'integer', 'min:1', $this->regleExiste('core.filiale'), 'required_with:equipe_id'],
             'equipe_id' => ['nullable', 'integer', 'min:1', $this->regleExiste('core.equipe')],
             'roles' => ['required', 'array', 'min:1'],

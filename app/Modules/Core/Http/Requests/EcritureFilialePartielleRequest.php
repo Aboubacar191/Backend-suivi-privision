@@ -38,7 +38,7 @@ class EcritureFilialePartielleRequest extends FormRequest
             'rccm' => ['sometimes', 'nullable', 'string', 'max:50'],
             'compte_contribuable' => ['sometimes', 'nullable', 'string', 'max:50'],
             'adresse' => ['sometimes', 'nullable', 'string', 'max:255'],
-            'telephone' => ['sometimes', 'nullable', 'string', 'max:30'],
+            'telephone' => ['sometimes', 'nullable', 'string', 'max:40'],
             'email' => ['sometimes', 'nullable', 'string', 'email', 'max:180'],
             'actif' => ['sometimes', 'boolean'],
         ];
