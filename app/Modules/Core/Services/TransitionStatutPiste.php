@@ -36,7 +36,12 @@ class TransitionStatutPiste
     private const TRANSITIONS = [
         'qualification' => ['en_cours', 'perdue', 'abandonnee'],
         'en_cours' => ['negociation', 'offre_emise', 'veille', 'perdue', 'abandonnee'],
-        'negociation' => ['offre_emise', 'gagnee', 'perdue', 'abandonnee'],
+        // AUCUNE regression vers 'offre_emise' depuis 'negociation' : une
+        // piste deja en negociation le reste si un devis REVISE est emis
+        // entre-temps (Core\Services\EmissionDevis ne transitionne QUE si
+        // la carte l'autorise encore) — les statuts de piste n'ont pas
+        // vocation a reculer au fil d'echanges commerciaux normaux.
+        'negociation' => ['gagnee', 'perdue', 'abandonnee'],
         'offre_emise' => ['negociation', 'gagnee', 'perdue', 'abandonnee'],
         'veille' => ['en_cours', 'perdue', 'abandonnee'],
         'gagnee' => [],
