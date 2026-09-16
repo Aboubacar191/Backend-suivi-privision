@@ -2,6 +2,7 @@
 
 namespace Modules\Core\Services;
 
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Modules\Core\Events\DevisAccepte;
 use Modules\Core\Exceptions\DonneeInvalideMetier;
@@ -38,7 +39,7 @@ class ReponseDevis
             $devis->statut = $nouveauStatut;
 
             if ($nouveauStatut === 'accepte') {
-                $devis->date_acceptation = $dateAcceptation ?? now()->toDateString();
+                $devis->date_acceptation = $dateAcceptation !== null ? Carbon::parse($dateAcceptation) : now();
             }
 
             $devis->updated_by = $auteur->getKey();

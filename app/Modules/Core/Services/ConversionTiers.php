@@ -49,44 +49,11 @@ class ConversionTiers
         $this->verifierContactAppartientAuTiers($tiers, $donneesFacturation['contact_facturation_id']);
 
         return DB::transaction(function () use ($tiers, $donneesFacturation, $auteur, $pisteId, $devisId): HistoriqueStatutTiers {
-            // cas limite SPEC-L2 « deux conversions simultanees sur le meme
-            // tiers » — une demande DEJA en attente refuse une seconde
-            // demande : c'est un conflit d'ETAT (la transition prospect ->
-            // client est deja engagee), porte par le meme code que les
-            // autres refus de transition (aucun code dedie n'est publie par
-            // ARCHI-L2 pour ce cas precis).
-            $demandeEnAttente = HistoriqueStatutTiers::query()
-                ->where('tiers_id', $tiers->getKey())
-                ->where('nouveau_statut', 'client')
-                ->whereNull('valide_par')
-                ->exists();
-
-            if ($demandeEnAttente) {
-                throw new ConflitDonnees(
-                    'transition_statut_interdite',
-                    'Une demande de conversion est deja en attente pour ce tiers.'
-                );
-            }
-
-            $tiers->fill([
-                'rccm' => $donneesFacturation['rccm'],
-                'compte_contribuable' => $donneesFacturation['compte_contribuable'],
-                'adresse_facturation' => $donneesFacturation['adresse_facturation'],
-                'contact_facturation_id' => $donneesFacturation['contact_facturation_id'],
-                'conditions_paiement' => $donneesFacturation['conditions_paiement'],
-                'updated_by' => $auteur->getKey(),
-            ]);
+            $this->verifierAucuneDemandeEnAttente($tiers);
 
             $validationActive = $this->parametres->validationConversionActive($tiers->filiale_id);
 
-            if (! $validationActive) {
-                $tiers->statut = 'client';
-                $tiers->converti_at = now();
-                $tiers->piste_origine_id = $pisteId;
-                $tiers->devis_origine_id = $devisId;
-            }
-
-            $tiers->save();
+            $this->enregistrerFacturationEtStatut($tiers, $donneesFacturation, $auteur, $pisteId, $devisId, $validationActive);
 
             return HistoriqueStatutTiers::query()->create([
                 'filiale_id' => $tiers->filiale_id,
@@ -101,6 +68,59 @@ class ConversionTiers
                 'updated_by' => $auteur->getKey(),
             ]);
         });
+    }
+
+    /**
+     * cas limite SPEC-L2 « deux conversions simultanees sur le meme tiers » —
+     * une demande DEJA en attente refuse une seconde demande : c'est un
+     * conflit d'ETAT (la transition prospect -> client est deja engagee),
+     * porte par le meme code que les autres refus de transition (aucun code
+     * dedie n'est publie par ARCHI-L2 pour ce cas precis).
+     */
+    private function verifierAucuneDemandeEnAttente(Tiers $tiers): void
+    {
+        $demandeEnAttente = HistoriqueStatutTiers::query()
+            ->where('tiers_id', $tiers->getKey())
+            ->where('nouveau_statut', 'client')
+            ->whereNull('valide_par')
+            ->exists();
+
+        if ($demandeEnAttente) {
+            throw new ConflitDonnees(
+                'transition_statut_interdite',
+                'Une demande de conversion est deja en attente pour ce tiers.'
+            );
+        }
+    }
+
+    /**
+     * @param  array{rccm: string, compte_contribuable: string, adresse_facturation: string, contact_facturation_id: int, conditions_paiement: string}  $donneesFacturation
+     */
+    private function enregistrerFacturationEtStatut(
+        Tiers $tiers,
+        array $donneesFacturation,
+        Utilisateur $auteur,
+        ?int $pisteId,
+        ?int $devisId,
+        bool $validationActive,
+    ): void {
+        $tiers->fill([
+            'rccm' => $donneesFacturation['rccm'],
+            'compte_contribuable' => $donneesFacturation['compte_contribuable'],
+            'adresse_facturation' => $donneesFacturation['adresse_facturation'],
+            'contact_facturation_id' => $donneesFacturation['contact_facturation_id'],
+            'conditions_paiement' => $donneesFacturation['conditions_paiement'],
+            'updated_by' => $auteur->getKey(),
+        ]);
+
+        if (! $validationActive) {
+            $tiers->statut = 'client';
+            $tiers->converti_at = now();
+            $tiers->piste_origine_id = $pisteId;
+            $tiers->devis_origine_id = $devisId;
+        }
+
+        $tiers->save();
     }
 
     /**

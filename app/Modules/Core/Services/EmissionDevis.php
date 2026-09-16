@@ -27,7 +27,7 @@ class EmissionDevis
 
         $devis = DB::transaction(function () use ($devis, $auteur): Devis {
             $devis->statut = 'emis';
-            $devis->date_emission ??= now()->toDateString();
+            $devis->date_emission ??= now();
             $devis->updated_by = $auteur->getKey();
             $devis->save();
 
