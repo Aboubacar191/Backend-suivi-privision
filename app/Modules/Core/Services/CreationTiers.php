@@ -26,7 +26,6 @@ use Modules\Core\Models\Utilisateur;
  * meme nom (aucun verrou n'est pose) ; l'INSERT du second echoue alors sur
  * l'index unique partiel, et CE SERVICE traduit la violation en 409
  * 'doublon_nom_identique' — jamais un 500.
- *
  */
 class CreationTiers
 {
@@ -39,7 +38,7 @@ class CreationTiers
      */
     public function creer(array $donnees, int $filialeId, bool $confirmerDoublon, Utilisateur $auteur): Tiers
     {
-        $raisonSociale = $this->normaliser((string) $donnees['raison_sociale']);
+        $raisonSociale = DetectionDoublonTiers::normaliser((string) $donnees['raison_sociale']);
         $rccm = $donnees['rccm'] ?? null;
 
         return DB::transaction(function () use ($donnees, $raisonSociale, $rccm, $filialeId, $confirmerDoublon, $auteur): Tiers {
@@ -74,12 +73,11 @@ class CreationTiers
      */
     public function estViolationIndexNomIdentique(QueryException $exception): bool
     {
-        return $exception->getCode() === '23505'
+        // getCode() rend le SQLSTATE PostgreSQL, mais son TYPE varie selon
+        // que l'exception vient reellement du pilote PDO (string) ou d'une
+        // construction manuelle (int, comme dans le test unitaire de cette
+        // methode) : comparaison en chaine dans les deux cas.
+        return (string) $exception->getCode() === '23505'
             && str_contains($exception->getMessage(), self::CONTRAINTE_NOM_UNIQUE);
-    }
-
-    private function normaliser(string $raisonSociale): string
-    {
-        return trim((string) preg_replace('/\s+/', ' ', $raisonSociale));
     }
 }

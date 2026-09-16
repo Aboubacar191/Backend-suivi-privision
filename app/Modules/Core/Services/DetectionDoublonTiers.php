@@ -35,7 +35,7 @@ class DetectionDoublonTiers
         $parNom = Tiers::query()
             ->where('filiale_id', $filialeId)
             ->where('statut', '<>', 'archive')
-            ->whereRaw('lower(raison_sociale) = ?', [mb_strtolower(trim($raisonSociale))])
+            ->whereRaw('lower(raison_sociale) = ?', [mb_strtolower(self::normaliser($raisonSociale))])
             ->first();
 
         if ($parNom !== null) {
@@ -81,6 +81,20 @@ class DetectionDoublonTiers
                 );
             }
         }
+    }
+
+    /**
+     * ADR-L2-03 point (1) — trim + reduction des espaces multiples. PARTAGEE
+     * avec Core\Services\CreationTiers : la RECHERCHE doit etre comparee au
+     * meme referentiel que ce qui est ECRIT, sans quoi une saisie a espaces
+     * multiples echapperait a la detection alors que la creation la
+     * normaliserait quand meme — incoherence entre ce que l'utilisateur
+     * voit et ce qui est stocke. Statique et publique pour rester l'UNIQUE
+     * definition de la regle.
+     */
+    public static function normaliser(string $raisonSociale): string
+    {
+        return trim((string) preg_replace('/\s+/', ' ', $raisonSociale));
     }
 
     private function versCandidat(Tiers $tiers, string $critere): CandidatDoublonTiers
