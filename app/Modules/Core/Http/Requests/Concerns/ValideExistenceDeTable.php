@@ -3,6 +3,7 @@
 namespace Modules\Core\Http\Requests\Concerns;
 
 use Closure;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -56,6 +57,34 @@ trait ValideExistenceDeTable
 
             if ($requete->exists()) {
                 $fail('La valeur pour :attribute est deja utilisee.');
+            }
+        };
+    }
+
+    /**
+     * NOUVEAU en mission L2c — meme role que regleExiste(), mais via le
+     * MODELE ELOQUENT (et non DB::table) : respecte le Global Scope de
+     * cloisonnement par filiale (Modules\Core\Models\Scopes\FiltragePerimetreFiliale)
+     * porte par tout modele utilisant Modules\Core\Models\Concerns\AppartientAFiliale
+     * (core.tiers, core.piste, core.contact, core.devis, les cinq
+     * referentiels...). L1 ne validait que des tables de STRUCTURE
+     * (core.filiale, core.equipe, core.utilisateur), non cloisonnees par ce
+     * Global Scope ; regleExiste() reste correcte pour elles. Un
+     * identifiant d'une AUTRE filiale rend ici la meme erreur qu'un
+     * identifiant inexistant — jamais un oracle d'enumeration inter-filiale
+     * (CA-41).
+     *
+     * @param  class-string<Model>  $classeModele
+     */
+    protected function regleExisteDansLePerimetre(string $classeModele): Closure
+    {
+        return function (string $attribute, mixed $value, Closure $fail) use ($classeModele): void {
+            if ($value === null) {
+                return;
+            }
+
+            if (! $classeModele::query()->whereKey($value)->exists()) {
+                $fail("La valeur selectionnee pour :attribute n'existe pas.");
             }
         };
     }

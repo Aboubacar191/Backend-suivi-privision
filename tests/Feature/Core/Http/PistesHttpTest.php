@@ -1,0 +1,250 @@
+<?php
+
+namespace Tests\Feature\Core\Http;
+
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Modules\Core\Models\AffectationPiste;
+use Modules\Core\Models\Devis;
+use Modules\Core\Models\Filiale;
+use Modules\Core\Models\Groupe;
+use Modules\Core\Models\MotifPerte;
+use Modules\Core\Models\Piste;
+use Modules\Core\Models\Tiers;
+use Modules\Core\Models\Utilisateur;
+use Tests\Support\CreeLesRoles;
+use Tests\TestCase;
+
+/**
+ * API-L2 tag Pistes — GET/POST /pistes, GET/PATCH /pistes/{id},
+ * POST /pistes/{id}/statut, POST /pistes/{id}/porteur. RG-02, RG-13, RG-16,
+ * RG-22, CA-33, CA-40.
+ */
+class PistesHttpTest extends TestCase
+{
+    use CreeLesRoles;
+    use RefreshDatabase;
+
+    private Filiale $filiale;
+
+    private Utilisateur $commercial;
+
+    private Tiers $tiers;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->creeLesRoles();
+
+        $groupe = Groupe::factory()->create();
+        $this->filiale = Filiale::factory()->for($groupe)->create();
+        $this->commercial = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        $this->commercial->assignRole('commercial');
+        $this->tiers = Tiers::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+    }
+
+    private function jeton(Utilisateur $utilisateur): string
+    {
+        return $utilisateur->createToken('api')->plainTextToken;
+    }
+
+    public function test_creation_dune_piste_pose_le_porteur_et_laffectation_source(): void
+    {
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->postJson('/api/v1/pistes', [
+                'tiers_id' => $this->tiers->getKey(),
+                'intitule' => 'Refonte du systeme commercial',
+                'porteur_id' => $this->commercial->getKey(),
+            ]);
+
+        $reponse->assertStatus(201);
+        $reponse->assertJsonPath('statut', 'qualification');
+        $reponse->assertJsonPath('archive', false);
+        $reponse->assertJsonPath('porteur.id', $this->commercial->getKey());
+        $reponse->assertJsonPath('concurrence', 'inconnu');
+
+        $this->assertDatabaseHas('core.affectation_piste', [
+            'piste_id' => $reponse->json('id'),
+            'utilisateur_id' => $this->commercial->getKey(),
+            'role' => 'porteur',
+        ]);
+    }
+
+    /**
+     * CA-33 — un co-commercial d'une AUTRE filiale est refuse (422, pas
+     * 403 : un 403 revelerait son existence).
+     */
+    public function test_ca33_un_co_commercial_dune_autre_filiale_est_refuse(): void
+    {
+        $groupe = Groupe::factory()->create();
+        $filialeB = Filiale::factory()->for($groupe)->create();
+        $utilisateurHorsFiliale = Utilisateur::factory()->create(['filiale_id' => $filialeB->getKey()]);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->postJson('/api/v1/pistes', [
+                'tiers_id' => $this->tiers->getKey(),
+                'intitule' => 'Extension du parc informatique',
+                'porteur_id' => $this->commercial->getKey(),
+                'co_commerciaux_ids' => [$utilisateurHorsFiliale->getKey()],
+            ]);
+
+        $reponse->assertStatus(422);
+        $this->assertSame(0, Piste::query()->count(), 'Aucune creation partielle.');
+    }
+
+    /**
+     * CA-33 — deux porteurs actifs sur une meme piste : la base le refuse
+     * (index unique partiel), preuve au niveau service deja livree
+     * (AffectationPisteTest) ; ici, on prouve que le porteur ne peut pas
+     * etre change vers un utilisateur d'une autre filiale par HTTP.
+     */
+    public function test_ca33_changer_le_porteur_vers_un_utilisateur_dune_autre_filiale_est_refuse(): void
+    {
+        $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey(), 'tiers_id' => $this->tiers->getKey(), 'porteur_id' => $this->commercial->getKey()]);
+        AffectationPiste::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'piste_id' => $piste->getKey(),
+            'utilisateur_id' => $this->commercial->getKey(),
+            'role' => 'porteur',
+            'attribue_par' => $this->commercial->getKey(),
+        ]);
+
+        $groupe = Groupe::factory()->create();
+        $filialeB = Filiale::factory()->for($groupe)->create();
+        $utilisateurHorsFiliale = Utilisateur::factory()->create(['filiale_id' => $filialeB->getKey()]);
+
+        $responsable = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        $responsable->assignRole('dg_filiale');
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($responsable))
+            ->postJson('/api/v1/pistes/'.$piste->getKey().'/porteur', ['porteur_id' => $utilisateurHorsFiliale->getKey()]);
+
+        $reponse->assertStatus(422);
+        $this->assertSame($this->commercial->getKey(), $piste->fresh()->porteur_id);
+    }
+
+    /**
+     * RG-16 — motif requis pour perdue/abandonnee : 422 code motif_requis.
+     */
+    public function test_motif_requis_pour_marquer_une_piste_perdue(): void
+    {
+        $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey(), 'tiers_id' => $this->tiers->getKey(), 'porteur_id' => $this->commercial->getKey(), 'statut' => 'en_cours']);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->postJson('/api/v1/pistes/'.$piste->getKey().'/statut', ['statut' => 'perdue']);
+
+        $reponse->assertStatus(422);
+        $reponse->assertJsonPath('code', 'motif_requis');
+
+        $motif = MotifPerte::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+
+        $avecMotif = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->postJson('/api/v1/pistes/'.$piste->getKey().'/statut', ['statut' => 'perdue', 'motif_id' => $motif->getKey()]);
+
+        $avecMotif->assertOk();
+        $avecMotif->assertJsonPath('statut', 'perdue');
+    }
+
+    /**
+     * RG-16 — gagnee exige un devis ACCEPTE : sans lui, 409.
+     */
+    public function test_gagnee_sans_devis_accepte_est_refusee(): void
+    {
+        $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey(), 'tiers_id' => $this->tiers->getKey(), 'porteur_id' => $this->commercial->getKey(), 'statut' => 'negociation']);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->postJson('/api/v1/pistes/'.$piste->getKey().'/statut', ['statut' => 'gagnee']);
+
+        $reponse->assertStatus(409);
+        $reponse->assertJsonPath('code', 'transition_statut_interdite');
+    }
+
+    /**
+     * RG-16 — avec un devis ACCEPTE sur la piste, gagnee reussit.
+     */
+    public function test_gagnee_avec_devis_accepte_reussit(): void
+    {
+        $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey(), 'tiers_id' => $this->tiers->getKey(), 'porteur_id' => $this->commercial->getKey(), 'statut' => 'negociation']);
+        Devis::factory()->create(['filiale_id' => $this->filiale->getKey(), 'piste_id' => $piste->getKey(), 'statut' => 'accepte']);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->postJson('/api/v1/pistes/'.$piste->getKey().'/statut', ['statut' => 'gagnee']);
+
+        $reponse->assertOk();
+        $reponse->assertJsonPath('statut', 'gagnee');
+    }
+
+    public function test_offre_emise_nest_pas_atteignable_directement(): void
+    {
+        $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey(), 'tiers_id' => $this->tiers->getKey(), 'porteur_id' => $this->commercial->getKey(), 'statut' => 'en_cours']);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->postJson('/api/v1/pistes/'.$piste->getKey().'/statut', ['statut' => 'offre_emise']);
+
+        $reponse->assertStatus(422);
+        $this->assertSame('en_cours', $piste->fresh()->statut);
+    }
+
+    public function test_statut_et_porteur_id_sont_refuses_sur_patch(): void
+    {
+        $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey(), 'tiers_id' => $this->tiers->getKey(), 'porteur_id' => $this->commercial->getKey()]);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->patchJson('/api/v1/pistes/'.$piste->getKey(), ['statut' => 'en_cours']);
+
+        $reponse->assertStatus(422);
+
+        $reponsePorteur = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->patchJson('/api/v1/pistes/'.$piste->getKey(), ['porteur_id' => $this->commercial->getKey()]);
+
+        $reponsePorteur->assertStatus(422);
+    }
+
+    /**
+     * CA-40, RG-22 — archive=true est la SEULE sortie d'une piste, aucun
+     * DELETE n'existe.
+     */
+    public function test_ca40_archive_est_la_seule_sortie_aucun_delete(): void
+    {
+        $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey(), 'tiers_id' => $this->tiers->getKey(), 'porteur_id' => $this->commercial->getKey()]);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->deleteJson('/api/v1/pistes/'.$piste->getKey());
+        $this->assertContains($reponse->status(), [404, 405]);
+
+        $archivage = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->patchJson('/api/v1/pistes/'.$piste->getKey(), ['archive' => true]);
+
+        $archivage->assertOk();
+        $archivage->assertJsonPath('archive', true);
+        $this->assertNotNull(Piste::query()->find($piste->getKey()), 'Aucune suppression physique.');
+    }
+
+    /**
+     * CA-40, cas limite SPEC-L2 — un devis emis sur une piste archivee
+     * reste coherent : archiver ne touche ni les devis ni les activites.
+     */
+    public function test_archiver_une_piste_ne_supprime_pas_ses_devis(): void
+    {
+        $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey(), 'tiers_id' => $this->tiers->getKey(), 'porteur_id' => $this->commercial->getKey()]);
+        $devis = Devis::factory()->create(['filiale_id' => $this->filiale->getKey(), 'piste_id' => $piste->getKey()]);
+
+        $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->patchJson('/api/v1/pistes/'.$piste->getKey(), ['archive' => true])
+            ->assertOk();
+
+        $this->assertNotNull(Devis::query()->find($devis->getKey()));
+    }
+
+    public function test_pagination_par_page_est_plafonnee_a_cent(): void
+    {
+        Piste::factory()->count(110)->create(['filiale_id' => $this->filiale->getKey(), 'tiers_id' => $this->tiers->getKey(), 'porteur_id' => $this->commercial->getKey()]);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->getJson('/api/v1/pistes?par_page=500');
+
+        $reponse->assertOk();
+        $reponse->assertJsonPath('meta.par_page', 100);
+        $this->assertCount(100, $reponse->json('data'));
+    }
+}

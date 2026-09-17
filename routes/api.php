@@ -1,8 +1,11 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+use Modules\Core\Http\Controllers\ActiviteController;
 use Modules\Core\Http\Controllers\AuthController;
 use Modules\Core\Http\Controllers\CategorieSolutionController;
+use Modules\Core\Http\Controllers\ContactController;
+use Modules\Core\Http\Controllers\DevisController;
 use Modules\Core\Http\Controllers\EquipeController;
 use Modules\Core\Http\Controllers\FilialeController;
 use Modules\Core\Http\Controllers\FonctionDecisionnelleController;
@@ -10,23 +13,27 @@ use Modules\Core\Http\Controllers\ModuleFilialeController;
 use Modules\Core\Http\Controllers\MotifPerteController;
 use Modules\Core\Http\Controllers\OrigineContactController;
 use Modules\Core\Http\Controllers\PerimetreController;
+use Modules\Core\Http\Controllers\PisteController;
 use Modules\Core\Http\Controllers\ProfilController;
+use Modules\Core\Http\Controllers\TiersController;
 use Modules\Core\Http\Controllers\TypeActiviteController;
 use Modules\Core\Http\Controllers\UtilisateurController;
 
 /*
 |--------------------------------------------------------------------------
-| Routes API — lot L1 (mission S4c)
+| Routes API — lots L1 (mission S4c) et L2 (mission L2c, couche HTTP)
 |--------------------------------------------------------------------------
 |
-| .claude/orchestration/contrats/API-L1.json fait foi : 29 routes, chemins
-| repris a la lettre. Base /api/v1 (prefixe "api" pose par
-| Application::withRouting() + prefixe "v1" ci-dessous). AUCUNE route
-| DELETE (RG-18, CA-24). Les trois routes publiques (security: [] dans le
-| contrat) sont hors du groupe auth:sanctum/contexte.filiale ; toutes les
-| autres l'exigent. Aucune route /suivi ni /pilotage n'existe en L1 : le
-| middleware module: n'est donc cable sur aucune route ici (RGL1-02
-| s'appliquera a partir de L3/L5).
+| .claude/orchestration/contrats/API-L1.json (29 routes) et API-L2.json
+| (18 chemins, 25 operations) font foi : chemins repris a la lettre. Base
+| /api/v1. AUCUNE route DELETE (RG-18/CA-24 en L1, RG-22/CA-40 en L2) :
+| piste, activite, devis et tiers ne se suppriment pas, seul l'archivage
+| (ou un correctif trace pour l'activite) en sort.
+|
+| Le bloc Tiers/Contacts/Pistes/Activites/Devis ci-dessous ne porte AUCUN
+| middleware 'module:' : core est TOUJOURS vendu (CLAUDE.md, table des
+| modules), a la difference de suivi/pilotage qui l'exigeront a partir de
+| L3/L5 — meme raisonnement que le bloc L1 juste au-dessus.
 |
 */
 
@@ -89,5 +96,40 @@ Route::prefix('v1')->group(function (): void {
         Route::post('/referentiels/types-activite', [TypeActiviteController::class, 'store']);
         Route::put('/referentiels/types-activite/ordre', [TypeActiviteController::class, 'reordonner']);
         Route::patch('/referentiels/types-activite/{id}', [TypeActiviteController::class, 'update']);
+
+        // --- Lot L2 : Tiers (RG-21, RG-25, CA-31, CA-32, CA-36, CA-37) ---
+        Route::get('/tiers', [TiersController::class, 'index']);
+        Route::post('/tiers', [TiersController::class, 'store']);
+        Route::get('/tiers/{id}', [TiersController::class, 'show']);
+        Route::patch('/tiers/{id}', [TiersController::class, 'update']);
+        Route::post('/tiers/{id}/archiver', [TiersController::class, 'archiver']);
+        Route::post('/tiers/{id}/convertir', [TiersController::class, 'convertir']);
+        Route::post('/tiers/{id}/conversion/valider', [TiersController::class, 'validerConversion']);
+
+        // --- Lot L2 : Contacts ---
+        Route::get('/tiers/{id}/contacts', [ContactController::class, 'index']);
+        Route::post('/tiers/{id}/contacts', [ContactController::class, 'store']);
+        Route::patch('/contacts/{id}', [ContactController::class, 'update']);
+
+        // --- Lot L2 : Pistes (RG-02, RG-13, RG-16, RG-22, CA-33, CA-40, CA-41, CA-42) ---
+        Route::get('/pistes', [PisteController::class, 'index']);
+        Route::post('/pistes', [PisteController::class, 'store']);
+        Route::get('/pistes/{id}', [PisteController::class, 'show']);
+        Route::patch('/pistes/{id}', [PisteController::class, 'update']);
+        Route::post('/pistes/{id}/statut', [PisteController::class, 'changerStatut']);
+        Route::post('/pistes/{id}/porteur', [PisteController::class, 'changerPorteur']);
+
+        // --- Lot L2 : Activites (RG-10, RG-22, CA-34, CA-40) ---
+        Route::get('/activites', [ActiviteController::class, 'index']);
+        Route::post('/activites', [ActiviteController::class, 'store']);
+        Route::patch('/activites/{id}', [ActiviteController::class, 'update']);
+        Route::post('/activites/{id}/correctif', [ActiviteController::class, 'correctif']);
+
+        // --- Lot L2 : Devis, en-tete seul (RG-13, RG-22, ADR-L2-05, CA-35, CA-40) ---
+        Route::get('/devis', [DevisController::class, 'index']);
+        Route::post('/devis', [DevisController::class, 'store']);
+        Route::get('/devis/{id}', [DevisController::class, 'show']);
+        Route::post('/devis/{id}/emettre', [DevisController::class, 'emettre']);
+        Route::post('/devis/{id}/reponse', [DevisController::class, 'reponse']);
     });
 });

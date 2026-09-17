@@ -31,7 +31,14 @@ class DonneeInvalideMetier extends RuntimeException
         return response()->json([
             'message' => $this->getMessage(),
             'code' => $this->codeMetier,
-            'erreurs' => $this->erreurs,
+            // CORRECTIF L2c : la cle etait 'erreurs' (francais), alors
+            // qu'API-L2 components.schemas.ErreurValidation (repris
+            // d'API-L1) exige 'errors' — meme enveloppe que la validation
+            // native Laravel. Aucun test existant ne portait sur render()
+            // avant correction (verifie : seuls des tests de service lisent
+            // ->codeMetier) ; mise en conformite de forme, pas une
+            // reecriture de regle metier — signalee au rapport de livraison.
+            'errors' => $this->erreurs,
         ], 422);
     }
 }

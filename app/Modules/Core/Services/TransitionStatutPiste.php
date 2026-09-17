@@ -109,6 +109,33 @@ class TransitionStatutPiste
     }
 
     /**
+     * API-L2 POST /pistes/{id}/statut, ChangementStatutPiste — AJOUT PUR,
+     * mission L2c (couche HTTP). Point d'entree PUBLIC generique, absent de
+     * ce service tel que livre en L2b : les seules methodes publiques
+     * exposaient des transitions NOMMEES (qualifier/marquerGagnee/
+     * marquerPerdue/marquerAbandonnee), aucune ne couvrant -> negociation ni
+     * -> veille, pourtant publiees par le contrat OpenAPI gele
+     * (ChangementStatutPiste.statut).
+     *
+     * 'gagnee' EST UN CAS PARTICULIER, delegue explicitement a
+     * marquerGagnee() : c'est ELLE, et non transiter(), qui porte le
+     * controle RG-16 « un devis accepte est requis ». transiter() seule ne
+     * le verifie pas (elle ne connait que la carte des transitions et le
+     * motif) ; l'appeler directement pour 'gagnee' aurait laisse gagner une
+     * piste sans devis accepte — CONSTATE PAR TEST avant cette correction
+     * (aucune ligne de marquerGagnee() n'est modifiee, ce dispatch ne fait
+     * que router vers la bonne porte deja ecrite).
+     */
+    public function changer(Piste $piste, string $nouveauStatut, Utilisateur $auteur, ?int $motifId = null, ?string $commentaire = null): Piste
+    {
+        if ($nouveauStatut === 'gagnee') {
+            return $this->marquerGagnee($piste, $auteur);
+        }
+
+        return $this->transiter($piste, $nouveauStatut, $auteur, $motifId, $commentaire);
+    }
+
+    /**
      * Ordre impose (conventions.transactions_et_evenements) : (1) transaction,
      * (2) ecriture de l'entite ET de son historique, (3) COMMIT, (4)
      * publication APRES COMMIT.

@@ -3,6 +3,7 @@
 namespace Modules\Core\Models;
 
 use Database\Factories\Core\PisteFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -10,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 use Modules\Core\Enums\NatureCloisonnement;
 use Modules\Core\Models\Concerns\AppartientAFiliale;
+use Modules\Core\Policies\Concerns\RolesCumules;
 
 /**
  * ARCHI-L2 § modele_donnees « core.piste » — docs/schema-donnees.md
@@ -238,5 +240,59 @@ class Piste extends Model
             && $this->affectationsActives->contains(
                 fn (AffectationPiste $affectation): bool => $affectation->utilisateur?->equipe_id === $equipeId
             );
+    }
+
+    /**
+     * API-L2 operationId=listerPistes — « LA VISIBILITE N'EST PAS UN FILTRE
+     * DE CONFORT : un commercial ne voit que les pistes dont il est porteur
+     * ou co-commercial ; un responsable, celles de son equipe DERIVEE des
+     * intervenants actifs. » MEME semantique que PistePolicy::view()
+     * (non reecrite, elle-meme sur des instances uniques), transposee en
+     * requete pour la LISTE paginee. Meme geste et meme raison que
+     * Modules\Core\Models\Utilisateur::visiblesPar() (deja livre) : le
+     * Global Scope Modules\Core\Models\Scopes\FiltragePerimetreFiliale ne
+     * filtre QUE par filiale (perimetreCommercial()), jamais par
+     * intervenant — il reste applique en AMONT de cette methode (elle
+     * n'appelle jamais withoutGlobalScope()), cette methode le RESTREINT
+     * encore pour commercial/responsable_commercial. dg_filiale et
+     * dirigeant_groupe s'arretent au filtre de filiale deja pose par le
+     * Global Scope (aucune restriction supplementaire ici). admin_groupe :
+     * aucune branche ne matche, l'ancre '1 = 0' ferme — coherent avec
+     * perimetreCommercial() qui lui rend deja l'ensemble vide.
+     *
+     * @return Builder<self>
+     */
+    public static function visiblesPar(Utilisateur $utilisateur): Builder
+    {
+        return self::query()->where(function (Builder $requete) use ($utilisateur): void {
+            $requete->whereRaw('1 = 0');
+
+            if (RolesCumules::unRoleParmi($utilisateur, ['commercial'])) {
+                $requete->orWhere('porteur_id', $utilisateur->getKey());
+                $requete->orWhereExists(function ($sous) use ($utilisateur): void {
+                    $sous->selectRaw('1')
+                        ->from('core.affectation_piste as ap')
+                        ->whereColumn('ap.piste_id', 'core.piste.id')
+                        ->where('ap.role', 'co_commercial')
+                        ->whereNull('ap.date_fin')
+                        ->where('ap.utilisateur_id', $utilisateur->getKey());
+                });
+            }
+
+            if (RolesCumules::unRoleParmi($utilisateur, ['responsable_commercial']) && $utilisateur->equipe_id !== null) {
+                $requete->orWhereExists(function ($sous) use ($utilisateur): void {
+                    $sous->selectRaw('1')
+                        ->from('core.affectation_piste as ap')
+                        ->join('core.utilisateur as u', 'u.id', '=', 'ap.utilisateur_id')
+                        ->whereColumn('ap.piste_id', 'core.piste.id')
+                        ->whereNull('ap.date_fin')
+                        ->where('u.equipe_id', $utilisateur->equipe_id);
+                });
+            }
+
+            if (RolesCumules::unRoleParmi($utilisateur, ['dg_filiale', 'dirigeant_groupe'])) {
+                $requete->orWhereNotNull('filiale_id');
+            }
+        });
     }
 }
