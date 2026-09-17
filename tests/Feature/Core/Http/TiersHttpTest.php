@@ -123,6 +123,37 @@ class TiersHttpTest extends TestCase
         $this->assertSame('client', $client->fresh()->statut);
     }
 
+    public function test_modification_dun_champ_ordinaire_reussit(): void
+    {
+        $tiers = Tiers::factory()->create(['filiale_id' => $this->filiale->getKey(), 'titulaire_id' => $this->commercial->getKey()]);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->patchJson('/api/v1/tiers/'.$tiers->getKey(), ['ville' => 'Bouake']);
+
+        $reponse->assertOk();
+        $reponse->assertJsonPath('ville', 'Bouake');
+    }
+
+    /**
+     * API-L2 operationId=modifierTiers : « une modification de
+     * raison_sociale rejoue la detection de doublon du LEG NOM » —
+     * renommer une fiche pour en faire un homonyme d'une autre est le meme
+     * defaut que RG-21 a la creation, par un autre chemin.
+     */
+    public function test_renommer_un_tiers_en_homonyme_actif_est_refuse(): void
+    {
+        Tiers::factory()->create(['filiale_id' => $this->filiale->getKey(), 'raison_sociale' => 'Cible Existante']);
+        $tiers = Tiers::factory()->create(['filiale_id' => $this->filiale->getKey(), 'raison_sociale' => 'Nom Original', 'titulaire_id' => $this->commercial->getKey()]);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->patchJson('/api/v1/tiers/'.$tiers->getKey(), ['raison_sociale' => 'Cible Existante']);
+
+        $reponse->assertStatus(409);
+        $reponse->assertJsonPath('code', 'doublon_nom_identique');
+        $reponse->assertJsonPath('doublons.0.critere', 'nom');
+        $this->assertSame('Nom Original', $tiers->fresh()->raison_sociale);
+    }
+
     /**
      * CA-36 — informations de facturation incompletes des la demande :
      * impossible avec le contrat (les cinq champs sont required), donc la

@@ -4,6 +4,7 @@ namespace Tests\Feature\Core\Http;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Modules\Core\Models\AffectationPiste;
+use Modules\Core\Models\CategorieSolution;
 use Modules\Core\Models\Devis;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Groupe;
@@ -246,5 +247,70 @@ class PistesHttpTest extends TestCase
         $reponse->assertOk();
         $reponse->assertJsonPath('meta.par_page', 100);
         $this->assertCount(100, $reponse->json('data'));
+    }
+
+    /**
+     * EF-7.8 — PATCH categories_solution_ids REMPLACE l'ensemble ; un
+     * tableau vide les retire toutes.
+     */
+    public function test_patch_categories_solution_ids_remplace_lensemble(): void
+    {
+        $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey(), 'tiers_id' => $this->tiers->getKey(), 'porteur_id' => $this->commercial->getKey()]);
+        $categorieA = CategorieSolution::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        $categorieB = CategorieSolution::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+
+        $premier = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->patchJson('/api/v1/pistes/'.$piste->getKey(), ['categories_solution_ids' => [$categorieA->getKey(), $categorieB->getKey()]]);
+        $premier->assertOk();
+
+        $this->assertDatabaseCount('core.piste_categorie_solution', 2);
+
+        $second = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->patchJson('/api/v1/pistes/'.$piste->getKey(), ['categories_solution_ids' => []]);
+        $second->assertOk();
+
+        $this->assertDatabaseCount('core.piste_categorie_solution', 0);
+    }
+
+    /**
+     * RG-02, CA-33 — PATCH co_commerciaux_ids REMPLACE l'ensemble des
+     * co-commerciaux ACTIFS, sans jamais supprimer de ligne (RG-22) : une
+     * cloture (date_fin) pour les retires, une nouvelle ligne pour les
+     * ajoutes.
+     */
+    public function test_patch_co_commerciaux_ids_remplace_lensemble_actif(): void
+    {
+        $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey(), 'tiers_id' => $this->tiers->getKey(), 'porteur_id' => $this->commercial->getKey()]);
+        $coA = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        $coB = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+
+        $premier = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->patchJson('/api/v1/pistes/'.$piste->getKey(), ['co_commerciaux_ids' => [$coA->getKey()]]);
+        $premier->assertOk();
+
+        $this->assertDatabaseHas('core.affectation_piste', ['piste_id' => $piste->getKey(), 'utilisateur_id' => $coA->getKey(), 'role' => 'co_commercial', 'date_fin' => null]);
+
+        $second = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->patchJson('/api/v1/pistes/'.$piste->getKey(), ['co_commerciaux_ids' => [$coB->getKey()]]);
+        $second->assertOk();
+
+        $ligneA = AffectationPiste::query()->where('piste_id', $piste->getKey())->where('utilisateur_id', $coA->getKey())->first();
+        $this->assertNotNull($ligneA, 'RG-22 : aucune suppression physique.');
+        $this->assertNotNull($ligneA->date_fin, 'Co-commercial retire : affectation cloturee.');
+
+        $this->assertDatabaseHas('core.affectation_piste', ['piste_id' => $piste->getKey(), 'utilisateur_id' => $coB->getKey(), 'role' => 'co_commercial', 'date_fin' => null]);
+    }
+
+    /**
+     * RG-02 — le porteur ne peut jamais figurer dans co_commerciaux_ids.
+     */
+    public function test_le_porteur_ne_peut_pas_figurer_dans_co_commerciaux_ids(): void
+    {
+        $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey(), 'tiers_id' => $this->tiers->getKey(), 'porteur_id' => $this->commercial->getKey()]);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->patchJson('/api/v1/pistes/'.$piste->getKey(), ['co_commerciaux_ids' => [$this->commercial->getKey()]]);
+
+        $reponse->assertStatus(422);
     }
 }
