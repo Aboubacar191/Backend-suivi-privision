@@ -180,6 +180,105 @@ class CouvertureDecisionnelleTest extends TestCase
     }
 
     /**
+     * ARB-L3-04 — INVARIANT OPPOSABLE : spectre vide -> poids_total = 0 ET
+     * couverture = null, decideurs_vus = 0 (defaut de mesure, pas une
+     * mesure a zero).
+     */
+    public function test_detail_pour_piste_rend_null_et_poids_total_zero_quand_le_spectre_est_vide(): void
+    {
+        $detail = app(CouvertureDecisionnelle::class)->detailPourPiste($this->piste->getKey());
+
+        $this->assertNull($detail['couverture']);
+        $this->assertSame(0, $detail['poids_total']);
+        $this->assertSame(0, $detail['decideurs_vus']);
+    }
+
+    /**
+     * ARB-L3-04 — meme invariant quand le spectre existe mais est
+     * entierement de poids 0 : denominateur nul, couverture null.
+     */
+    public function test_detail_pour_piste_rend_null_quand_le_spectre_est_entierement_de_poids_zero(): void
+    {
+        $fonction = FonctionDecisionnelle::factory()->for($this->filiale, 'filiale')->create();
+
+        SpectrePiste::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'piste_id' => $this->piste->getKey(),
+            'fonction_decisionnelle_id' => $fonction->getKey(),
+            'contact_id' => null,
+            'poids' => 0,
+        ]);
+
+        $detail = app(CouvertureDecisionnelle::class)->detailPourPiste($this->piste->getKey());
+
+        $this->assertNull($detail['couverture']);
+        $this->assertSame(0, $detail['poids_total']);
+        $this->assertSame(0, $detail['decideurs_vus']);
+    }
+
+    /**
+     * ARB-L3-04 — spectre RENSEIGNE mais AUCUN decideur rencontre : la
+     * couverture est MESUREE A ZERO ('0.0000'), jamais null. poids_total > 0
+     * atteste que la mesure existe.
+     */
+    public function test_detail_pour_piste_distingue_mesure_a_zero_et_indisponible(): void
+    {
+        $fonction = FonctionDecisionnelle::factory()->for($this->filiale, 'filiale')->create();
+
+        SpectrePiste::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'piste_id' => $this->piste->getKey(),
+            'fonction_decisionnelle_id' => $fonction->getKey(),
+            'contact_id' => null,
+            'poids' => 4,
+        ]);
+
+        $detail = app(CouvertureDecisionnelle::class)->detailPourPiste($this->piste->getKey());
+
+        $this->assertSame('0.0000', $detail['couverture']);
+        $this->assertSame(4, $detail['poids_total']);
+        $this->assertSame(0, $detail['decideurs_vus']);
+    }
+
+    /**
+     * ARB-L3-04 — decideurs_vus compte les PERSONNES DISTINCTES (pas les
+     * rencontres) et partage EXACTEMENT le numerateur/denominateur de
+     * pourPiste() : les deux methodes ne doivent jamais diverger.
+     */
+    public function test_detail_pour_piste_partage_le_meme_calcul_que_pourpiste(): void
+    {
+        [$fonctionA, $contactA] = $this->creerDecideur(poids: 2);
+        [$fonctionB, $contactB] = $this->creerDecideur(poids: 2);
+
+        SpectrePiste::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'piste_id' => $this->piste->getKey(),
+            'fonction_decisionnelle_id' => $fonctionA->getKey(),
+            'contact_id' => $contactA->getKey(),
+            'poids' => 2,
+        ]);
+        SpectrePiste::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'piste_id' => $this->piste->getKey(),
+            'fonction_decisionnelle_id' => $fonctionB->getKey(),
+            'contact_id' => $contactB->getKey(),
+            'poids' => 2,
+        ]);
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->faireParticiper($contactA);
+        }
+
+        $service = app(CouvertureDecisionnelle::class);
+        $detail = $service->detailPourPiste($this->piste->getKey());
+
+        $this->assertSame('0.5000', $detail['couverture']);
+        $this->assertSame($service->pourPiste($this->piste->getKey()), $detail['couverture']);
+        $this->assertSame(4, $detail['poids_total']);
+        $this->assertSame(1, $detail['decideurs_vus'], 'Un decideur vu dans cinq activites compte UNE fois.');
+    }
+
+    /**
      * @return array{0: FonctionDecisionnelle, 1: Contact}
      */
     private function creerDecideur(int $poids): array
