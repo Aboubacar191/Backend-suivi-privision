@@ -2,6 +2,8 @@
 
 namespace Modules\Suivi\Models;
 
+use Database\Factories\Suivi\SolutionExistanteFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -11,6 +13,7 @@ use Modules\Core\Models\Concerns\AppartientAFiliale;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Tiers;
 use Modules\Core\Models\Utilisateur;
+use Modules\Suivi\Models\Concerns\AccessibleParTiersCommercial;
 
 /**
  * ARCHI-L3 § modele_donnees « suivi.solution_existante » —
@@ -31,7 +34,11 @@ use Modules\Core\Models\Utilisateur;
  */
 class SolutionExistante extends Model
 {
+    use AccessibleParTiersCommercial;
     use AppartientAFiliale;
+
+    /** @use HasFactory<SolutionExistanteFactory> */
+    use HasFactory;
 
     protected $table = 'suivi.solution_existante';
 
@@ -59,6 +66,11 @@ class SolutionExistante extends Model
     public function natureCloisonnement(): NatureCloisonnement
     {
         return NatureCloisonnement::Commerciale;
+    }
+
+    protected static function newFactory(): SolutionExistanteFactory
+    {
+        return SolutionExistanteFactory::new();
     }
 
     /**

@@ -2,6 +2,8 @@
 
 namespace Modules\Suivi\Models;
 
+use Database\Factories\Suivi\ActionSuiviFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -42,6 +44,9 @@ class ActionSuivi extends Model
 {
     use AppartientAFiliale;
 
+    /** @use HasFactory<ActionSuiviFactory> */
+    use HasFactory;
+
     protected $table = 'suivi.action_suivi';
 
     protected $fillable = [
@@ -76,6 +81,54 @@ class ActionSuivi extends Model
     public function natureCloisonnement(): NatureCloisonnement
     {
         return NatureCloisonnement::Commerciale;
+    }
+
+    protected static function newFactory(): ActionSuiviFactory
+    {
+        return ActionSuiviFactory::new();
+    }
+
+    /**
+     * ARCHI-L3 § ADR-L3-06, branche 'commercial' d'ActionSuiviPolicy —
+     * UNION du rattachement PERSONNEL (responsable ou assignateur) et de
+     * l'acces au PARENT (piste ou affectation) quand il existe. Sans
+     * parent (AMB-L3-03, action « libre »), seul le rattachement personnel
+     * compte : « mes actions » est litteralement responsable_id = moi.
+     */
+    public function accessibleParCommercial(Utilisateur $utilisateur): bool
+    {
+        if ($this->responsable_id === $utilisateur->getKey() || $this->assigne_par === $utilisateur->getKey()) {
+            return true;
+        }
+
+        if ($this->piste !== null
+            && ($this->piste->porteur_id === $utilisateur->getKey() || $this->piste->estCoCommercial($utilisateur))) {
+            return true;
+        }
+
+        return $this->affectation !== null && $this->affectation->commercial_id === $utilisateur->getKey();
+    }
+
+    /**
+     * Branche 'responsable_commercial' — releve de l'equipe si la piste ou
+     * l'affectation en relevent, ou a defaut si le responsable en fait
+     * partie (action sans parent, AMB-L3-03).
+     */
+    public function releveDeLequipe(?int $equipeId): bool
+    {
+        if ($equipeId === null) {
+            return false;
+        }
+
+        if ($this->piste !== null && $this->piste->releveDeLequipe($equipeId)) {
+            return true;
+        }
+
+        if ($this->affectation !== null && $this->affectation->releveDeLequipe($equipeId)) {
+            return true;
+        }
+
+        return $this->responsable?->equipe_id === $equipeId;
     }
 
     /**

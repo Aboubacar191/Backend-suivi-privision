@@ -2,6 +2,8 @@
 
 namespace Modules\Suivi\Models;
 
+use Database\Factories\Suivi\SpectrePisteFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Modules\Core\Enums\NatureCloisonnement;
@@ -11,6 +13,8 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\FonctionDecisionnelle;
 use Modules\Core\Models\Piste;
 use Modules\Core\Models\Utilisateur;
+use Modules\Suivi\Contracts\SpectreAccessible;
+use Modules\Suivi\Models\Concerns\AccessibleParPisteCommercial;
 
 /**
  * ARCHI-L3 § modele_donnees « suivi.spectre_piste » —
@@ -30,9 +34,13 @@ use Modules\Core\Models\Utilisateur;
  * @property int|null $created_by
  * @property int|null $updated_by
  */
-class SpectrePiste extends Model
+class SpectrePiste extends Model implements SpectreAccessible
 {
+    use AccessibleParPisteCommercial;
     use AppartientAFiliale;
+
+    /** @use HasFactory<SpectrePisteFactory> */
+    use HasFactory;
 
     protected $table = 'suivi.spectre_piste';
 
@@ -59,6 +67,11 @@ class SpectrePiste extends Model
     public function natureCloisonnement(): NatureCloisonnement
     {
         return NatureCloisonnement::Commerciale;
+    }
+
+    protected static function newFactory(): SpectrePisteFactory
+    {
+        return SpectrePisteFactory::new();
     }
 
     /**

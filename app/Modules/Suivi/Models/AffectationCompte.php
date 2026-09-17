@@ -2,6 +2,9 @@
 
 namespace Modules\Suivi\Models;
 
+use Database\Factories\Suivi\AffectationCompteFactory;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -40,6 +43,23 @@ class AffectationCompte extends Model
 {
     use AppartientAFiliale;
 
+    /** @use HasFactory<AffectationCompteFactory> */
+    use HasFactory;
+
+    /**
+     * ARCHI-L3 § modele_donnees « suivi.affectation_compte » — partition des
+     * six statuts en ACTIFS et TERMINAUX (RG-27). Source UNIQUE de la
+     * definition, reprise par l'index unique partiel de la migration, par
+     * Suivi\Services\AffectationCompte et par Suivi\Services\ComptesDetenus
+     * (ADR-L3-05, ADR-L3-07) : trois lecteurs, une seule regle.
+     *
+     * @var list<string>
+     */
+    public const STATUTS_ACTIFS = ['affectee', 'en_prospection', 'piste_ouverte'];
+
+    /** @var list<string> */
+    public const STATUTS_TERMINAUX = ['cloturee_succes', 'cloturee_sans_suite', 'reaffectee'];
+
     protected $table = 'suivi.affectation_compte';
 
     protected $fillable = [
@@ -74,6 +94,30 @@ class AffectationCompte extends Model
     public function natureCloisonnement(): NatureCloisonnement
     {
         return NatureCloisonnement::Commerciale;
+    }
+
+    protected static function newFactory(): AffectationCompteFactory
+    {
+        return AffectationCompteFactory::new();
+    }
+
+    /**
+     * ADR-L3-05, ADR-L3-07 — scope NOMME des lignes ACTIVES (self::STATUTS_ACTIFS).
+     *
+     * @param  Builder<self>  $requete
+     * @return Builder<self>
+     */
+    public function scopeActives(Builder $requete): Builder
+    {
+        return $requete->whereIn('statut', self::STATUTS_ACTIFS);
+    }
+
+    /**
+     * ARCHI-L3 § ADR-L3-06, branche 'responsable_commercial' d'AffectationComptePolicy.
+     */
+    public function releveDeLequipe(?int $equipeId): bool
+    {
+        return $equipeId !== null && $this->commercial?->equipe_id === $equipeId;
     }
 
     /**

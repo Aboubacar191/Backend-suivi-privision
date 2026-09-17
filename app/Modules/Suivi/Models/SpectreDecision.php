@@ -2,6 +2,8 @@
 
 namespace Modules\Suivi\Models;
 
+use Database\Factories\Suivi\SpectreDecisionFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Modules\Core\Enums\NatureCloisonnement;
@@ -11,6 +13,8 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\FonctionDecisionnelle;
 use Modules\Core\Models\Tiers;
 use Modules\Core\Models\Utilisateur;
+use Modules\Suivi\Contracts\SpectreAccessible;
+use Modules\Suivi\Models\Concerns\AccessibleParTiersCommercial;
 
 /**
  * ARCHI-L3 § modele_donnees « suivi.spectre_decision » —
@@ -32,9 +36,13 @@ use Modules\Core\Models\Utilisateur;
  * @property int|null $created_by
  * @property int|null $updated_by
  */
-class SpectreDecision extends Model
+class SpectreDecision extends Model implements SpectreAccessible
 {
+    use AccessibleParTiersCommercial;
     use AppartientAFiliale;
+
+    /** @use HasFactory<SpectreDecisionFactory> */
+    use HasFactory;
 
     protected $table = 'suivi.spectre_decision';
 
@@ -61,6 +69,11 @@ class SpectreDecision extends Model
     public function natureCloisonnement(): NatureCloisonnement
     {
         return NatureCloisonnement::Commerciale;
+    }
+
+    protected static function newFactory(): SpectreDecisionFactory
+    {
+        return SpectreDecisionFactory::new();
     }
 
     /**

@@ -2,6 +2,8 @@
 
 namespace Modules\Suivi\Models;
 
+use Database\Factories\Suivi\DemandeAttributionFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -37,6 +39,9 @@ class DemandeAttribution extends Model
 {
     use AppartientAFiliale;
 
+    /** @use HasFactory<DemandeAttributionFactory> */
+    use HasFactory;
+
     protected $table = 'suivi.demande_attribution';
 
     protected $fillable = [
@@ -67,6 +72,21 @@ class DemandeAttribution extends Model
     public function natureCloisonnement(): NatureCloisonnement
     {
         return NatureCloisonnement::Commerciale;
+    }
+
+    protected static function newFactory(): DemandeAttributionFactory
+    {
+        return DemandeAttributionFactory::new();
+    }
+
+    /**
+     * ARCHI-L3 § ADR-L3-06, branche 'responsable_commercial' de
+     * DemandeAttributionPolicy — une demande releve de l'equipe du
+     * DEMANDEUR.
+     */
+    public function releveDeLequipe(?int $equipeId): bool
+    {
+        return $equipeId !== null && $this->demandeur?->equipe_id === $equipeId;
     }
 
     /**
