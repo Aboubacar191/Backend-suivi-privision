@@ -2,7 +2,28 @@
 
 namespace Modules\Suivi;
 
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
+use Modules\Core\Contracts\FournisseurComptesDetenus;
+use Modules\Core\Contracts\FournisseurCouvertureDecisionnelle;
+use Modules\Core\Events\ActiviteEnregistree;
+use Modules\Core\Models\Piste;
+use Modules\Suivi\Listeners\RecalculerCouvertureApresActivite;
+use Modules\Suivi\Models\ActionSuivi;
+use Modules\Suivi\Models\AffectationCompte;
+use Modules\Suivi\Models\DemandeAttribution;
+use Modules\Suivi\Models\SolutionExistante;
+use Modules\Suivi\Models\SpectreDecision;
+use Modules\Suivi\Models\SpectrePiste;
+use Modules\Suivi\Observers\CopieSpectreAlaCreationDePiste;
+use Modules\Suivi\Policies\ActionSuiviPolicy;
+use Modules\Suivi\Policies\AffectationComptePolicy;
+use Modules\Suivi\Policies\DemandeAttributionPolicy;
+use Modules\Suivi\Policies\SolutionExistantePolicy;
+use Modules\Suivi\Policies\SpectrePolicy;
+use Modules\Suivi\Services\ComptesDetenus;
+use Modules\Suivi\Services\SpectreDecisionProvider;
 
 /**
  * Point d'entree du module suivi (app/Modules/Suivi) — CRM Groupe.
@@ -22,13 +43,46 @@ use Illuminate\Support\ServiceProvider;
  */
 class SuiviServiceProvider extends ServiceProvider
 {
+    /**
+     * ARCHI-L3 § ADR-L3-02, ADR-L3-07 — le remplacement des liaisons de
+     * repli posees par CoreServiceProvider se fait ICI, dans register(),
+     * JAMAIS dans boot() : une liaison posee en boot() arrive apres les
+     * resolutions faites pendant l'amorcage.
+     */
     public function register(): void
     {
-        //
+        $this->app->bind(FournisseurComptesDetenus::class, ComptesDetenus::class);
+        $this->app->bind(FournisseurCouvertureDecisionnelle::class, SpectreDecisionProvider::class);
     }
 
     public function boot(): void
     {
         $this->loadMigrationsFrom(database_path('migrations/suivi'));
+
+        $this->enregistrerPolicies();
+
+        // ADR-L3-04 — observer SYNCHRONE sur un modele de core, enregistre
+        // par suivi (legal : un module ne reference que Core et lui-meme).
+        // Inactif de fait quand SuiviServiceProvider n'est pas charge
+        // (installation Pilocom seul).
+        Piste::observe(CopieSpectreAlaCreationDePiste::class);
+
+        // ADR-L3-01 — deuxieme declencheur de l'evenement de couverture.
+        Event::listen(ActiviteEnregistree::class, RecalculerCouvertureApresActivite::class);
+    }
+
+    /**
+     * ARCHI-L3 § ADR-L3-06 — les cinq Policies commerciales de L3,
+     * decouvertes par reflexion sur Gate::policy() par les tests generiques
+     * de monotonie/forme/discriminant (ecrits en L2).
+     */
+    private function enregistrerPolicies(): void
+    {
+        Gate::policy(AffectationCompte::class, AffectationComptePolicy::class);
+        Gate::policy(DemandeAttribution::class, DemandeAttributionPolicy::class);
+        Gate::policy(SpectreDecision::class, SpectrePolicy::class);
+        Gate::policy(SpectrePiste::class, SpectrePolicy::class);
+        Gate::policy(ActionSuivi::class, ActionSuiviPolicy::class);
+        Gate::policy(SolutionExistante::class, SolutionExistantePolicy::class);
     }
 }
