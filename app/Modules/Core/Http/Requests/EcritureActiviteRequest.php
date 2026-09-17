@@ -21,8 +21,14 @@ use Modules\Core\Models\TypeActivite;
  *
  * core.activite.tiers_id est NOT NULL (migration 2026_09_16_000047) : si
  * seul piste_id est fourni, tiers_id est DEDUIT de la piste par
- * passedValidation() ci-dessous, pour que le controleur ne fasse jamais
+ * prepareForValidation() ci-dessous, pour que le controleur ne fasse jamais
  * cette lecture lui-meme (CLAUDE.md § 2 — aucun calcul dans un controleur).
+ * DELIBEREMENT dans prepareForValidation() et NON passedValidation() :
+ * cette derniere merge() APRES que le Validator ait deja capture son
+ * instantane de donnees (rules()), et $request->validated()/safe() ne
+ * l'aurait alors jamais vu (constate a l'execution, 500 en base sur
+ * tiers_id NOT NULL) — prepareForValidation() s'execute AVANT, la valeur
+ * deduite est donc bien celle que 'required_without' et validated() lisent.
  */
 class EcritureActiviteRequest extends FormRequest
 {
@@ -42,7 +48,16 @@ class EcritureActiviteRequest extends FormRequest
         return [
             'piste_id' => ['nullable', 'required_without:tiers_id', 'integer', 'min:1', $this->regleExisteDansLePerimetre(Piste::class)],
             'tiers_id' => ['nullable', 'required_without:piste_id', 'integer', 'min:1', $this->regleExisteDansLePerimetre(Tiers::class)],
-            'type_activite_id' => ['nullable', 'integer', 'min:1', $this->regleExisteDansLePerimetre(TypeActivite::class)],
+            // AMBIGUITE CONTRAT/SCHEMA SIGNALEE (rapport de livraison L2c) :
+            // API-L2 components.schemas.EcritureActivite declare
+            // type_activite_id NULLABLE, mais la migration
+            // 2026_09_16_000047_create_core_activite_table.php pose
+            // core.activite.type_activite_id EN NOT NULL, sans ->nullable().
+            // Hors perimetre de cette mission (« aucune migration ») : le
+            // rendre 'required' ici est le seul moyen d'eviter un 500 sur
+            // une entree conforme au contrat mais qui violerait la
+            // contrainte reelle de la base.
+            'type_activite_id' => ['required', 'integer', 'min:1', $this->regleExisteDansLePerimetre(TypeActivite::class)],
             'date_heure' => ['required', 'date'],
             'duree_minutes' => ['nullable', 'integer', 'min:1'],
             'objet' => ['required', 'string', 'min:2', 'max:200'],
@@ -81,10 +96,10 @@ class EcritureActiviteRequest extends FormRequest
 
     /**
      * ARCHI-L2 § modele_donnees « core.activite » — tiers_id NOT NULL :
-     * derive de la piste quand seul piste_id est fourni, AVANT que le
-     * controleur ou le service ne voient les donnees validees.
+     * derive de la piste quand seul piste_id est fourni, AVANT la
+     * validation (voir docbloc de la classe).
      */
-    protected function passedValidation(): void
+    protected function prepareForValidation(): void
     {
         if ($this->filled('tiers_id') || ! $this->filled('piste_id')) {
             return;
@@ -105,6 +120,7 @@ class EcritureActiviteRequest extends FormRequest
         return [
             'piste_id.required_without' => 'Au moins une piste ou un tiers doit etre indique.',
             'tiers_id.required_without' => 'Au moins une piste ou un tiers doit etre indique.',
+            'type_activite_id.required' => "Le type d'activite est obligatoire (contrainte NOT NULL de core.activite.type_activite_id).",
             'date_heure.required' => "La date et l'heure de l'activite sont obligatoires.",
             'objet.required' => "L'objet de l'activite est obligatoire.",
             'latitude.required_with' => 'La latitude est obligatoire des lors que la longitude est fournie.',

@@ -34,7 +34,12 @@ class EcritureActivitePartielleRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'type_activite_id' => ['sometimes', 'nullable', 'integer', 'min:1', $this->regleExisteDansLePerimetre(TypeActivite::class)],
+            // AMBIGUITE CONTRAT/SCHEMA SIGNALEE (rapport de livraison L2c,
+            // voir Modules\Core\Http\Requests\EcritureActiviteRequest) :
+            // core.activite.type_activite_id est NOT NULL en base ; 'sometimes'
+            // sans 'nullable' refuse une valeur null explicite en 422 plutot
+            // que de laisser passer un 500 sur violation de contrainte.
+            'type_activite_id' => ['sometimes', 'integer', 'min:1', $this->regleExisteDansLePerimetre(TypeActivite::class)],
             'date_heure' => ['sometimes', 'date'],
             'duree_minutes' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'objet' => ['sometimes', 'string', 'min:2', 'max:200'],
