@@ -3,6 +3,7 @@
 namespace Modules\Suivi\Models;
 
 use Database\Factories\Suivi\ActionSuiviFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -13,6 +14,7 @@ use Modules\Core\Models\Concerns\AppartientAFiliale;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Piste;
 use Modules\Core\Models\Utilisateur;
+use Modules\Core\Policies\Concerns\RolesCumules;
 
 /**
  * ARCHI-L3 § modele_donnees « suivi.action_suivi » —
@@ -142,6 +144,79 @@ class ActionSuivi extends Model
         }
 
         return $this->responsable?->equipe_id === $equipeId;
+    }
+
+    /**
+     * Mission BACKEND-L3c2 (couche HTTP) — scope de VISIBILITE de
+     * GET /suivi/actions, MEME PATRON que
+     * Modules\Suivi\Models\AffectationCompte::visiblesPar() et
+     * Modules\Suivi\Models\DemandeAttribution::visiblesPar() : le Global
+     * Scope de filiale (nature Commerciale, perimetreCommercial) reste
+     * applique en amont, jamais retire ; cette methode le RESTREINT encore
+     * pour 'commercial' (rattachement personnel OU acces au parent — meme
+     * union que accessibleParCommercial(), transposee en requete) et
+     * 'responsable_commercial' (equipe, meme union que releveDeLequipe()).
+     * 'dg_filiale' et 'dirigeant_groupe' s'arretent au filtre de filiale
+     * deja pose par le Global Scope. 'admin_groupe' seul : aucune branche
+     * ne matche, l'ancre '1 = 0' ferme.
+     *
+     * @return Builder<self>
+     */
+    public static function visiblesPar(Utilisateur $utilisateur): Builder
+    {
+        return self::query()->where(function (Builder $requete) use ($utilisateur): void {
+            $requete->whereRaw('1 = 0');
+
+            if (RolesCumules::unRoleParmi($utilisateur, ['commercial'])) {
+                $requete->orWhere('responsable_id', $utilisateur->getKey());
+                $requete->orWhere('assigne_par', $utilisateur->getKey());
+
+                $requete->orWhereExists(function ($sous) use ($utilisateur): void {
+                    $sous->selectRaw('1')
+                        ->from('core.affectation_piste as ap')
+                        ->whereColumn('ap.piste_id', 'suivi.action_suivi.piste_id')
+                        ->whereNull('ap.date_fin')
+                        ->where('ap.utilisateur_id', $utilisateur->getKey());
+                });
+
+                $requete->orWhereExists(function ($sous) use ($utilisateur): void {
+                    $sous->selectRaw('1')
+                        ->from('suivi.affectation_compte as ac')
+                        ->whereColumn('ac.id', 'suivi.action_suivi.affectation_id')
+                        ->where('ac.commercial_id', $utilisateur->getKey());
+                });
+            }
+
+            if (RolesCumules::unRoleParmi($utilisateur, ['responsable_commercial']) && $utilisateur->equipe_id !== null) {
+                $requete->orWhereExists(function ($sous) use ($utilisateur): void {
+                    $sous->selectRaw('1')
+                        ->from('core.utilisateur as u')
+                        ->whereColumn('u.id', 'suivi.action_suivi.responsable_id')
+                        ->where('u.equipe_id', $utilisateur->equipe_id);
+                });
+
+                $requete->orWhereExists(function ($sous) use ($utilisateur): void {
+                    $sous->selectRaw('1')
+                        ->from('core.affectation_piste as ap')
+                        ->join('core.utilisateur as u', 'u.id', '=', 'ap.utilisateur_id')
+                        ->whereColumn('ap.piste_id', 'suivi.action_suivi.piste_id')
+                        ->whereNull('ap.date_fin')
+                        ->where('u.equipe_id', $utilisateur->equipe_id);
+                });
+
+                $requete->orWhereExists(function ($sous) use ($utilisateur): void {
+                    $sous->selectRaw('1')
+                        ->from('suivi.affectation_compte as ac')
+                        ->join('core.utilisateur as u', 'u.id', '=', 'ac.commercial_id')
+                        ->whereColumn('ac.id', 'suivi.action_suivi.affectation_id')
+                        ->where('u.equipe_id', $utilisateur->equipe_id);
+                });
+            }
+
+            if (RolesCumules::unRoleParmi($utilisateur, ['dg_filiale', 'dirigeant_groupe'])) {
+                $requete->orWhereNotNull('filiale_id');
+            }
+        });
     }
 
     /**

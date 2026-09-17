@@ -40,7 +40,8 @@ use Modules\Core\Policies\Concerns\RolesCumules;
  * Refuser ici transformerait un 200 a page vide en 403 pour ce role : une
  * REGRESSION que la mission interdit explicitement.
  *
- * ZERO APPEL A filialesAutorisees() (ARCHI-L1-ADDENDUM, ADR-L1-11 point 2,
+ * ZERO APPEL a la methode d'ensemble de STRUCTURE d'Utilisateur (celle
+ * qu'expose ExposeFilialesAutorisees, ARCHI-L1-ADDENDUM, ADR-L1-11 point 2,
  * invariant de non-contamination) : cette ability ne juge qu'un ROLE, elle
  * ne compare aucun ensemble de filiales — le perimetre reel (equipe,
  * filiale, filiales supervisees) reste tranche par

@@ -18,9 +18,13 @@ use Modules\Core\Http\Controllers\ProfilController;
 use Modules\Core\Http\Controllers\TiersController;
 use Modules\Core\Http\Controllers\TypeActiviteController;
 use Modules\Core\Http\Controllers\UtilisateurController;
+use Modules\Suivi\Http\Controllers\ActionSuiviController;
 use Modules\Suivi\Http\Controllers\AffectationCompteController;
 use Modules\Suivi\Http\Controllers\ChargePortefeuilleController;
+use Modules\Suivi\Http\Controllers\CouvertureController;
 use Modules\Suivi\Http\Controllers\DemandeAttributionController;
+use Modules\Suivi\Http\Controllers\SpectrePisteController;
+use Modules\Suivi\Http\Controllers\SpectreTiersController;
 
 /*
 |--------------------------------------------------------------------------
@@ -163,10 +167,13 @@ Route::prefix('v1')->group(function (): void {
 | (RG-22, ADR-L3-05) : une affectation sort par /reaffecter ou /cloturer,
 | une demande d'attribution par /decision — jamais par suppression.
 |
-| Perimetre de cette mission : affectations, reaffectation, cloture,
-| charge de portefeuille, demandes d'attribution et leur decision. Le
-| spectre de decision, la couverture et les actions de suivi relevent
-| d'une autre mission et ne sont PAS declares ici.
+| Perimetre de la mission BACKEND-L3c1 : affectations, reaffectation,
+| cloture, charge de portefeuille, demandes d'attribution et leur decision.
+|
+| Mission BACKEND-L3c2 (seconde moitie) : spectre de decision (tiers et
+| piste), couverture decisionnelle (RG-09) et actions de suivi (EF-5.7).
+| AUCUNE route DELETE ici non plus (RG-22) : un spectre se REMPLACE par
+| PUT, une action se termine ('realisee') ou s'annule ('annulee').
 */
 Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module:suivi', 'contexte.filiale'])->group(function (): void {
     Route::get('/affectations', [AffectationCompteController::class, 'index']);
@@ -179,4 +186,16 @@ Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module:suivi', 'contexte
     Route::get('/demandes-attribution', [DemandeAttributionController::class, 'index']);
     Route::post('/demandes-attribution', [DemandeAttributionController::class, 'store']);
     Route::post('/demandes-attribution/{id}/decision', [DemandeAttributionController::class, 'decision']);
+
+    Route::get('/tiers/{id}/spectre', [SpectreTiersController::class, 'show']);
+    Route::put('/tiers/{id}/spectre', [SpectreTiersController::class, 'remplacer']);
+
+    Route::get('/pistes/{id}/spectre', [SpectrePisteController::class, 'show']);
+    Route::put('/pistes/{id}/spectre', [SpectrePisteController::class, 'remplacer']);
+    Route::get('/pistes/{id}/couverture', [CouvertureController::class, 'show']);
+
+    Route::get('/actions', [ActionSuiviController::class, 'index']);
+    Route::post('/actions', [ActionSuiviController::class, 'store']);
+    Route::patch('/actions/{id}', [ActionSuiviController::class, 'update']);
+    Route::post('/actions/{id}/realiser', [ActionSuiviController::class, 'realiser']);
 });
