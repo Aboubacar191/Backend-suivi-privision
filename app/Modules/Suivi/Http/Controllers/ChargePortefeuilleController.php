@@ -2,7 +2,6 @@
 
 namespace Modules\Suivi\Http\Controllers;
 
-use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -20,30 +19,29 @@ use Modules\Suivi\Services\ChargePortefeuille;
  * Modules\Suivi\Services\ChargePortefeuille::pourCommerciaux() (deja livre),
  * UNE SEULE requete groupee par table source, jamais une requete par ligne.
  *
- * AUCUNE POLICY DEDIEE N'EXISTE POUR CETTE VUE (ni dans ARCHI-L3, ni dans
- * les cinq Policies deja livrees) : a la difference de TOUTE autre reponse
- * 403 de ce contrat, la description de l'operation ne nomme aucun fichier
- * ni ligne de production. C'est la seule raison pour laquelle ce controleur
- * porte lui-meme la verification de role (garantirEncadrement), au lieu de
- * deleguer a $this->authorize() : lever une Illuminate\Auth\Access\
- * AuthorizationException reproduit EXACTEMENT le rendu qu'une Policy
- * produirait (renderer AccessDeniedHttpException de bootstrap/app.php,
- * { message, code: 'RG-06' }), sans creer de classe de Policy (hors
- * perimetre de cette mission). Signale au rapport de livraison pour
- * arbitrage tech-lead si un Policy dedie doit finalement exister.
+ * CORRECTIF (mission BACKEND-L3c2, CLAUDE.md § 3) — CE CONTROLEUR PORTAIT
+ * SON AUTORISATION LUI-MEME (RolesCumules appele directement, une
+ * AuthorizationException levee a la main), exactement la faute qui a
+ * produit BUG-L1-14 sur PistePolicy : une regle de droit ecrite hors du
+ * seul endroit ou on la relit. L'autorisation passe desormais par
+ * Modules\Suivi\Policies\ChargePortefeuillePolicy::viewAny, enregistree sur
+ * la classe de SERVICE (Gate::policy(ChargePortefeuille::class, ...) dans
+ * SuiviServiceProvider) faute de modele Eloquent dedie a cette vue agregee.
+ * COMPORTEMENT OBSERVABLE INCHANGE : memes roles autorises (y compris
+ * admin_groupe, qui obtient ensuite une page VIDE via
+ * requeteCommerciauxVisibles(), jamais un refus — API-L3 l'exige
+ * explicitement), meme rendu { message, code: 'RG-06' } sur refus (meme
+ * renderer AccessDeniedHttpException de bootstrap/app.php).
  */
 class ChargePortefeuilleController extends ControllerAbstrait
 {
-    /** @var list<string> */
-    private const ROLES_AUTORISES = ['responsable_commercial', 'dg_filiale', 'dirigeant_groupe', 'admin_groupe'];
-
     public function __construct(private readonly ChargePortefeuille $service) {}
 
     public function index(Request $request): JsonResponse
     {
         $utilisateur = $this->utilisateurCourant($request);
 
-        $this->garantirEncadrement($utilisateur);
+        $this->authorize('viewAny', ChargePortefeuille::class);
 
         $request->validate([
             'commercial_id' => ['sometimes', 'integer', 'min:1'],
@@ -100,21 +98,6 @@ class ChargePortefeuilleController extends ControllerAbstrait
             })
             ->sortByDesc('comptes_actifs')
             ->values();
-    }
-
-    /**
-     * Vue d'ENCADREMENT (API-L3) : un commercial lit son propre portefeuille
-     * par GET /suivi/affectations?commercial_id=lui, jamais la charge de ses
-     * pairs. admin_groupe est laisse passer (perimetreCommercial() n'est pas
-     * en jeu ici, cette vue n'interroge pas suivi.affectation_compte sous
-     * Global Scope) mais requeteCommerciauxVisibles() ne lui ouvre aucune
-     * branche : il obtient une page vide, jamais un refus.
-     */
-    private function garantirEncadrement(Utilisateur $utilisateur): void
-    {
-        if (! RolesCumules::unRoleParmi($utilisateur, self::ROLES_AUTORISES)) {
-            throw new AuthorizationException("Cette vue est reservee a l'encadrement (responsable_commercial, dg_filiale, dirigeant_groupe).");
-        }
     }
 
     /**

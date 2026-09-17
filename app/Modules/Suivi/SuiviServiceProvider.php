@@ -19,9 +19,11 @@ use Modules\Suivi\Models\SpectrePiste;
 use Modules\Suivi\Observers\CopieSpectreAlaCreationDePiste;
 use Modules\Suivi\Policies\ActionSuiviPolicy;
 use Modules\Suivi\Policies\AffectationComptePolicy;
+use Modules\Suivi\Policies\ChargePortefeuillePolicy;
 use Modules\Suivi\Policies\DemandeAttributionPolicy;
 use Modules\Suivi\Policies\SolutionExistantePolicy;
 use Modules\Suivi\Policies\SpectrePolicy;
+use Modules\Suivi\Services\ChargePortefeuille;
 use Modules\Suivi\Services\ComptesDetenus;
 use Modules\Suivi\Services\SpectreDecisionProvider;
 
@@ -84,5 +86,12 @@ class SuiviServiceProvider extends ServiceProvider
         Gate::policy(SpectrePiste::class, SpectrePolicy::class);
         Gate::policy(ActionSuivi::class, ActionSuiviPolicy::class);
         Gate::policy(SolutionExistante::class, SolutionExistantePolicy::class);
+
+        // CORRECTIF (mission BACKEND-L3c2) — GET /suivi/portefeuilles/charge
+        // passait par une verification de role portee a la main dans
+        // ChargePortefeuilleController (CLAUDE.md § 3 viole). Enregistree
+        // sur la classe de SERVICE (aucun modele Eloquent dedie n'existe
+        // pour cette vue agregee) : Gate::policy() n'exige pas un modele.
+        Gate::policy(ChargePortefeuille::class, ChargePortefeuillePolicy::class);
     }
 }
