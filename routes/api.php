@@ -43,6 +43,20 @@ Route::prefix('v1')->group(function (): void {
     Route::post('/auth/mot-de-passe/oubli', [AuthController::class, 'motDePasseOublie']);
     Route::post('/auth/mot-de-passe/reinitialisation', [AuthController::class, 'motDePasseReinitialisation']);
 
+    // --- Amendement MOA du 17/09/2026 (docs/decisions.md) — API-L2.json,
+    // extension x-livraison-bon-accord sur /devis/{id}/reponse. Point de
+    // livraison de l'URL signee rendue par Devis.bon_accord_url, HORS DU
+    // GROUPE auth:sanctum + contexte.filiale A DESSEIN : c'est une URL
+    // signee, pas un point Sanctum — le navigateur ne peut pas poser
+    // d'en-tete Authorization sur une navigation directe. Seul le
+    // middleware 'signed' (Illuminate\Routing\Middleware\ValidateSignature)
+    // protege cette route ; la Policy a deja ete verifiee, sous Global
+    // Scope, au moment ou l'URL a ete GENEREE (DevisResource, appelee
+    // uniquement apres $this->authorize(...) dans DevisController).
+    Route::get('/devis/{id}/bon-accord', [DevisController::class, 'bonAccord'])
+        ->name('devis.bon-accord')
+        ->middleware('signed');
+
     Route::middleware(['auth:sanctum', 'contexte.filiale'])->group(function (): void {
         Route::post('/auth/deconnexion', [AuthController::class, 'deconnexion']);
 
