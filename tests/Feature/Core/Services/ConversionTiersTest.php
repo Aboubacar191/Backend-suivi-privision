@@ -84,6 +84,11 @@ class ConversionTiersTest extends TestCase
             {
                 return false;
             }
+
+            public function delaiCompteNonTravailleJours(int $filialeId): int
+            {
+                return 15;
+            }
         });
 
         $tiers = Tiers::factory()->create(['filiale_id' => $this->filiale->getKey()]);

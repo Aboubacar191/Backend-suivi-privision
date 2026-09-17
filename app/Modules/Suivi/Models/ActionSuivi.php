@@ -47,6 +47,19 @@ class ActionSuivi extends Model
     /** @use HasFactory<ActionSuiviFactory> */
     use HasFactory;
 
+    /**
+     * ARB-L3-03 — partition des statuts NON TERMINAUX (a_faire, en_cours),
+     * celle-la meme qui definit le retard (RG-12) : « en_retard = statut
+     * dans STATUTS_OUVERTS ET echeance < aujourd'hui ». Source UNIQUE,
+     * reprise par Suivi\Services\ChargePortefeuille (indicateur
+     * actions_en_retard) et par le futur filtre en_retard de GET
+     * /suivi/actions (L4, hors perimetre) : une seule regle, deux lecteurs,
+     * jamais deux chiffres differents pour la meme notion de retard.
+     *
+     * @var list<string>
+     */
+    public const STATUTS_OUVERTS = ['a_faire', 'en_cours'];
+
     protected $table = 'suivi.action_suivi';
 
     protected $fillable = [

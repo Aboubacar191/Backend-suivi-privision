@@ -25,6 +25,12 @@ final class ParametresFilialeParDefaut implements ResolveurParametreFiliale
      */
     private const VALIDATION_CONVERSION_ACTIVE_PAR_DEFAUT = true;
 
+    /**
+     * docs/schema-donnees.md ligne 157 : delai_compte_non_travaille_jours,
+     * defaut 15 (RG-28, EF-5.8).
+     */
+    private const DELAI_COMPTE_NON_TRAVAILLE_JOURS_PAR_DEFAUT = 15;
+
     public function delaiModificationActiviteHeures(int $filialeId): int
     {
         return self::DELAI_MODIFICATION_ACTIVITE_HEURES_PAR_DEFAUT;
@@ -33,5 +39,10 @@ final class ParametresFilialeParDefaut implements ResolveurParametreFiliale
     public function validationConversionActive(int $filialeId): bool
     {
         return self::VALIDATION_CONVERSION_ACTIVE_PAR_DEFAUT;
+    }
+
+    public function delaiCompteNonTravailleJours(int $filialeId): int
+    {
+        return self::DELAI_COMPTE_NON_TRAVAILLE_JOURS_PAR_DEFAUT;
     }
 }

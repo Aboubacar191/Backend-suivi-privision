@@ -38,4 +38,13 @@ interface ResolveurParametreFiliale
      * immediate des la demande.
      */
     public function validationConversionActive(int $filialeId): bool;
+
+    /**
+     * ARB-L3-03, RG-28, EF-5.8 — delai, en jours, au-dela duquel une
+     * affectation de compte ACTIVE sans aucune core.activite enregistree sur
+     * son tiers est comptee 'compte_non_travaille' par
+     * Modules\Suivi\Services\ChargePortefeuille. LU DANS LE PARAMETRE DE LA
+     * FILIALE, jamais code en dur (docs/schema-donnees.md ligne 157).
+     */
+    public function delaiCompteNonTravailleJours(int $filialeId): int;
 }
