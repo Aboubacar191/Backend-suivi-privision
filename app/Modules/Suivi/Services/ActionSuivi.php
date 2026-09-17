@@ -93,6 +93,33 @@ class ActionSuivi
         return $action;
     }
 
+    /**
+     * ARB-L3-05 — troisieme branche de l'aiguillage du PATCH
+     * /suivi/actions/{id} (docs/api.md ligne 96) : libelle et/ou priorite,
+     * SANS toucher a l'echeance (reporter()) ni au statut (annuler()/
+     * realiser()). Ajout PUREMENT ADDITIF : aucune signature existante ne
+     * change.
+     *
+     * @param  array{libelle?: string, priorite?: string}  $champs  LISTE BLANCHE : seuls libelle et priorite sont ecrits, tout autre champ est ignore par ce service (le filtrage des champs interdits est une regle de FORME, portee par la FormRequest, hors perimetre).
+     */
+    public function modifier(ActionSuiviModele $action, array $champs, Utilisateur $auteur): ActionSuiviModele
+    {
+        $this->garantirNonTerminale($action);
+
+        if (array_key_exists('libelle', $champs)) {
+            $action->libelle = $champs['libelle'];
+        }
+
+        if (array_key_exists('priorite', $champs)) {
+            $action->priorite = $champs['priorite'];
+        }
+
+        $action->updated_by = $auteur->getKey();
+        $action->save();
+
+        return $action;
+    }
+
     private function garantirNonTerminale(ActionSuiviModele $action): void
     {
         if (in_array($action->statut, ['realisee', 'annulee'], true)) {

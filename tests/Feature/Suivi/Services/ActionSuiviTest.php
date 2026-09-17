@@ -147,4 +147,76 @@ class ActionSuiviTest extends TestCase
         $this->assertSame('annulee', $annulee->statut);
         $this->assertSame('Compte perdu', $annulee->motif);
     }
+
+    /**
+     * ARB-L3-05 — troisieme branche de l'aiguillage du PATCH : libelle et
+     * priorite s'ecrivent SANS toucher a l'echeance ni au nb_reports (ce
+     * n'est pas un report, RG-12 ne s'applique pas ici).
+     */
+    public function test_modifier_ecrit_libelle_et_priorite_sans_toucher_a_lecheance(): void
+    {
+        $action = app(ActionSuivi::class)->creer([
+            'piste_id' => $this->piste->getKey(),
+            'libelle' => 'Libelle initial',
+            'responsable_id' => $this->responsable->getKey(),
+            'echeance' => now()->addWeek()->toDateString(),
+            'priorite' => 'normale',
+        ], $this->responsable);
+
+        $echeanceInitiale = $action->echeance->toDateString();
+
+        $modifiee = app(ActionSuivi::class)->modifier($action, [
+            'libelle' => 'Libelle corrige',
+            'priorite' => 'haute',
+        ], $this->responsable);
+
+        $this->assertSame('Libelle corrige', $modifiee->libelle);
+        $this->assertSame('haute', $modifiee->priorite);
+        $this->assertSame($echeanceInitiale, $modifiee->echeance->toDateString());
+        $this->assertSame(0, $modifiee->nb_reports, 'modifier() n\'est pas un report : nb_reports reste inchange.');
+        $this->assertSame('a_faire', $modifiee->statut, 'modifier() ne change pas le statut.');
+    }
+
+    /**
+     * ARB-L3-05 — liste blanche : un champ absent du tableau $champs n'est
+     * pas efface, il reste tel quel.
+     */
+    public function test_modifier_naffecte_pas_les_champs_absents_du_tableau(): void
+    {
+        $action = app(ActionSuivi::class)->creer([
+            'piste_id' => $this->piste->getKey(),
+            'libelle' => 'Libelle a conserver',
+            'responsable_id' => $this->responsable->getKey(),
+            'echeance' => now()->addWeek()->toDateString(),
+            'priorite' => 'normale',
+        ], $this->responsable);
+
+        $modifiee = app(ActionSuivi::class)->modifier($action, ['priorite' => 'basse'], $this->responsable);
+
+        $this->assertSame('Libelle a conserver', $modifiee->libelle);
+        $this->assertSame('basse', $modifiee->priorite);
+    }
+
+    /**
+     * Meme garde que reporter/realiser/annuler : une action TERMINALE ne se
+     * modifie plus.
+     */
+    public function test_une_action_deja_realisee_ne_peut_plus_etre_modifiee_par_modifier(): void
+    {
+        $action = app(ActionSuivi::class)->creer([
+            'piste_id' => $this->piste->getKey(),
+            'libelle' => 'A realiser',
+            'responsable_id' => $this->responsable->getKey(),
+            'echeance' => now()->addDay()->toDateString(),
+        ], $this->responsable);
+
+        app(ActionSuivi::class)->realiser($action, $this->responsable);
+
+        try {
+            app(ActionSuivi::class)->modifier($action, ['libelle' => 'Trop tard'], $this->responsable);
+            $this->fail('ConflitDonnees attendue.');
+        } catch (ConflitDonnees $exception) {
+            $this->assertSame('action_deja_realisee', $exception->codeMetier);
+        }
+    }
 }
