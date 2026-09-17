@@ -47,6 +47,9 @@ use Modules\Core\Models\Concerns\AppartientAFiliale;
  * @property string $remise_globale
  * @property string $statut
  * @property string|null $pdf_path
+ * @property string|null $bon_accord_path Amendement MOA du 17/09/2026 (EF-11.15).
+ *                                        NE DOIT JAMAIS SORTIR DE L'API : aucune Resource ne l'expose (voir
+ *                                        DevisResource, qui rend bon_accord_url a la place).
  * @property string|null $mode_remise
  * @property bool $externe
  * @property int|null $created_by
@@ -80,6 +83,7 @@ class Devis extends Model
         'remise_globale',
         'statut',
         'pdf_path',
+        'bon_accord_path',
         'mode_remise',
         'externe',
         'created_by',
