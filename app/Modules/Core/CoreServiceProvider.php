@@ -7,6 +7,7 @@ use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 use Laravel\Sanctum\Sanctum;
 use Modules\Core\Contracts\FournisseurComptesDetenus;
+use Modules\Core\Contracts\FournisseurCouvertureDecisionnelle;
 use Modules\Core\Contracts\FournisseurPortefeuillePistes;
 use Modules\Core\Contracts\ResolveurParametreFiliale;
 use Modules\Core\Models\Activite;
@@ -36,6 +37,7 @@ use Modules\Core\Policies\ReferentielPolicy;
 use Modules\Core\Policies\TiersPolicy;
 use Modules\Core\Policies\UtilisateurPolicy;
 use Modules\Core\Services\Repli\ComptesDetenusIndisponibles;
+use Modules\Core\Services\Repli\CouvertureIndisponible;
 use Modules\Core\Services\Repli\ParametresFilialeParDefaut;
 use Modules\Core\Services\Repli\PortefeuillePistesIndisponible;
 
@@ -62,6 +64,11 @@ class CoreServiceProvider extends ServiceProvider
         // remplacent dans leurs propres ServiceProvider.
         $this->app->bind(FournisseurPortefeuillePistes::class, PortefeuillePistesIndisponible::class);
         $this->app->bind(FournisseurComptesDetenus::class, ComptesDetenusIndisponibles::class);
+
+        // ARCHI-L3 § ADR-L3-02 — repli par defaut, jusqu'a ce que L3 (suivi)
+        // remplace la liaison dans SuiviServiceProvider::register(). C'est le
+        // comportement d'une installation « Pilocom seul » (EF-P1.5).
+        $this->app->bind(FournisseurCouvertureDecisionnelle::class, CouvertureIndisponible::class);
 
         // ARCHI-L2, Modules\Core\Contracts\ResolveurParametreFiliale — repli
         // par defaut tant que core.parametre_filiale n'est pas migree (voir
