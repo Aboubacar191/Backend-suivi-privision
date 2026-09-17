@@ -6,6 +6,8 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Modules\Core\Http\Resources\ContactResumeResource;
 use Modules\Core\Http\Resources\ReferentielResumeResource;
+use Modules\Suivi\Models\SpectreDecision;
+use Modules\Suivi\Models\SpectrePiste;
 
 /**
  * Mission BACKEND-L3c2 — API-L3 components.schemas.LigneSpectre. Forme
@@ -22,7 +24,7 @@ use Modules\Core\Http\Resources\ReferentielResumeResource;
  * Relations fonctionDecisionnelle/contact TOUJOURS chargees par le
  * controleur (with()) avant construction : aucune requete ici.
  *
- * @mixin \Modules\Suivi\Models\SpectreDecision|\Modules\Suivi\Models\SpectrePiste
+ * @mixin SpectreDecision|SpectrePiste
  */
 class LigneSpectreResource extends JsonResource
 {

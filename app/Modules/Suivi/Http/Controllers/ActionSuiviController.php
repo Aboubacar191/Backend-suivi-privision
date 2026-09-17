@@ -55,35 +55,7 @@ class ActionSuiviController extends ControllerAbstrait
         $requete = ActionSuiviModele::visiblesPar($this->utilisateurCourant($request))
             ->with(self::RELATIONS);
 
-        if (($responsableId = $request->integer('responsable_id')) > 0) {
-            // Hors perimetre : page vide, jamais 403 (meme regle que
-            // commercial_id sur GET /suivi/affectations).
-            $requete->where('responsable_id', $responsableId);
-        }
-
-        if (($statut = $request->query('statut')) !== null) {
-            $requete->where('statut', $statut);
-        }
-
-        if ($request->has('en_retard')) {
-            $this->appliquerFiltreEnRetard($requete, $request->boolean('en_retard'));
-        }
-
-        if (($pisteId = $request->integer('piste_id')) > 0) {
-            $requete->where('piste_id', $pisteId);
-        }
-
-        if (($affectationId = $request->integer('affectation_id')) > 0) {
-            $requete->where('affectation_id', $affectationId);
-        }
-
-        if (($du = $request->query('du')) !== null) {
-            $requete->whereDate('echeance', '>=', $du);
-        }
-
-        if (($au = $request->query('au')) !== null) {
-            $requete->whereDate('echeance', '<=', $au);
-        }
+        $this->appliquerFiltres($requete, $request);
 
         $page = $requete->orderBy('echeance')->paginate($this->parPage($request));
 
@@ -163,6 +135,47 @@ class ActionSuiviController extends ControllerAbstrait
             throw ValidationException::withMessages([
                 'au' => ['La borne haute (au) doit etre posterieure ou egale a la borne basse (du).'],
             ]);
+        }
+    }
+
+    /**
+     * GET /suivi/actions — filtres de query string, extraits de index()
+     * pour rester sous le seuil de longueur de methode (PHPMD
+     * ExcessiveMethodLength) : chaque filtre RESTREINT la requete deja
+     * cloisonnee par ActionSuiviModele::visiblesPar(), jamais ne l'elargit.
+     *
+     * @param  Builder<ActionSuiviModele>  $requete
+     */
+    private function appliquerFiltres(Builder $requete, Request $request): void
+    {
+        if (($responsableId = $request->integer('responsable_id')) > 0) {
+            // Hors perimetre : page vide, jamais 403 (meme regle que
+            // commercial_id sur GET /suivi/affectations).
+            $requete->where('responsable_id', $responsableId);
+        }
+
+        if (($statut = $request->query('statut')) !== null) {
+            $requete->where('statut', $statut);
+        }
+
+        if ($request->has('en_retard')) {
+            $this->appliquerFiltreEnRetard($requete, $request->boolean('en_retard'));
+        }
+
+        if (($pisteId = $request->integer('piste_id')) > 0) {
+            $requete->where('piste_id', $pisteId);
+        }
+
+        if (($affectationId = $request->integer('affectation_id')) > 0) {
+            $requete->where('affectation_id', $affectationId);
+        }
+
+        if (($du = $request->query('du')) !== null) {
+            $requete->whereDate('echeance', '>=', $du);
+        }
+
+        if (($au = $request->query('au')) !== null) {
+            $requete->whereDate('echeance', '<=', $au);
         }
     }
 

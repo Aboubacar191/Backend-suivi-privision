@@ -66,7 +66,12 @@ class EcritureSpectreRequest extends FormRequest
     public function withValidator(Validator $validator): void
     {
         $validator->after(function (Validator $validator): void {
-            /** @var list<array<string, mixed>> $lignes */
+            // Le contenu n'est PAS suppose deja conforme ici : les regles
+            // 'lignes.*' => ['array'] peuvent avoir echoue sans empecher ce
+            // callback after() de s'executer (Laravel evalue TOUTES les
+            // regles avant d'agreger les erreurs) — is_array() ci-dessous
+            // n'est donc pas redondant, une ligne malformee reste possible.
+            /** @var list<mixed> $lignes */
             $lignes = (array) $this->input('lignes', []);
             $contactsVus = [];
 

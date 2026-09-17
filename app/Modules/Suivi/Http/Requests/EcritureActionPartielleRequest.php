@@ -73,12 +73,12 @@ class EcritureActionPartielleRequest extends FormRequest
             }
 
             if (trim((string) $this->input('motif')) === '') {
-                $validator->errors()->add('motif', "Le motif est obligatoire pour annuler une action.");
+                $validator->errors()->add('motif', 'Le motif est obligatoire pour annuler une action.');
             }
 
             foreach (['libelle', 'priorite', 'echeance'] as $champ) {
                 if ($this->has($champ)) {
-                    $validator->errors()->add($champ, "Aucun autre champ ne peut accompagner une annulation.");
+                    $validator->errors()->add($champ, 'Aucun autre champ ne peut accompagner une annulation.');
                 }
             }
         });

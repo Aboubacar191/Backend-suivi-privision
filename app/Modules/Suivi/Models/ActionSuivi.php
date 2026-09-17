@@ -168,54 +168,81 @@ class ActionSuivi extends Model
             $requete->whereRaw('1 = 0');
 
             if (RolesCumules::unRoleParmi($utilisateur, ['commercial'])) {
-                $requete->orWhere('responsable_id', $utilisateur->getKey());
-                $requete->orWhere('assigne_par', $utilisateur->getKey());
-
-                $requete->orWhereExists(function ($sous) use ($utilisateur): void {
-                    $sous->selectRaw('1')
-                        ->from('core.affectation_piste as ap')
-                        ->whereColumn('ap.piste_id', 'suivi.action_suivi.piste_id')
-                        ->whereNull('ap.date_fin')
-                        ->where('ap.utilisateur_id', $utilisateur->getKey());
-                });
-
-                $requete->orWhereExists(function ($sous) use ($utilisateur): void {
-                    $sous->selectRaw('1')
-                        ->from('suivi.affectation_compte as ac')
-                        ->whereColumn('ac.id', 'suivi.action_suivi.affectation_id')
-                        ->where('ac.commercial_id', $utilisateur->getKey());
-                });
+                self::restreindrePourCommercial($requete, $utilisateur);
             }
 
             if (RolesCumules::unRoleParmi($utilisateur, ['responsable_commercial']) && $utilisateur->equipe_id !== null) {
-                $requete->orWhereExists(function ($sous) use ($utilisateur): void {
-                    $sous->selectRaw('1')
-                        ->from('core.utilisateur as u')
-                        ->whereColumn('u.id', 'suivi.action_suivi.responsable_id')
-                        ->where('u.equipe_id', $utilisateur->equipe_id);
-                });
-
-                $requete->orWhereExists(function ($sous) use ($utilisateur): void {
-                    $sous->selectRaw('1')
-                        ->from('core.affectation_piste as ap')
-                        ->join('core.utilisateur as u', 'u.id', '=', 'ap.utilisateur_id')
-                        ->whereColumn('ap.piste_id', 'suivi.action_suivi.piste_id')
-                        ->whereNull('ap.date_fin')
-                        ->where('u.equipe_id', $utilisateur->equipe_id);
-                });
-
-                $requete->orWhereExists(function ($sous) use ($utilisateur): void {
-                    $sous->selectRaw('1')
-                        ->from('suivi.affectation_compte as ac')
-                        ->join('core.utilisateur as u', 'u.id', '=', 'ac.commercial_id')
-                        ->whereColumn('ac.id', 'suivi.action_suivi.affectation_id')
-                        ->where('u.equipe_id', $utilisateur->equipe_id);
-                });
+                self::restreindrePourResponsable($requete, $utilisateur);
             }
 
             if (RolesCumules::unRoleParmi($utilisateur, ['dg_filiale', 'dirigeant_groupe'])) {
                 $requete->orWhereNotNull('filiale_id');
             }
+        });
+    }
+
+    /**
+     * Branche 'commercial' de visiblesPar() — extraite pour rester sous le
+     * seuil de longueur de methode (PHPMD ExcessiveMethodLength). MEME
+     * union que accessibleParCommercial() : rattachement personnel
+     * (responsable ou assignateur) OU acces au parent (piste, via
+     * core.affectation_piste, OU affectation, via
+     * suivi.affectation_compte).
+     *
+     * @param  Builder<self>  $requete
+     */
+    private static function restreindrePourCommercial(Builder $requete, Utilisateur $utilisateur): void
+    {
+        $requete->orWhere('responsable_id', $utilisateur->getKey());
+        $requete->orWhere('assigne_par', $utilisateur->getKey());
+
+        $requete->orWhereExists(function ($sous) use ($utilisateur): void {
+            $sous->selectRaw('1')
+                ->from('core.affectation_piste as ap')
+                ->whereColumn('ap.piste_id', 'suivi.action_suivi.piste_id')
+                ->whereNull('ap.date_fin')
+                ->where('ap.utilisateur_id', $utilisateur->getKey());
+        });
+
+        $requete->orWhereExists(function ($sous) use ($utilisateur): void {
+            $sous->selectRaw('1')
+                ->from('suivi.affectation_compte as ac')
+                ->whereColumn('ac.id', 'suivi.action_suivi.affectation_id')
+                ->where('ac.commercial_id', $utilisateur->getKey());
+        });
+    }
+
+    /**
+     * Branche 'responsable_commercial' de visiblesPar() — extraite pour la
+     * meme raison. MEME union que releveDeLequipe() : responsable membre
+     * de l'equipe, OU parent (piste/affectation) relevant de l'equipe.
+     *
+     * @param  Builder<self>  $requete
+     */
+    private static function restreindrePourResponsable(Builder $requete, Utilisateur $utilisateur): void
+    {
+        $requete->orWhereExists(function ($sous) use ($utilisateur): void {
+            $sous->selectRaw('1')
+                ->from('core.utilisateur as u')
+                ->whereColumn('u.id', 'suivi.action_suivi.responsable_id')
+                ->where('u.equipe_id', $utilisateur->equipe_id);
+        });
+
+        $requete->orWhereExists(function ($sous) use ($utilisateur): void {
+            $sous->selectRaw('1')
+                ->from('core.affectation_piste as ap')
+                ->join('core.utilisateur as u', 'u.id', '=', 'ap.utilisateur_id')
+                ->whereColumn('ap.piste_id', 'suivi.action_suivi.piste_id')
+                ->whereNull('ap.date_fin')
+                ->where('u.equipe_id', $utilisateur->equipe_id);
+        });
+
+        $requete->orWhereExists(function ($sous) use ($utilisateur): void {
+            $sous->selectRaw('1')
+                ->from('suivi.affectation_compte as ac')
+                ->join('core.utilisateur as u', 'u.id', '=', 'ac.commercial_id')
+                ->whereColumn('ac.id', 'suivi.action_suivi.affectation_id')
+                ->where('u.equipe_id', $utilisateur->equipe_id);
         });
     }
 
