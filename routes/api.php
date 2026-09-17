@@ -18,6 +18,9 @@ use Modules\Core\Http\Controllers\ProfilController;
 use Modules\Core\Http\Controllers\TiersController;
 use Modules\Core\Http\Controllers\TypeActiviteController;
 use Modules\Core\Http\Controllers\UtilisateurController;
+use Modules\Suivi\Http\Controllers\AffectationCompteController;
+use Modules\Suivi\Http\Controllers\ChargePortefeuilleController;
+use Modules\Suivi\Http\Controllers\DemandeAttributionController;
 
 /*
 |--------------------------------------------------------------------------
@@ -146,4 +149,34 @@ Route::prefix('v1')->group(function (): void {
         Route::post('/devis/{id}/emettre', [DevisController::class, 'emettre']);
         Route::post('/devis/{id}/reponse', [DevisController::class, 'reponse']);
     });
+});
+
+/*
+|--------------------------------------------------------------------------
+| Lot L3 : module suivi — portefeuilles (mission BACKEND-L3c1)
+|--------------------------------------------------------------------------
+|
+| .claude/orchestration/contrats/API-L3.json fait foi. Middleware
+| 'module:suivi' EN PREMIER — avant contexte.filiale et avant toute Policy
+| (module inactif pour la filiale du contexte : 404, JAMAIS 403, sans quoi
+| la reponse deviendrait un oracle de licence). AUCUNE route DELETE
+| (RG-22, ADR-L3-05) : une affectation sort par /reaffecter ou /cloturer,
+| une demande d'attribution par /decision — jamais par suppression.
+|
+| Perimetre de cette mission : affectations, reaffectation, cloture,
+| charge de portefeuille, demandes d'attribution et leur decision. Le
+| spectre de decision, la couverture et les actions de suivi relevent
+| d'une autre mission et ne sont PAS declares ici.
+*/
+Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module:suivi', 'contexte.filiale'])->group(function (): void {
+    Route::get('/affectations', [AffectationCompteController::class, 'index']);
+    Route::post('/affectations', [AffectationCompteController::class, 'store']);
+    Route::post('/affectations/{id}/reaffecter', [AffectationCompteController::class, 'reaffecter']);
+    Route::post('/affectations/{id}/cloturer', [AffectationCompteController::class, 'cloturer']);
+
+    Route::get('/portefeuilles/charge', [ChargePortefeuilleController::class, 'index']);
+
+    Route::get('/demandes-attribution', [DemandeAttributionController::class, 'index']);
+    Route::post('/demandes-attribution', [DemandeAttributionController::class, 'store']);
+    Route::post('/demandes-attribution/{id}/decision', [DemandeAttributionController::class, 'decision']);
 });

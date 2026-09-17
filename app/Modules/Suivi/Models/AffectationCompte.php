@@ -13,6 +13,7 @@ use Modules\Core\Models\Concerns\AppartientAFiliale;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Tiers;
 use Modules\Core\Models\Utilisateur;
+use Modules\Core\Policies\Concerns\RolesCumules;
 
 /**
  * ARCHI-L3 § modele_donnees « suivi.affectation_compte » —
@@ -118,6 +119,51 @@ class AffectationCompte extends Model
     public function releveDeLequipe(?int $equipeId): bool
     {
         return $equipeId !== null && $this->commercial?->equipe_id === $equipeId;
+    }
+
+    /**
+     * Mission BACKEND-L3c1 (couche HTTP) — scope de VISIBILITE de
+     * GET /suivi/affectations, MEME PATRON que Modules\Core\Models\Piste::
+     * visiblesPar() : le Global Scope de filiale
+     * (Modules\Core\Models\Scopes\FiltragePerimetreFiliale, nature
+     * Commerciale) reste applique EN AMONT, jamais retire ; cette methode le
+     * RESTREINT encore pour 'commercial' (ses seules affectations,
+     * commercial_id = lui) et 'responsable_commercial' (celles de son
+     * equipe). 'dg_filiale' et 'dirigeant_groupe' s'arretent au filtre de
+     * filiale deja pose par le Global Scope (perimetreCommercial(), aucune
+     * restriction supplementaire ici — orWhereNotNull('filiale_id') est un
+     * element NEUTRE qui ouvre la porte sans l'elargir). 'admin_groupe'
+     * seul : aucune branche ne matche, l'ancre '1 = 0' ferme — coherent avec
+     * perimetreCommercial() qui lui rend deja l'ensemble vide (ADR-L3-06).
+     *
+     * MEME DEFINITION QUE AffectationComptePolicy::view : trois lecteurs
+     * (Policy pour l'unitaire, ce scope pour la liste, ComptesDetenus pour
+     * le comptage RG-23), une seule regle.
+     *
+     * @return Builder<self>
+     */
+    public static function visiblesPar(Utilisateur $utilisateur): Builder
+    {
+        return self::query()->where(function (Builder $requete) use ($utilisateur): void {
+            $requete->whereRaw('1 = 0');
+
+            if (RolesCumules::unRoleParmi($utilisateur, ['commercial'])) {
+                $requete->orWhere('commercial_id', $utilisateur->getKey());
+            }
+
+            if (RolesCumules::unRoleParmi($utilisateur, ['responsable_commercial']) && $utilisateur->equipe_id !== null) {
+                $requete->orWhereExists(function ($sous) use ($utilisateur): void {
+                    $sous->selectRaw('1')
+                        ->from('core.utilisateur as u')
+                        ->whereColumn('u.id', 'suivi.affectation_compte.commercial_id')
+                        ->where('u.equipe_id', $utilisateur->equipe_id);
+                });
+            }
+
+            if (RolesCumules::unRoleParmi($utilisateur, ['dg_filiale', 'dirigeant_groupe'])) {
+                $requete->orWhereNotNull('filiale_id');
+            }
+        });
     }
 
     /**
