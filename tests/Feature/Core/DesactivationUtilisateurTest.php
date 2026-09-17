@@ -10,6 +10,7 @@ use Modules\Core\Services\DesactivationUtilisateur;
 use Modules\Core\Services\Repli\ComptesDetenusIndisponibles;
 use Modules\Core\Services\Repli\PortefeuillePistesIndisponible;
 use Modules\Core\Services\Resultats\EtatVerification;
+use Modules\Suivi\Models\AffectationCompte;
 use Tests\TestCase;
 
 /**
@@ -34,6 +35,18 @@ class DesactivationUtilisateurTest extends TestCase
     // 2 et 3. Avec les replis par defaut (lies dans CoreServiceProvider), le
     // service rend Indetermine ET desactive quand meme (CA-20), avec
     // avertissements portant le code RG-23.
+    //
+    // ARCHI-L3 § ADR-L3-07 — MIS A JOUR (mission BACKEND-L3b) :
+    // FournisseurComptesDetenus n'est plus replie par defaut des lors que
+    // SuiviServiceProvider remplace la liaison (Suivi\Services\
+    // ComptesDetenus, table suivi.affectation_compte reellement migree).
+    // pistes_actives RESTE indisponible (FournisseurPortefeuillePistes n'est
+    // remplace par aucun module a ce jour, hors perimetre de cette mission)
+    // : l'etat global reste donc Indetermine, mais comptes_detenus devient
+    // CONFORME (0, la cible n'a aucune affectation) — c'est le signal
+    // « correct, pas une regression » explicitement anticipe par ADR-L3-07
+    // (« des tests existants peuvent devenir rouges ... c'est la bonne
+    // nouvelle »).
     public function test_avec_replis_par_defaut_la_desactivation_aboutit_indeterminee(): void
     {
         $cible = Utilisateur::factory()->create();
@@ -43,7 +56,7 @@ class DesactivationUtilisateurTest extends TestCase
 
         $this->assertSame(EtatVerification::Indetermine, $resultat->etat);
         $this->assertSame('indisponible', $resultat->verifications['pistes_actives']);
-        $this->assertSame('indisponible', $resultat->verifications['comptes_detenus']);
+        $this->assertSame('conforme', $resultat->verifications['comptes_detenus']);
         $this->assertNotEmpty($resultat->avertissements);
         $this->assertSame('RG-23', $resultat->avertissements[0]['code']);
 
@@ -118,6 +131,49 @@ class DesactivationUtilisateurTest extends TestCase
 
         $this->assertSame(EtatVerification::Conforme, $resultat->etat);
         $this->assertSame([], $resultat->avertissements);
+        $this->assertFalse($cible->refresh()->actif);
+    }
+
+    // ARCHI-L3 § ADR-L3-07 — bout en bout : une affectation ACTIVE bloque la
+    // desactivation (RG-23 devient VRAIE sur son second volet), une
+    // affectation CLOTUREE ne bloque plus rien.
+    public function test_un_titulaire_de_compte_actif_bloque_la_desactivation(): void
+    {
+        $cible = Utilisateur::factory()->create();
+        $auteur = Utilisateur::factory()->create();
+
+        AffectationCompte::factory()->create([
+            'commercial_id' => $cible->getKey(),
+            'affecte_par' => $auteur->getKey(),
+            'statut' => 'affectee',
+        ]);
+
+        $resultat = app(DesactivationUtilisateur::class)->desactiver($cible, $auteur, '127.0.0.1');
+
+        $this->assertSame(EtatVerification::Bloquant, $resultat->etat);
+        $this->assertSame('bloquant', $resultat->verifications['comptes_detenus']);
+        $this->assertTrue($cible->refresh()->actif, 'un titulaire de compte actif reste actif (RG-23).');
+    }
+
+    public function test_un_titulaire_de_compte_cloture_ne_bloque_plus_la_desactivation(): void
+    {
+        $cible = Utilisateur::factory()->create();
+        $auteur = Utilisateur::factory()->create();
+
+        AffectationCompte::factory()->create([
+            'commercial_id' => $cible->getKey(),
+            'affecte_par' => $auteur->getKey(),
+            'statut' => 'cloturee_succes',
+            'cloture_at' => now(),
+        ]);
+
+        $resultat = app(DesactivationUtilisateur::class)->desactiver($cible, $auteur, '127.0.0.1');
+
+        // pistes_actives reste 'indisponible' (repli non remplace, hors
+        // perimetre) : l'etat global reste Indetermine, mais comptes_detenus
+        // n'est plus bloquant et la desactivation ABOUTIT (CA-20).
+        $this->assertSame('conforme', $resultat->verifications['comptes_detenus']);
+        $this->assertNotSame(EtatVerification::Bloquant, $resultat->etat);
         $this->assertFalse($cible->refresh()->actif);
     }
 

@@ -44,10 +44,18 @@ class EcouteursEnregistresSurEvenementsCoreTest extends TestCase
 
         $this->assertSame([], $violations, "Ecouteur(s) non conforme(s) :\n".implode("\n", $violations));
 
-        // Contre-epreuve documentee : L2 n'a AUCUN ecouteur (ils arrivent en
-        // L3/L5). Ce test doit rester VERT tant qu'aucun fichier n'existe, et
-        // c'est la preuve qu'il ne « valide pas ce qui existe deja ».
-        $this->assertSame(0, $ecouteursTrouves, 'Aucun ecouteur ne doit exister en L2 : ils sont hors perimetre (L3, L5).');
+        // ARCHI-L3 § ADR-L3-01 — CONTRE-EPREUVE MISE A JOUR : cette
+        // assertion etait VOLONTAIREMENT figee a 0 en L2 (« aucun ecouteur
+        // n'existe encore ») pour prouver que ce test ne « valide pas ce qui
+        // existe deja ». L3 est le lot QUI ECRIT le premier ecouteur
+        // (Suivi\Listeners\RecalculerCouvertureApresActivite,
+        // ADR-L3-01) : la contre-epreuve devient donc « au moins un
+        // ecouteur existe et est examine », pas « zero » — sinon ce test
+        // passerait desormais vide de sens (aucun ecouteur inspecte) au lieu
+        // d'echouer franchement. Le filet reel de ce test reste
+        // violationsDeLecouteur() ci-dessus (ShouldQueue + typage sur
+        // Modules\Core\Events), inchange.
+        $this->assertGreaterThan(0, $ecouteursTrouves, 'Aucun ecouteur trouve : le test ne verifie plus rien (L3+).');
     }
 
     /**
