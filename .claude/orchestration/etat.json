@@ -1,7 +1,241 @@
 {
   "projet": "Backend CRM Groupe + Pilocom",
-  "lot_en_cours": "L0",
-  "portee_session": "L0 uniquement — interdiction d'enchainer sur L1 sans retour au coordinateur",
+  "lot_en_cours": "L4 et L5 — architectures livrees, implementations a faire",
+  "branche": "feat/L1-core-auth-perimetres",
+  "portee_session": "L1 uniquement — interdiction d'enchainer sur L2 sans retour au coordinateur",
+  "graphe_L1": {
+    "S1p": {
+      "nom": "SPEC-L1",
+      "agent": "chef-de-projet",
+      "statut": "VALIDE",
+      "iteration": 1,
+      "livrable": ".claude/orchestration/contrats/SPEC-L1.json",
+      "validation": "CONFORME au validateur. 6 user stories, 9 regles de gestion, 12 criteres d'acceptation, 7 cas limites."
+    },
+    "S3p": {
+      "nom": "ARCHI-L1",
+      "agent": "tech-lead",
+      "statut": "VALIDE",
+      "iteration": 3,
+      "historique_iterations": [
+        "it.1 — ECHEC INFRASTRUCTURE : limite de quota API atteinte AVANT la premiere lecture de fichier. Zero livrable, zero fichier touche.",
+        "it.2 — ECHEC INFRASTRUCTURE : flux coupe en cours de reponse, apres lecture complete, au moment d'ecrire ('I have everything I need. Writing the architecture contract'). Zero livrable. Verifie par inspection directe : ARCHI-L1.json et API-L1.json absents, section Tables d'infrastructure absente.",
+        "it.3 — PERIMETRE REDUIT apres diagnostic (voir ci-dessous)."
+      ],
+      "diagnostic_chef_de_projet": "Deux echecs, deux causes differentes en apparence (quota puis flux coupe), mais un point commun : la mission etait trop lourde pour une seule execution — 9 fichiers volumineux a lire puis DEUX contrats JSON et une section de documentation a produire. La regle du plafond dit de geler plutot que de consommer une 3e tentative quand le probleme est mal cerne. Ici le probleme EST cerne : ce n'est pas le travail qui echoue, c'est la taille du dispatch. Une 3e tentative a l'identique echouerait de meme. La mission est donc SCINDEE, pas rejouee.",
+      "scission": {
+        "S3pa": "ARCHI-L1.json + section Tables d'infrastructure. Dispatche en iteration 3/3.",
+        "S3pb": "API-L1.json (OpenAPI 3.1). Noeud DISTINCT, budget d'iterations propre, a dispatcher apres S3pa."
+      },
+      "benefice_secondaire": "dev-backend n'a besoin que du modele d'auth et des tables d'infrastructure pour demarrer ses migrations. Le contrat OpenAPI ne sert qu'aux controleurs (S4p-c). La scission raccourcit donc aussi le chemin critique.",
+      "si_echec_it3": "GEL du noeud et rapport de blocage. Aucune 4e tentative.",
+      "resultat_it3": "LIVRE MALGRE L'INTERRUPTION. L'agent a ecrit ses deux contrats AVANT d'etre coupe. Verifie par le chef-de-projet : les deux sont des JSON valides, non tronques, et CONFORMES a leurs validateurs.",
+      "verification_chef_de_projet": {
+        "ARCHI-L1.json": "CONFORME — 84 Ko, 19 cles, 8 ADR, 19 entites de modele de donnees",
+        "API-L1.json": "CONFORME au validateur approfondi — 29 routes, 39 operations, 34 schemas, OpenAPI 3.1.0",
+        "CA-24_RG-18": "TENU PAR LE CONTRAT — aucune route DELETE sur un referentiel dans les 29 routes",
+        "ADR-L1-01_modele_auth": "TRANCHE — Modules\\Core\\Models\\Utilisateur sur core.utilisateur est le SEUL modele authentifiable. app/Models/User.php et UserFactory.php SUPPRIMES. Motif cite : le lot L0 a deja coute une faille silencieuse nee de deux sources de verite pour une meme question.",
+        "ADR-L1-03_CA-15": "TENU — memoisation par requete HTTP uniquement. AUCUN cache partage, AUCUN TTL, AUCUNE donnee de perimetre dans le jeton Sanctum ni en session. Borne a 2 requetes d'autorisation, verifiee par assertQueryCount.",
+        "ADR-L1-04_admin_groupe": "TRANCHE, ET RATTRAPE UN PIEGE NON FORMULE PAR LE CHEF-DE-PROJET : filialesAutorisees(Portee). Un compte cumulant dirigeant_groupe ET admin_groupe reste borne a son perimetre de supervision. Le CDC section 6 autorise explicitement ce cumul ; une implementation naive aurait ouvert tout le groupe. Formulation retenue : les trois filtres ne s'additionnent pas, ils se cumulent en ET, et aucun n'accorde jamais."
+      },
+      "ecart_restant": {
+        "objet": "La section 'Tables d'infrastructure' de docs/schema-donnees.md n'a PAS ete ecrite (0 occurrence).",
+        "gravite": "Mineure — la decision existe et est complete dans ADR-L1-02 ; il s'agit d'une transcription, pas d'une decision manquante.",
+        "impact": "BLOQUANT AVANT MIGRATION : CLAUDE.md interdit de migrer une table absente de docs/schema-donnees.md. Les 11 tables d'infrastructure ne peuvent donc pas etre migrees tant que la section n'existe pas.",
+        "traitement": "Confie a S4p-a en TOUTE PREMIERE tache, avant toute migration. C'est une transcription d'ADR-L1-02, pas une decision d'architecture : dev-backend peut la porter sans empieter sur le tech-lead."
+      },
+      "dependances": [
+        "S1p"
+      ],
+      "livrables": [
+        ".claude/orchestration/contrats/ARCHI-L1.json",
+        ".claude/orchestration/contrats/API-L1.json (OpenAPI 3.1)",
+        "docs/schema-donnees.md — section Tables d'infrastructure"
+      ],
+      "decisions_attendues": [
+        "Modele d'authentification : App\\Models\\User (table users, colonnes anglaises) contre Modules\\Core\\Models\\Utilisateur sur core.utilisateur. Les deux ne peuvent coexister.",
+        "Tables d'infrastructure (Sanctum, spatie, Laravel) : aucune n'est documentee. Dans quel schema PostgreSQL ?",
+        "Les trois filtres cumules : module actif -> perimetre -> role.",
+        "Coexistence admin_groupe : voit toutes les filiales au scope, mais Policies commerciales a false.",
+        "Contrat RG-23 et EF-1.7, dont l'implementation depend de piste (L2) et affectation_compte (L3)."
+      ]
+    },
+    "S4p": {
+      "nom": "BACKEND-L1",
+      "agent": "dev-backend",
+      "statut": "LIVRE",
+      "iteration": 2,
+      "dependances": [
+        "S3p"
+      ],
+      "decoupage_prevu": [
+        "S4p-a : migrations + modeles + application du trait de cloisonnement",
+        "S4p-b : services + policies + TESTS DE SERVICE (avant controleurs, impose par docs/lots.md)",
+        "S4p-c : requests + controleurs + resources + tests fonctionnels"
+      ],
+      "motif_decoupage": "L1 pese 10 a 14 jours-homme. Un dispatch unique a fait echouer un agent sur quota en L0. Le decoupage respecte l'ordre impose par docs/lots.md tout en gardant chaque dispatch traitable.",
+      "sous_etape_en_cours": "S4p-c — requests, controleurs, resources, routes, tests fonctionnels de bout en bout",
+      "porte_bloquante": "La section Tables d infrastructure de docs/schema-donnees.md DOIT etre ecrite avant toute migration : CLAUDE.md interdit de migrer une table absente de ce fichier. Transcription d ADR-L1-02, pas une decision nouvelle.",
+      "consigne_anti_interruption": "Ecrire et commiter par etapes plutot que de tout garder pour la fin : trois agents ont deja ete coupes en plein vol sur ce lot.",
+      "motif_iteration_2": "CE N EST PAS UN ECHEC DE L AGENT. L iteration 1 s est arretee VOLONTAIREMENT et a juste titre : elle a detecte que ARCHI-L1.json etait reecrit par un autre agent pendant son execution, et a refuse de verrouiller en base une decision de schema contestee. Bon reflexe, conforme a la consigne SI BLOQUE. La cause est une faute d orchestration du chef-de-projet (PROP-L1-01), pas un defaut de son travail.",
+      "acquis_conserves": [
+        "Commit 1fad551 — 8 migrations 000010 a 000017 (organisation core), conformes au contrat gele",
+        "5 migrations de referentiels 000020 a 000024, non committees, conformes"
+      ],
+      "a_refaire": [
+        "7 migrations d infrastructure placees dans core au lieu de public, non committees ni appliquees : supprimees et refaites en racine, plage 000600-000699",
+        "password_reset_tokens et failed_jobs a creer",
+        "sessions a ne pas creer"
+      ],
+      "contrat_gele": "ARCHI-L1.json porte desormais _gel_arbitre_par_chef_de_projet. Verifie stable : aucune ecriture pendant 20 s de surveillance, les deux agents tech-lead ont termine.",
+      "S4p-a_resultat": {
+        "statut": "VALIDE",
+        "verifie_par_chef_de_projet": {
+          "schemas": "core = 12 tables, public = 9 (8 infra + migrations), suivi = 0, pilotage = 0",
+          "sessions": "ABSENTE, conforme a ADR-L1-09 (sessions sur Redis)",
+          "modele_auth": "app/Models/User.php supprime, aucune reference residuelle a AppModelsUser",
+          "portes": "pint OK, phpstan niveau 6 OK, 18 tests verts 59 assertions",
+          "garde_critique_intact": "FiltragePerimetreFiliale lignes 45-46 : if (utilisateur === null) return. Le cas auth() null en console est toujours traite — sans lui, un whereIn sur tableau vide masquerait SILENCIEUSEMENT toutes les donnees.",
+          "tests_supprimes": "AUCUN fichier de test supprime de l historique. 11 fichiers presents."
+        },
+        "corrections_apportees_par_l_agent": "Il a trouve que l ordre equipe/utilisateur etait inverse par rapport au contrat gele, et corrige au passage 6 ecarts non signales : CHECK equipe_id/filiale_id manquante, unicite email sur lower(email) au lieu d un UNIQUE simple, timestampsTz en trop sur perimetre_supervision, created_by/updated_by manquants sur module_filiale, colonne ip en varchar au lieu d inet natif, index partiel refus_perimetre manquant sur journal_audit."
+      },
+      "S4p-b_resultat": {
+        "statut": "VALIDE",
+        "verifie_par_chef_de_projet": {
+          "portes": "100 tests, 219 assertions, verts. pint OK, phpstan niveau 6 OK, phpmd exit 0.",
+          "CA-19_cumul_roles": "VERT — un compte cumulant admin_groupe et dirigeant_groupe reste borne a son perimetre. C etait le motif de rejet immediat du brief.",
+          "CA-15_perimetre": "VERT — 5 tests",
+          "CA-22_cloisonnement": "VERT — 6 tests sur PostgreSQL reel. Dette BUG-10 de L0 SOLDEE : le cloisonnement n etait jusqu ici prouve que par doublures Mockery.",
+          "hors_perimetre": "RESPECTE — 0 controleur cree"
+        },
+        "trouvaille_notable": "L agent a detecte un BUG DE METHODOLOGIE DE TEST sur CA-15 : actingAs() fige la meme instance PHP entre deux requetes. La memoisation d ADR-L1-03 etant par instance, le test serait passe MEME SI la coupure d acces ne fonctionnait pas — un vert pour la mauvaise raison, sur le critere de securite le plus sensible du lot. Corrige par jeton Sanctum reel + Auth::forgetGuards(). Verifie : 7 occurrences, aucun actingAs.",
+        "decisions_techniques": "RolesCumules et VerifiePerimetre en classes finales statiques et non en traits : l appel statique sur un trait est deprecie depuis PHP 8.3, or c est la syntaxe que le contrat imposait.",
+        "livrables_manquants_de_S4p_a_rattrapes": "config/hashing.php, config/sanctum.php, config/permission.php et les fabriques database/factories/Core/ etaient prescrits par ARCHI-L1 mais absents. Crees par S4p-b."
+      },
+      "blocages_environnement": [
+        "Couverture de code NON MESURABLE : ni Xdebug ni PCOV sur ce poste. Le seuil de 85 % ne peut pas etre prouve. Signale honnetement par l agent plutot que declare tenu sans preuve. A porter a l attention du QA."
+      ],
+      "S4p-c_resultat": {
+        "statut": "LIVRE malgre interruption sur quota",
+        "verifie_par_chef_de_projet": {
+          "HEAD": "24eee29",
+          "couche_http": "17 controleurs, 22 Requests, 14 Resources, 39 routes api/v1 (le contrat annonce 39 operations : concordance)",
+          "portes": "134 tests, 359 assertions verts. pint OK, phpstan niveau 6 OK.",
+          "note": "L agent est mort en milieu de phrase mais avait commite l essentiel. Troisieme fois sur ce projet qu une notification d echec masque un travail abouti — la verification disque est desormais systematique."
+        }
+      }
+    },
+    "S6p": {
+      "nom": "QA-L1",
+      "agent": "ingenieur-qa",
+      "statut": "VALIDE",
+      "iteration": 2,
+      "dependances": [
+        "S4p"
+      ],
+      "livrable": ".claude/orchestration/contrats/QA-L1.json",
+      "perimetre_elargi": [
+        "Les 14 criteres CA-11 a CA-24",
+        "Conformite aux 29 chemins et 39 operations du contrat OpenAPI gele",
+        "Les 5 points signales par dev-backend et NON resolus : services hors contrat, Filiale::visiblesPar() absente, ecarts de longueur contrat/base compenses en FormRequest, contournement du bug exists:core.filiale,id, PerimetreSupervisionPolicy potentiellement inatteignable",
+        "Point releve par le chef-de-projet : config/auth.php lit env(AUTH_MODEL, Utilisateur::class). Le retrait du garde defensif de FiltragePerimetreFiliale suppose qu aucun autre modele ne soit authentifiable — impossibilite structurelle qui ne tient que si AUTH_MODEL n est pas surchargee."
+      ],
+      "verdict": "REJETE — 1 bloquante, 5 majeures, 5 mineures. 12 criteres sur 14 conformes (CA-14 et CA-17 non conformes). Contrat QA-L1.json CONFORME au validateur.",
+      "note_chef_de_projet": "Le noeud QA est VALIDE : il a fait son travail. C est le LOT qui est rejete, pas l auditeur.",
+      "anomalie_bloquante_verifiee": {
+        "id": "BUG-L1-01",
+        "constat": "core.journal_audit porte CHECK ((objet_type IS NULL) = (objet_id IS NULL)), verifie en base. JournalAudit::enregistrer() avale l echec dans un catch(Throwable) ligne 88 qui se contente d un Log::error. Deux points d appel fautifs : ModuleFilialePolicy.php:32 et ReferentielControllerAbstrait.php:160.",
+        "gravite_reelle": "Un refus de perimetre renvoie bien 403 mais AUCUNE ligne n est ecrite. CA-14 et CA-17 exigent 403 ET une ligne avec l IP. Un journal de securite qui echoue en silence est pire que pas de journal : on lui fait confiance.",
+        "verifie_par": "chef-de-projet, requete SQL sur pg_constraint"
+      },
+      "perimetre_iteration_2": "Verdict de cloture. Les 14 criteres, le solde des 11 anomalies, les sondes sur l invariant de non-contamination, et 3 points signales : le seuil litteral, GroupePolicy inatteignable, BUG-L1-08 non traite.",
+      "verdict_iteration_2": "REJETE — mais les 14 criteres sont CONFORMES, y compris CA-14 et CA-19 qui avaient fait rejeter. 9 anomalies sur 11 corrigees. Le rejet tient a 2 anomalies NOUVELLES, majeures et bornees.",
+      "rigueur_notable": "Le QA a SONDE LES OUTILS EUX-MEMES sur du code fautif avant de les croire : pint -> 1, phpstan -> 1 erreur return.type, phpmd -> 2 violations CyclomaticComplexity. Un outil qui ne rougit jamais ne prouve rien. Il a aussi verifie que phpstan.neon est en level 6 SANS baseline.",
+      "anomalies_nouvelles": {
+        "BUG-L1-14": "MAJEUR, DROITS. dirigeant_groupe pur = 200 sur GET /filiales/{B}/modules ; le MEME profil plus le role dg_filiale(A) = 403. AJOUTER UN ROLE RETIRE UN ACCES — negation du OU entre roles, exactement la classe de defaut qu ADR-L1-11 designait comme a ne pas reproduire. Cause : return anticipe dans la branche mono-filiale de 4 Policies de structure. Echoue en se fermant (aucune fuite) mais la LISTE rend la ligne que le DETAIL refuse.",
+        "BUG-L1-15": "MAJEUR. Les deux garde-fous imposes par l addendum NE PEUVENT PAS ECHOUER sur le defaut qu ils visent. Le test interdisant filialesAutorisees() dans les Policies fait une recherche LITTERALE : une Policy passant par un helper le contourne, et le QA a sonde — view(filialeB) rend true alors que la forme imposee exige false, et le test la declare conforme. Et PolicyReellementAtteinteTest EXCLUT NOMMEMENT GroupePolicy, la seule que le filet aurait attrapee.",
+        "BUG-L1-12": "MINEUR. requetes_max_resolution_perimetre = 1 declare non negociable, mesure a 2 sur le chemin X-Filiale-Id. C est l affirmation du contrat qui est fausse.",
+        "BUG-L1-13": "MINEUR. 18 refus 403 rendent tous code RG-06 : le champ est present mais il MENT dans 17 cas sur 18."
+      },
+      "confirmation_arbitrage_chef_de_projet": "Mon arbitrage sur le seuil litteral est CONFIRME POUR L1 (aucune fuite mesuree : les 6 appelants visent des modeles ::Structure) mais INFIRME COMME GARDE-FOU — c est precisement BUG-L1-15. J avais raison sur le fond, tort de m en contenter : le seuil ne protege pas ce qu il pretend proteger."
+    },
+    "S4p-d": {
+      "nom": "CORRECTIFS-L1",
+      "agent": "dev-backend",
+      "statut": "VALIDE",
+      "iteration": 1,
+      "perimetre": "BUG-L1-01 (bloquant), 02, 03, 05, 10 (base de test dediee), puis 07 et 08 si le temps le permet",
+      "exclusions": "BUG-L1-04 et BUG-L1-06 explicitement EXCLUS : arbitrage d architecture, pas une rustine.",
+      "verifie_par_chef_de_projet": {
+        "BUG-L1-01": "CORRIGE et PROUVE EN BASE. catch resserre de Throwable a QueryException (ligne 111), log releve en critical. Une erreur de programmation ne peut plus disparaitre silencieusement.",
+        "BUG-L1-10": "CORRIGE — phpunit.xml force crm_pilocom_test. Base de developpement verifiee intacte.",
+        "portes": "163 tests, 162 verts, pint OK, phpstan niveau 6 OK.",
+        "echec_residuel": "UN SEUL : test_ca19_admin_groupe_et_cumul — la preuve executable de BUG-L1-04, hors perimetre par construction."
+      },
+      "jugement_notable": "Deux decisions que je retiens : avoir CONSERVE AuditL1Test.php alors que les trois autres fichiers d instrumentation etaient supprimes — le supprimer aurait fait DISPARAITRE une anomalie encore ouverte ; et avoir refuse BUG-L1-08 faute d arbitrage plutot que de supprimer des tests qui documentent un comportement reel."
+    },
+    "S3p-c": {
+      "nom": "ARBITRAGE-L1",
+      "agent": "tech-lead",
+      "statut": "VALIDE",
+      "iteration": 1,
+      "perimetre": "BUG-L1-04 (cumul de roles elargissant le perimetre avant consultation des Policies), BUG-L1-06 (PerimetreSupervisionPolicy inatteignable), BUG-L1-11 (AUTH_MODEL surchargeable)",
+      "livrable": ".claude/orchestration/contrats/ARCHI-L1-ADDENDUM.json — ARCHI-L1.json reste GELE",
+      "exigence": "La decision doit tenir quand L2 ajoutera des Policies commerciales sur tiers, piste, activite, devis. Regler la regle de composition des filtres, pas le symptome de L1.",
+      "livrable_verifie": "ARCHI-L1-ADDENDUM.json CONFORME. ADR-L1-11, 12, 13. ARCHI-L1.json intact et toujours gele (mtime 15/09 14:54).",
+      "apport_majeur": "Le tech-lead a etabli que le defaut etait dans SA PROPRE decision, pas dans l implementation. Sa formulation initiale — les trois filtres se cumulent en ET, aucun n accorde jamais — etait VRAIE mais INSUFFISANTE : elle decrivait la composition ENTRE les filtres et restait muette sur la composition A L INTERIEUR du filtre role, ou les roles s unissent en OU. Invariant ajoute : NON-CONTAMINATION, une branche de role ne consulte que des ensembles derives de ce role. Point algebrique decisif : l ensemble vide est l element NEUTRE de l union (ne retire rien a ce qu un autre role apporte), la ou un return false anticipe serait l element ABSORBANT et casserait le cumul."
+    },
+    "S4p-e": {
+      "nom": "ADDENDUM-L1",
+      "agent": "dev-backend",
+      "statut": "VALIDE",
+      "iteration": 1,
+      "perimetre": "Les 10 points de ARCHI-L1-ADDENDUM (ADR-L1-11, 12, 13) + resolution de ARB-L1-01 (mise en accord de docs/schema-donnees.md)",
+      "critere_de_sortie": "test_ca19_admin_groupe_et_cumul au vert, et grep filialesAutorisees( dans app/Modules/*/Policies/ sans aucune ligne.",
+      "verifie_par_chef_de_projet": {
+        "portes": "160 tests, 160 verts, 428 assertions. pint OK, phpstan niveau 6 OK, phpmd 0 violation.",
+        "CA-19": "CORRIGE — le test de cumul est passe au vert puis remplace par un test permanent dans PoliciesMatriceTest.",
+        "ARCHI_L1": "toujours GELE et intact",
+        "instrumentation_QA": "supprimee (0 fichier), apres verification fichier par fichier qu un equivalent permanent existe, plus 5 tests permanents ajoutes."
+      },
+      "arbitrage_chef_de_projet_sur_le_seuil": {
+        "constat": "Le seuil occurrences_de_filialesAutorisees_dans_les_policies = 0 n est pas litteralement tenu : 2 occurrences subsistent, une docblock et un appel, TOUTES DEUX dans VerifiePerimetre::dansLePerimetre().",
+        "decision": "CE N EST PAS UNE FUITE, c est le SEUIL qui est trop litteral. dansLePerimetre() sert les Policies DE STRUCTURE, pour lesquelles filialesAutorisees() EST l ensemble correct. Le seuil visait les Policies COMMERCIALES, qui n existent pas en L1. Le point 7 de l addendum interdit d ailleurs explicitement de modifier cette methode.",
+        "action": "Seuil a REFORMULER pour L2, quand les Policies commerciales arriveront : cibler les Policies commerciales et non toutes les Policies. Confirmation demandee au QA par la mesure, pas par le raisonnement."
+      }
+    },
+    "S4p-f": {
+      "nom": "CORRECTIFS-FINAUX",
+      "agent": "dev-backend",
+      "statut": "EN_COURS",
+      "iteration": 3,
+      "note": "ITERATION 3 SUR 3 — DERNIERE. Au-dela : gel et rapport de blocage.",
+      "perimetre": "BUG-L1-14, 15, 13, 12. Tous bornes, aucune decision d architecture requise.",
+      "exclusions": "BUG-L1-08 (tech-lead) et BUG-L1-09 (devops) NE DOIVENT PAS consommer cette iteration, sur recommandation explicite du QA."
+    }
+  },
+  "questions_perimetre_L1_tranchees": [
+    {
+      "id": "Q-L1-01",
+      "reponse_MOA": "15/09/2026 — OUI, les 5 referentiels sont inclus dans le lot L1. Conforme a la recommandation du chef-de-projet et a la dependance de core.piste (L2) vers origine_contact et motif_perte.",
+      "trace": "docs/decisions.md, ligne du 15/09/2026, marquee MOA validee. SPEC-L1 mise a jour : US-17, RG-18, RGL1-07, CA-23, CA-24.",
+      "objet": "Les referentiels (origine_contact, fonction_decisionnelle, categorie_solution, motif_perte, type_activite) sont-ils dans L1 ou L2 ?",
+      "constat": "docs/lots.md ne les cite NI en L1 NI en L2. Or le CDC CRM place M2 'Parametrage par filiale' dans le meme lot que M1 (= L1), et core.piste (L2) porte des FK vers origine_contact et motif_perte : ils doivent donc exister avant L2.",
+      "recommandation": "Les integrer a L1, conforme au CDC et a la dependance technique.",
+      "statut": "TRANCHEE"
+    },
+    {
+      "id": "Q-L1-02",
+      "objet": "Le 2FA (EF-1.6, priorite Should) est-il dans L1 ?",
+      "constat": "utilisateur.deux_facteurs est un booleen, mais AUCUNE colonne ne stocke le secret TOTP ni les codes de recuperation. L'implementer exigerait des colonnes non documentees, donc un arbitrage.",
+      "recommandation": "Reporter. Priorite Should, et le reste de L1 est deja dense.",
+      "reponse_MOA": "15/09/2026 — REPORTE. L1 livre l'authentification Sanctum de base seulement. Aucune colonne de secret TOTP n'est creee. A consigner comme RESERVE EXPLICITE, pas comme oubli.",
+      "trace": "Reserve R-02 ajoutee a docs/schema-donnees.md, section 'Reserves ouvertes'. SPEC-L1 hors_perimetre mis a jour.",
+      "statut": "TRANCHEE"
+    }
+  ],
+  "_lot_precedent": "L0 — CLOS et VALIDE, voir cloture_L0 en fin de fichier",
   "mis_a_jour_le": "2026-09-14",
   "noeuds": {
     "S1": {
@@ -41,7 +275,9 @@
         "R-01 : EF-13.6 (preferences de notification) n'est porte par aucun des 8 objets. Aucune table inventee. Arbitrage MOA avant L7, ou EF-13.6 hors v1.",
         "ADR-L0-13 : 3 des 6 seuils qualite (complexite cyclomatique, longueur de fonction, profondeur d'imbrication) ne sont verifies par aucun outil de la pile. phpmd n'est pas dans la pile autorisee par CLAUDE.md. Contradiction assumee avec US-04/CA-05, remontee."
       ],
-      "dependances": ["S1"],
+      "dependances": [
+        "S1"
+      ],
       "livrable": ".claude/orchestration/contrats/ARCHI-L0.json",
       "livrables_annexes": [
         "docs/schema-donnees.md (8 objets manquants — SPECIFIES, NON MIGRES)",
@@ -63,20 +299,20 @@
         "BUG-03": "CORRIGE — commentaires RGL0-04 restaures dans les 2 ServiceProviders.",
         "arret_avant_rapport": "L'agent s'est arrete sur une question legitime (queue:failed) plutot que d'improviser une table hors mandat. Bon reflexe. SendMessage etant indisponible, la verification finale a ete transferee a S6, dont c'est le metier et qui dispose d'iterations.",
         "correctif_S4b_BUG-09": {
-        "date": "2026-09-14",
-        "nature": "Tentative unique, hors compteur d'iterations de S4. BUG-09 n'avait jamais ete dispatche a dev-backend : classe MINEUR au premier audit et range en dette, il n'est devenu bloquant qu'apres l'initialisation de Git en cours de lot, soit un changement d'environnement. Le plafond protege contre l'acharnement sur un probleme non compris ; ici le diagnostic etait complet, le correctif trivial et la preuve definie. Decision assumee et signalee a l'utilisateur, pas masquee.",
-        "livre": "25 fichiers .gitkeep (7 Core, 9 Pilotage, 9 Suivi) ; bandeau integration.yml corrige ; exclusion app/Providers/* RETIREE de phpstan.neon apres verification que l'analyse passe sans elle.",
-        "commit": "3866e76 'Lot 0 : rendre l'arborescence des modules clonable (BUG-09)', au-dessus de bd64b0d non amende.",
-        "verifie_par_chef_de_projet": {
-          "clone_independant": "36 repertoires app/Modules dans un clone frais (contre 8 avant correctif)",
-          "historique": "bd64b0d intact, 3866e76 par-dessus, 2 commits au total",
-          "orchestration_non_commitee": "0 fichier .claude/orchestration dans 3866e76",
-          "gitkeep_suivis": 25,
-          "portes": "pint exit 0, phpstan exit 0, phpmd exit 0, 19/19 tests 61 assertions"
+          "date": "2026-09-14",
+          "nature": "Tentative unique, hors compteur d'iterations de S4. BUG-09 n'avait jamais ete dispatche a dev-backend : classe MINEUR au premier audit et range en dette, il n'est devenu bloquant qu'apres l'initialisation de Git en cours de lot, soit un changement d'environnement. Le plafond protege contre l'acharnement sur un probleme non compris ; ici le diagnostic etait complet, le correctif trivial et la preuve definie. Decision assumee et signalee a l'utilisateur, pas masquee.",
+          "livre": "25 fichiers .gitkeep (7 Core, 9 Pilotage, 9 Suivi) ; bandeau integration.yml corrige ; exclusion app/Providers/* RETIREE de phpstan.neon apres verification que l'analyse passe sans elle.",
+          "commit": "3866e76 'Lot 0 : rendre l'arborescence des modules clonable (BUG-09)', au-dessus de bd64b0d non amende.",
+          "verifie_par_chef_de_projet": {
+            "clone_independant": "36 repertoires app/Modules dans un clone frais (contre 8 avant correctif)",
+            "historique": "bd64b0d intact, 3866e76 par-dessus, 2 commits au total",
+            "orchestration_non_commitee": "0 fichier .claude/orchestration dans 3866e76",
+            "gitkeep_suivis": 25,
+            "portes": "pint exit 0, phpstan exit 0, phpmd exit 0, 19/19 tests 61 assertions"
+          },
+          "note_rapport_agent": "L'agent listait encore BUG-13 et BUG-14 en 'reste a faire'. Information PERIMEE : il travaillait depuis QA-L0.json, anterieur a la purge de l'historique. Verifie : 0 fichier de cache Larastan dans l'historique. Ces deux anomalies sont caduques."
         },
-        "note_rapport_agent": "L'agent listait encore BUG-13 et BUG-14 en 'reste a faire'. Information PERIMEE : il travaillait depuis QA-L0.json, anterieur a la purge de l'historique. Verifie : 0 fichier de cache Larastan dans l'historique. Ces deux anomalies sont caduques."
-      },
-      "queue_failed": "NON CORRIGE, VOLONTAIREMENT. Erreur de brief du chef-de-projet : exiger queue:failed en code 0 supposait une table failed_jobs que le perimetre L0 interdit de creer. Meme contradiction que BUG-01, et de mon fait. cache:clear est la preuve reelle de BUG-05. Les tables framework relevent de L1.",
+        "queue_failed": "NON CORRIGE, VOLONTAIREMENT. Erreur de brief du chef-de-projet : exiger queue:failed en code 0 supposait une table failed_jobs que le perimetre L0 interdit de creer. Meme contradiction que BUG-01, et de mon fait. cache:clear est la preuve reelle de BUG-05. Les tables framework relevent de L1.",
         "note_L1": ".env pose QUEUE_CONNECTION=redis alors que config/queue.php laisse failed.driver a database-uuids. Incoherence a traiter avec les tables framework en L1."
       },
       "verification_chef_de_projet": {
@@ -109,7 +345,10 @@
         "Laisser Pint reformater les 2 migrations de reference — conflit tranche, voir ADR-L0-16",
         "Executer reellement pint, phpstan niveau 6, phpmd, tests et rapporter les sorties exactes"
       ],
-      "dependances": ["S3", "S7a"],
+      "dependances": [
+        "S3",
+        "S7a"
+      ],
       "livrable": "code + rapport",
       "perimetre": "REDUIT (option D) : paquets composer + phpmd, correction du nom de migration, arborescence app/Modules, loadMigrationsFrom, migrations CREATE SCHEMA, qualification de la table migrations, Global Scope filiale, outillage qualite",
       "justification_dispatch_malgre_S7a_non_VALIDE": "Ce n'est pas un contournement de la regle 2. S7a a livre des ARTEFACTS verifies et valides : .env bascule sur pgsql, config/database.php avec search_path correct (CA-02 CONFORME). Seule sa PREUVE D'EXECUTION (CA-01) est suspendue par un blocage d'environnement hote. Le perimetre de S4 est restreint au sous-ensemble qui ne depend d'aucune connexion a la base : aucune tache dispatchee ne repose sur la partie non validee de S7a. La preuve d'execution reste due et sera portee par S6.",
@@ -141,7 +380,10 @@
       "audit_C_resultat": "La porte d'isolation etait cosmetique ET aveugle : elle laissait passer un couplage par resolution dynamique concatenee et une FK croisee en SQL brut, tout en produisant un faux positif sur des commentaires. Renforcee par tokenisation, elle se prouve desormais contre 6 couplages temoins. Sondes rejouees a l'iteration 2 : P1 detecte, P2 non detecte (faux positif supprime), P3 et P4 detectes.",
       "iteration": 2,
       "iteration_3_en_cours": "DERNIERE AUTORISEE. Verdict final apres le correctif BUG-09. Preuve exigee sur un CLONE FRAIS et non sur la copie de travail. Si REJETE, le noeud est gele et remonte.",
-      "dependances": ["S4", "S7a"],
+      "dependances": [
+        "S4",
+        "S7a"
+      ],
       "livrable": ".claude/orchestration/contrats/QA-L0.json",
       "mission": "Preuve d'execution CA-01 (migrate sur PG16 port 5433, 3 schemas en base) + CA-05 (4 portes) + audit des criteres restants",
       "audits_demandes": {
@@ -176,7 +418,9 @@
       "motif_iteration_2": "CE N'EST PAS UN ECHEC. Les livrables de l'iteration 1 ont ete verifies et sont corrects. L'utilisateur a decide de NE PAS arreter le service natif postgresql-x64-18 (trop invasif, potentiellement utilise par d'autres projets) et de remapper le port hote du conteneur sur 5433. Evolution de perimetre sur decision utilisateur. Le compteur ne doit pas etre lu comme un thrashing : le plafond de 3 iterations vise les boucles de correction sur echec, pas les evolutions de perimetre.",
       "tache_iteration_2": "docker-compose.yml : port hote 5433, port interne du conteneur inchange a 5432. .env/.env.example : DB_PORT=5433. Decision motivee sur la CI.",
       "piege_signale_a_l_agent": "Le conflit de port est LOCAL a ce poste et n'existe pas en CI (aucun PostgreSQL natif sur le runner). Propager 5433 en dur dans le workflow reparerait le poste en cassant la CI.",
-      "dependances": ["S1"],
+      "dependances": [
+        "S1"
+      ],
       "livrable": "docker-compose.yml, .env/.env.example pgsql, CI",
       "parallelisable_avec": "S3",
       "criteres": {
@@ -205,7 +449,6 @@
   },
   "chemin_critique": "S1 -> (S3 || S7a) -> S4 -> S6",
   "plafond_iterations": 3,
-
   "cloture_L0": {
     "statut": "CLOS — VALIDE",
     "date": "2026-09-14",
@@ -221,11 +464,13 @@
     },
     "anomalies_restantes": "0 bloquante, 0 majeure. 4 mineures et 2 observations, toutes versees au suivi de L1.",
     "iterations_consommees": {
-      "S3": "1/3", "S4": "3/3 + 1 correctif cible hors compteur (BUG-09)", "S6": "3/3", "S7a": "3/3"
+      "S3": "1/3",
+      "S4": "3/3 + 1 correctif cible hors compteur (BUG-09)",
+      "S6": "3/3",
+      "S7a": "3/3"
     },
     "porte_de_sortie": "AUCUN enchainement sur L1 sans feu vert explicite de l'utilisateur."
   },
-
   "dette_reportee_L1": [
     "BUG-07 — bruit de depreciations PHP 8.5 emis par phpmd/pdepend (7340 octets).",
     "BUG-10 — CA-04 n'est prouve que par doublures Mockery ; consolider par un test d'integration sur base reelle.",
@@ -235,5 +480,41 @@
     "Tables techniques du framework (users, sessions, cache, jobs, failed_jobs) non migrees : queue:failed echoue. A traiter avec l'incoherence QUEUE_CONNECTION=redis contre failed.driver=database-uuids.",
     "R-01 — EF-13.6 (preferences de notification) sans table. A trancher avant L7.",
     "Purge des donnees personnelles : ET-P10 prime sur ET-08, dette juridique assumee, a reexaminer avant mise en production."
-  ]
+  ],
+  "garde_retire_analyse": {
+    "question": "Le retrait du garde defensif de FiltragePerimetreFiliale constitue-t-il une regression de cloisonnement ?",
+    "verdict_chef_de_projet": "CONFIRME, avec une nuance.",
+    "confirme": "Le garde CRITIQUE (auth() null en contexte console, lignes 45-46) est TOUJOURS present. Le garde retire est l exception defensive couvrant le cas ou le modele authentifie n implementerait pas ExposeFilialesAutorisees. Utilisateur est la SEULE classe Authenticatable du depot, implemente le contrat directement (ligne 30), config/auth.php pointe sur elle. Justification documentee dans le fichier de test, pas une suppression silencieuse. Aucune regression : le comportement echoue en se fermant.",
+    "nuance": "config/auth.php lit env(AUTH_MODEL, Utilisateur::class). L impossibilite est donc structurelle TANT QUE AUTH_MODEL n est pas positionnee ailleurs. Le comportement resterait ferme (aucune fuite) mais on perdrait un message clair au profit d une erreur de methode indefinie. Porte au QA pour mesure, non bloquant."
+  },
+  "hasard_evite": {
+    "objet": "BUG-L1-10 — la suite de tests detruisait la base de developpement",
+    "constat": "phpunit.xml ne surcharge ni DB_CONNECTION ni DB_DATABASE. php artisan test executait RefreshDatabase sur crm_pilocom, la base de developpement elle-meme. Verifie par lecture de phpunit.xml.",
+    "traitement": "Base de test dediee crm_pilocom_test, confiee a S4p-d. Sans gravite aujourd hui (rien de precieux en base), destructeur des que des donnees de recette existeront."
+  },
+  "dette_reportee_L2": [
+    "Seuil occurrences_de_filialesAutorisees_dans_les_policies : reformuler pour viser les Policies COMMERCIALES.",
+    "GroupePolicy enregistree mais jamais atteinte — meme categorie que PerimetreSupervisionPolicy, non nommee par ADR-L1-12. Signalee par dev-backend, non corrigee.",
+    "BUG-L1-08 : liste definitive des services, arbitrage tech-lead non rendu.",
+    "BUG-L1-09 : couverture non mesurable, ni Xdebug ni PCOV sur ce poste. La porte 85 % est VACANTE.",
+    "Deux questions MOA inscrites au contrat et sans reponse : existe-t-il des cumuls de roles INTERDITS (separation des taches, avant L4) ; regime de commentaire_supervision, seul point ou dirigeant_groupe ecrit du contenu commercial (L3)."
+  ],
+  "point_d_arret": {
+    "date": "2026-09-17",
+    "cause": "LIMITE DE DEPENSE MENSUELLE atteinte. Ce n est ni une limite de session ni un defaut du travail : tout nouveau dispatch d agent echouera tant qu elle n est pas relevee.",
+    "acquis": "L0, L1, L2, L3 COMPLETS — 412 tests verts, module suivi entierement livre (6 tables, 10 services, 6 Policies, evenement SpectreMisAJour, couche HTTP, 85 routes). ARCHI-L4 et ARCHI-L5 livres et CONFORMES.",
+    "en_suspens_non_commite": [
+      "tests/base-de-test-isolee.sh (9759 octets) — mecanisme d isolation de la base de test ECRIT mais NON COMMITE et NON PROUVE. phpunit.xml documente le mecanisme. BUG-L3-01 reste ouvert.",
+      "Une base orpheline subsiste : crm_pilocom_test_test_local_1566_1789696515_8d9c1e — preuve que le nettoyage sur interruption n est pas couvert.",
+      "Modifications non commitees dans docs/ (architecture.md, decisions.md, dette-bugs.md, schema-donnees.md), .env.example et .github/workflows/integration.yml."
+    ],
+    "reprise_dans_cet_ordre": [
+      "1. Commiter le travail non commite (docs/ et infra) avant toute chose — il a deja failli etre perdu.",
+      "2. Finir BUG-L3-01 : isolation de la base de test + nettoyage sur interruption + les 4 preuves. PRIORITAIRE : le test des 50 validations concurrentes de L4 (RG-32) est ininterpretable sans lui.",
+      "3. API-L5.json (contrat OpenAPI du module pilotage) — absent, a produire par sections.",
+      "4. API-L4.json — absent.",
+      "5. Implementation de L4 (catalogue, lignes de devis, validation, numerotation, PDF) et de L5 (baremes, entree pipeline, evaluations, probabilites)."
+    ],
+    "environnement": "Docker etait arrete au moment du constat. Relancer docker compose up -d avant toute verification de base."
+  }
 }

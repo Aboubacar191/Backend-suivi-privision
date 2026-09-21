@@ -1,0 +1,1264 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "CRM Groupe + Pilocom — API Core, lot L1",
+    "version": "1.1.0",
+    "description": "Contrat d'API du lot L1 (authentification, organisation, utilisateurs, roles, perimetres, activation des modules, cinq referentiels de filiale). Impose par ARCHI-L1, ADR-L1-01 a ADR-L1-10. Ce qui ne figure pas ici ne s'implemente pas ; ce qui y figure s'implemente sans negociation.\n\nCONVENTIONS (ARCHI-L0 et ARCHI-L1, standards) :\n- Base /api/v1, authentification Sanctum (Bearer), reponses JSON, messages en francais.\n- Toute liste est paginee : ?page (defaut 1) et ?par_page (defaut 25, maximum 100). Un par_page superieur a 100 est RAMENE a 100, jamais honore, jamais rejete.\n- Enveloppe de liste unique : { data: [...], meta: { page, par_page, total, total_pages } }. Aucun bloc links.\n- Erreur de validation (422) : { message, errors }. Erreur metier (401/403/404/409/429) : { message, code }, ou code porte un identifiant de regle du cahier des charges (RG-06, RG-23, RGL1-04, EF-1.1, EF-1.3) et jamais un code technique.\n- 404 signifie inexistant OU module inactif pour la filiale : un module non vendu n'existe pas pour elle (RGL1-02, CA-18).\n- AUCUNE operation DELETE n'existe dans ce contrat, sur aucune ressource (RG-18, CA-24). La desactivation passe par actif=false.\n\nEN-TETE X-Filiale-Id (RGL1-03) : accepte pour les roles multi-filiales (dirigeant_groupe, admin_groupe), VERIFIE contre le perimetre, IGNORE pour les roles mono-filiale (commercial, responsable_commercial, dg_filiale). Une valeur hors perimetre — ou designant une filiale inexistante, indistinctement, pour ne pas offrir d'oracle d'enumeration — rend 403 code RG-06 et est journalisee dans core.journal_audit avec l'adresse IP (CA-17).\n\nNOTE DE CONFORMITE : les corps de requete portant mot_de_passe sont declares EN LIGNE et non dans components.schemas. C'est deliberat et ce n'est pas un contournement : la discipline « aucun champ sensible dans un schema nomme » protege les DTO exposes en REPONSE. Aucun schema de reponse de ce contrat ne porte de mot de passe, de hachage ni de jeton de reinitialisation (CA-13).",
+    "contact": { "name": "tech-lead", "url": "https://exemple.invalid/archi-l1" }
+  },
+
+  "servers": [{ "url": "/api/v1", "description": "Base unique. Aucune autre base n'est publiee." }],
+
+  "security": [{ "bearerAuth": [] }],
+
+  "tags": [
+    { "name": "Authentification", "description": "EF-1.5, US-11 — connexion, deconnexion, mot de passe oublie" },
+    { "name": "Profil", "description": "US-15 — ce que l'utilisateur peut savoir de lui-meme" },
+    { "name": "Organisation", "description": "EF-1.1, EF-1.2, US-12 — filiales et equipes" },
+    { "name": "Utilisateurs", "description": "EF-1.3, EF-1.4, RG-23, US-12, US-13" },
+    { "name": "Modules", "description": "US-14, RGL1-02 — activation par filiale" },
+    { "name": "Referentiels", "description": "EF-2.1 a EF-2.5, US-17, RG-18 — parametrage par filiale" }
+  ],
+
+  "paths": {
+    "/auth/connexion": {
+      "post": {
+        "tags": ["Authentification"],
+        "operationId": "authConnexion",
+        "summary": "Ouvrir une session et recevoir un jeton",
+        "description": "US-11, CA-11, CA-12. Un echec d'identification rend TOUJOURS le meme 401 et le meme message, que l'e-mail existe ou non et que le compte soit actif ou non (OWASP A07). Apres 5 echecs sur la meme chaine d'e-mail, 429 pendant 15 minutes (RGL1-04). Un compte inactif ne recoit aucun jeton (CA-12). Une connexion reussie ecrit derniere_connexion_at et remet le compteur d'echecs a zero.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email", "mot_de_passe"],
+                "properties": {
+                  "email": { "type": "string", "format": "email", "maxLength": 180, "description": "Normalise en minuscules avant recherche." },
+                  "mot_de_passe": { "type": "string", "minLength": 12, "maxLength": 255, "writeOnly": true },
+                  "nom_appareil": { "type": "string", "maxLength": 120, "description": "Libelle du jeton emis. Defaut : 'api'." }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Jeton emis.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReponseConnexion" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "422": { "$ref": "#/components/responses/Err422" },
+          "429": { "$ref": "#/components/responses/Err429" }
+        }
+      }
+    },
+
+    "/auth/deconnexion": {
+      "post": {
+        "tags": ["Authentification"],
+        "operationId": "authDeconnexion",
+        "summary": "Revoquer le jeton courant",
+        "description": "Supprime le seul jeton ayant servi a la requete. Les autres jetons du meme utilisateur restent valides : une deconnexion sur un appareil n'en deconnecte pas un autre.",
+        "responses": {
+          "204": { "description": "Jeton revoque, aucun corps." },
+          "401": { "$ref": "#/components/responses/Err401" }
+        }
+      }
+    },
+
+    "/auth/mot-de-passe/oubli": {
+      "post": {
+        "tags": ["Authentification"],
+        "operationId": "authMotDePasseOubli",
+        "summary": "Demander un lien de reinitialisation",
+        "description": "EF-1.5. Rend TOUJOURS 202 avec le meme corps, e-mail connu ou non, actif ou non : la reponse ne doit pas permettre de savoir si un compte existe. Le lien expire au bout de 60 minutes (config/auth.php). Limite a 1 demande par minute et par e-mail.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email"],
+                "properties": { "email": { "type": "string", "format": "email", "maxLength": 180 } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": { "description": "Demande prise en compte. Reponse identique dans tous les cas.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AccuseReception" } } } },
+          "422": { "$ref": "#/components/responses/Err422" },
+          "429": { "$ref": "#/components/responses/Err429" }
+        }
+      }
+    },
+
+    "/auth/mot-de-passe/reinitialisation": {
+      "post": {
+        "tags": ["Authentification"],
+        "operationId": "authMotDePasseReinitialisation",
+        "summary": "Definir un nouveau mot de passe a partir du lien recu",
+        "description": "EF-1.5, ET-05. Le nouveau mot de passe respecte la politique unique Password::defaults() : 12 caracteres minimum, majuscules et minuscules, chiffres, symboles. Un jeton invalide ou expire rend 422 sans preciser laquelle des deux causes s'applique. La reinitialisation reussie revoque TOUS les jetons Sanctum de l'utilisateur : un mot de passe change deconnecte partout.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email", "jeton_reinitialisation", "mot_de_passe", "mot_de_passe_confirmation"],
+                "properties": {
+                  "email": { "type": "string", "format": "email", "maxLength": 180 },
+                  "jeton_reinitialisation": { "type": "string", "maxLength": 255, "writeOnly": true, "description": "Jeton recu par courriel." },
+                  "mot_de_passe": { "type": "string", "minLength": 12, "maxLength": 255, "writeOnly": true },
+                  "mot_de_passe_confirmation": { "type": "string", "minLength": 12, "maxLength": 255, "writeOnly": true }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Mot de passe redefini, tous les jetons revoques.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AccuseReception" } } } },
+          "422": { "$ref": "#/components/responses/Err422" },
+          "429": { "$ref": "#/components/responses/Err429" }
+        }
+      }
+    },
+
+    "/moi": {
+      "get": {
+        "tags": ["Profil"],
+        "operationId": "profilCourant",
+        "summary": "Profil, roles, filiale, perimetre et modules actifs",
+        "description": "US-15, CA-13. Ne contient JAMAIS le hachage du mot de passe, ni aucun jeton. Le perimetre est relu en base a chaque appel (ADR-L1-03) : il n'est ni mis en cache, ni porte par le jeton. modules_par_filiale couvre toutes les filiales du perimetre — une seule ligne pour un role mono-filiale — de sorte que le client n'a aucun cas particulier a traiter.",
+        "parameters": [{ "$ref": "#/components/parameters/FilialeContexte" }],
+        "responses": {
+          "200": { "description": "Profil de l'appelant.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProfilUtilisateur" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" }
+        }
+      }
+    },
+
+    "/filiales": {
+      "get": {
+        "tags": ["Organisation"],
+        "operationId": "listerFiliales",
+        "summary": "Lister les filiales visibles",
+        "description": "CDC § 6, ligne « Groupe, filiales, equipes » : lecture pour tous les roles, restreinte au perimetre. Un dirigeant groupe au perimetre vide recoit une liste VIDE — il ne voit rien, il ne voit pas tout.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/ParPage" },
+          { "$ref": "#/components/parameters/Recherche" },
+          { "$ref": "#/components/parameters/FiltreActif" },
+          { "$ref": "#/components/parameters/FilialeContexte" }
+        ],
+        "responses": {
+          "200": { "description": "Page de filiales.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PageFiliale" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" }
+        }
+      },
+      "post": {
+        "tags": ["Organisation"],
+        "operationId": "creerFiliale",
+        "summary": "Creer une filiale",
+        "description": "EF-1.1, US-12. admin_groupe UNIQUEMENT (CDC § 6 : lui seul porte C L M A). dg_filiale est en lecture seule, contrairement a ce que l'intuition suggere. Le code est unique sur tout le groupe et devient immuable des qu'un devis est numerote (RG-32).",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureFiliale" } } }
+        },
+        "responses": {
+          "201": { "description": "Filiale creee.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Filiale" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+
+    "/filiales/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/IdChemin" }],
+      "patch": {
+        "tags": ["Organisation"],
+        "operationId": "modifierFiliale",
+        "summary": "Modifier ou desactiver une filiale",
+        "description": "EF-1.1. admin_groupe uniquement. La desactivation passe par actif=false : aucune suppression. 409 code EF-1.1 si la filiale porte encore des utilisateurs actifs — cas limite « derniere filiale d'un groupe desactivee ».",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureFilialePartielle" } } }
+        },
+        "responses": {
+          "200": { "description": "Filiale modifiee.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Filiale" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "409": { "$ref": "#/components/responses/Err409" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+
+    "/filiales/{id}/modules": {
+      "parameters": [{ "$ref": "#/components/parameters/IdChemin" }],
+      "get": {
+        "tags": ["Modules"],
+        "operationId": "listerModulesFiliale",
+        "summary": "Etat d'activation des modules d'une filiale",
+        "description": "US-14. Rend toujours les deux modules suivi et pilotage ; une ligne absente en base vaut inactif, et le client n'a pas a connaitre cette subtilite.",
+        "responses": {
+          "200": { "description": "Etat des deux modules.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ListeModuleFiliale" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" }
+        }
+      },
+      "put": {
+        "tags": ["Modules"],
+        "operationId": "definirModulesFiliale",
+        "summary": "Activer ou desactiver les modules d'une filiale",
+        "description": "US-14, CA-18. admin_groupe uniquement. Remplace l'etat des deux modules en une seule operation idempotente. Invalide explicitement le cache d'activation (cle module:{filiale_id}:{module}) dans la meme transaction : l'effet est immediat, les 5 minutes de cache ne sont qu'un filet. Ecrit une ligne activation_module dans journal_audit. Desactiver un module ne detruit aucune donnee : il rend ses routes invisibles (404).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["modules"],
+                "properties": {
+                  "modules": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 2,
+                    "items": {
+                      "type": "object",
+                      "required": ["module", "actif"],
+                      "properties": {
+                        "module": { "type": "string", "enum": ["suivi", "pilotage"] },
+                        "actif": { "type": "boolean" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Etat des deux modules apres modification.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ListeModuleFiliale" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+
+    "/equipes": {
+      "get": {
+        "tags": ["Organisation"],
+        "operationId": "listerEquipes",
+        "summary": "Lister les equipes visibles",
+        "description": "EF-1.2. Lecture pour tous les roles, cloisonnee par filiale via le Global Scope (trait AppartientAFiliale).",
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/ParPage" },
+          { "$ref": "#/components/parameters/Recherche" },
+          { "$ref": "#/components/parameters/FiltreActif" },
+          { "$ref": "#/components/parameters/FilialeContexte" }
+        ],
+        "responses": {
+          "200": { "description": "Page d'equipes.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PageEquipe" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" }
+        }
+      },
+      "post": {
+        "tags": ["Organisation"],
+        "operationId": "creerEquipe",
+        "summary": "Creer une equipe",
+        "description": "EF-1.2, US-12. admin_groupe uniquement (CDC § 6). responsable_id est facultatif : une equipe peut exister avant que son responsable ne soit nomme. S'il est fourni, il doit designer un utilisateur de LA MEME filiale — sinon 422.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureEquipe" } } } },
+        "responses": {
+          "201": { "description": "Equipe creee.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Equipe" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+
+    "/equipes/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/IdChemin" }],
+      "patch": {
+        "tags": ["Organisation"],
+        "operationId": "modifierEquipe",
+        "summary": "Modifier ou desactiver une equipe",
+        "description": "EF-1.2. admin_groupe uniquement. Desactivation par actif=false, aucune suppression.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureEquipePartielle" } } } },
+        "responses": {
+          "200": { "description": "Equipe modifiee.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Equipe" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+
+    "/utilisateurs": {
+      "get": {
+        "tags": ["Utilisateurs"],
+        "operationId": "listerUtilisateurs",
+        "summary": "Lister les comptes visibles",
+        "description": "CDC § 6, ligne « Utilisateurs et roles » : admin_groupe voit tout, dg_filiale sa filiale, responsable_commercial SON EQUIPE uniquement, commercial et dirigeant_groupe recoivent 403 — y compris un dirigeant groupe dans son propre perimetre. Le filtrage passe par Utilisateur::visiblesPar(), pas par un Global Scope (ADR-L1-04 : filiale_id est nullable et la regle n'est pas la meme pour tous).",
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/ParPage" },
+          { "$ref": "#/components/parameters/Recherche" },
+          { "$ref": "#/components/parameters/FiltreActif" },
+          { "name": "equipe_id", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1 }, "description": "Restreint a une equipe. Jamais elargissant : une equipe hors perimetre rend une liste vide." },
+          { "name": "role", "in": "query", "required": false, "schema": { "type": "string", "enum": ["admin_groupe", "dirigeant_groupe", "dg_filiale", "responsable_commercial", "commercial"] } },
+          { "$ref": "#/components/parameters/FilialeContexte" }
+        ],
+        "responses": {
+          "200": { "description": "Page d'utilisateurs.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PageUtilisateur" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" }
+        }
+      },
+      "post": {
+        "tags": ["Utilisateurs"],
+        "operationId": "creerUtilisateur",
+        "summary": "Creer un compte utilisateur",
+        "description": "EF-1.3, US-12. admin_groupe uniquement. AUCUN mot de passe n'est transmis dans ce corps, et c'est une decision : le compte est cree sans mot de passe utilisable et un lien de reinitialisation est envoye a l'interesse (EF-1.5). Un administrateur n'a donc jamais connaissance du mot de passe d'un tiers. filiale_id est facultatif — un compte groupe (admin_groupe, dirigeant_groupe) n'en a pas — mais equipe_id sans filiale_id rend 422. Au moins un role est obligatoire ; plusieurs sont admis (CDC § 6, cumul admin_groupe + dirigeant_groupe).",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureUtilisateur" } } } },
+        "responses": {
+          "201": { "description": "Compte cree, lien de definition du mot de passe envoye.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Utilisateur" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "409": { "$ref": "#/components/responses/Err409" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+
+    "/utilisateurs/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/IdChemin" }],
+      "patch": {
+        "tags": ["Utilisateurs"],
+        "operationId": "modifierUtilisateur",
+        "summary": "Modifier un compte utilisateur",
+        "description": "EF-1.3. admin_groupe uniquement. Le champ actif N'EST PAS acceptable ici : la desactivation passe obligatoirement par POST /utilisateurs/{id}/desactiver, seule voie qui appelle la verification RG-23. Un actif transmis ici rend 422 — sans quoi la regle serait contournable par une simple modification.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureUtilisateurPartielle" } } } },
+        "responses": {
+          "200": { "description": "Compte modifie.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Utilisateur" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "409": { "$ref": "#/components/responses/Err409" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+
+    "/utilisateurs/{id}/desactiver": {
+      "parameters": [{ "$ref": "#/components/parameters/IdChemin" }],
+      "post": {
+        "tags": ["Utilisateurs"],
+        "operationId": "desactiverUtilisateur",
+        "summary": "Desactiver un compte, sous verification RG-23",
+        "description": "EF-1.3, RG-23, CA-20. admin_groupe uniquement. Appelle les contrats FournisseurPortefeuillePistes et FournisseurComptesDetenus (ADR-L1-07).\n\nTROIS ISSUES POSSIBLES, et le client doit les distinguer :\n- 200 avec verifications a 'conforme' : les fournisseurs ont compte, il n'y a aucun engagement.\n- 200 avec verifications a 'indisponible' et un tableau avertissements non vide : la regle N'A PAS PU etre verifiee. C'est l'etat de L1, ou core.piste (L2) et suivi.affectation_compte (L3) n'existent pas. Le serveur le dit, il ne le tait pas.\n- 409 code RG-23 : au moins un engagement compte, la desactivation est refusee. Transferer d'abord les pistes (EF-1.7).\n\nLa desactivation reussie supprime tous les jetons Sanctum du compte (ADR-L1-08) et ecrit une ligne desactivation_utilisateur dans journal_audit, verifications comprises.",
+        "responses": {
+          "200": { "description": "Compte desactive. Lire verifications et avertissements.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ResultatDesactivation" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "409": { "$ref": "#/components/responses/Err409" }
+        }
+      }
+    },
+
+    "/utilisateurs/{id}/perimetre": {
+      "parameters": [{ "$ref": "#/components/parameters/IdChemin" }],
+      "get": {
+        "tags": ["Utilisateurs"],
+        "operationId": "lirePerimetre",
+        "summary": "Lire le perimetre de supervision d'un compte",
+        "description": "EF-1.4, RG-06. admin_groupe pour n'importe quel compte ; dirigeant_groupe pour LE SIEN uniquement (CDC § 6 : « L (le sien) »), 403 sinon. Tous les autres roles : 403.",
+        "responses": {
+          "200": { "description": "Perimetre du compte.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Perimetre" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" }
+        }
+      },
+      "put": {
+        "tags": ["Utilisateurs"],
+        "operationId": "definirPerimetre",
+        "summary": "Remplacer le perimetre de supervision d'un compte",
+        "description": "EF-1.4, RG-06, US-13, CA-15. admin_groupe UNIQUEMENT — « toute modification de perimetre est reservee a l'administrateur groupe et journalisee ». Remplacement integral : les filiales absentes du corps sont RETIREES (suppression physique des lignes de core.perimetre_supervision, dans une transaction). C'est ce qui rend CA-15 vrai — la ligne n'existe plus, la requete suivante ne peut pas la lire. Aucun cache du perimetre n'existe nulle part (ADR-L1-03). Un tableau vide est accepte : le dirigeant ne voit alors plus rien. Ecrit une ligne modification_perimetre dans journal_audit avec avant et apres.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["filiales"],
+                "properties": {
+                  "filiales": {
+                    "type": "array",
+                    "description": "Identifiants des filiales supervisees. Tableau vide admis. Doublons refuses (422). Une filiale inexistante rend 422.",
+                    "items": { "type": "integer", "minimum": 1 }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Perimetre remplace.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Perimetre" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+
+    "/referentiels/origines-contact": {
+      "get": {
+        "tags": ["Referentiels"],
+        "operationId": "listerOriginesContact",
+        "summary": "Lister les origines de premier contact",
+        "description": "EF-2.3, US-17, CA-23. Cloisonne par filiale, trie par ordre puis libelle.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/ParPage" },
+          { "$ref": "#/components/parameters/FiltreActif" },
+          { "$ref": "#/components/parameters/FilialeContexte" }
+        ],
+        "responses": {
+          "200": { "description": "Page d'elements.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PageElementReferentiel" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" }
+        }
+      },
+      "post": {
+        "tags": ["Referentiels"],
+        "operationId": "creerOrigineContact",
+        "summary": "Creer une origine de premier contact",
+        "description": "EF-2.3, CDC § 6 « Parametrage filiale » : responsable_commercial, dg_filiale et admin_groupe. Le libelle est unique dans la filiale, a la casse pres (409 sinon).",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureElementReferentiel" } } } },
+        "responses": {
+          "201": { "description": "Element cree.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ElementReferentiel" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "409": { "$ref": "#/components/responses/Err409" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+    "/referentiels/origines-contact/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/IdChemin" }],
+      "patch": {
+        "tags": ["Referentiels"],
+        "operationId": "modifierOrigineContact",
+        "summary": "Modifier ou desactiver une origine de premier contact",
+        "description": "RG-18, CA-24. La desactivation (actif=false) est la SEULE facon de retirer un element de l'usage : aucune operation DELETE n'existe sur cette ressource, ni sur aucune autre de ce contrat.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureElementReferentielPartielle" } } } },
+        "responses": {
+          "200": { "description": "Element modifie.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ElementReferentiel" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "409": { "$ref": "#/components/responses/Err409" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+    "/referentiels/origines-contact/ordre": {
+      "put": {
+        "tags": ["Referentiels"],
+        "operationId": "reordonnerOriginesContact",
+        "summary": "Reordonner les origines de premier contact",
+        "description": "CA-23, volet « reordonne ». Operation d'ensemble et transactionnelle : un identifiant hors de la filiale du contexte fait echouer TOUTE la requete (422), jamais une partie seulement.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureOrdre" } } } },
+        "responses": {
+          "204": { "description": "Ordre applique, aucun corps. Le client relit la liste s'il en a besoin." },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+
+    "/referentiels/fonctions-decisionnelles": {
+      "get": {
+        "tags": ["Referentiels"],
+        "operationId": "listerFonctionsDecisionnelles",
+        "summary": "Lister les fonctions decisionnelles",
+        "description": "EF-2.2, US-17. Liste par defaut semee a l'ouverture d'une filiale : PCA, DG, DF, DSI, DT, DCM, DAL, DRH. Consommee par le spectre de decision en L3.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/ParPage" },
+          { "$ref": "#/components/parameters/FiltreActif" },
+          { "$ref": "#/components/parameters/FilialeContexte" }
+        ],
+        "responses": {
+          "200": { "description": "Page d'elements.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PageElementReferentiel" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" }
+        }
+      },
+      "post": {
+        "tags": ["Referentiels"],
+        "operationId": "creerFonctionDecisionnelle",
+        "summary": "Creer une fonction decisionnelle",
+        "description": "EF-2.2. Memes droits et memes regles que les quatre autres referentiels.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureElementReferentiel" } } } },
+        "responses": {
+          "201": { "description": "Element cree.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ElementReferentiel" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "409": { "$ref": "#/components/responses/Err409" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+    "/referentiels/fonctions-decisionnelles/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/IdChemin" }],
+      "patch": {
+        "tags": ["Referentiels"],
+        "operationId": "modifierFonctionDecisionnelle",
+        "summary": "Modifier ou desactiver une fonction decisionnelle",
+        "description": "RG-18, CA-24 : desactivation seule, aucune suppression.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureElementReferentielPartielle" } } } },
+        "responses": {
+          "200": { "description": "Element modifie.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ElementReferentiel" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "409": { "$ref": "#/components/responses/Err409" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+    "/referentiels/fonctions-decisionnelles/ordre": {
+      "put": {
+        "tags": ["Referentiels"],
+        "operationId": "reordonnerFonctionsDecisionnelles",
+        "summary": "Reordonner les fonctions decisionnelles",
+        "description": "CA-23. Operation d'ensemble et transactionnelle.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureOrdre" } } } },
+        "responses": {
+          "204": { "description": "Ordre applique, aucun corps." },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+
+    "/referentiels/categories-solution": {
+      "get": {
+        "tags": ["Referentiels"],
+        "operationId": "listerCategoriesSolution",
+        "summary": "Lister les categories de solution",
+        "description": "EF-2.4, US-17. Lue par pilotage en L5 (EF-P2.3) : elle vit dans core et n'en bougera pas.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/ParPage" },
+          { "$ref": "#/components/parameters/FiltreActif" },
+          { "$ref": "#/components/parameters/FilialeContexte" }
+        ],
+        "responses": {
+          "200": { "description": "Page d'elements.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PageElementReferentiel" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" }
+        }
+      },
+      "post": {
+        "tags": ["Referentiels"],
+        "operationId": "creerCategorieSolution",
+        "summary": "Creer une categorie de solution",
+        "description": "EF-2.4. Memes droits et memes regles que les quatre autres referentiels.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureElementReferentiel" } } } },
+        "responses": {
+          "201": { "description": "Element cree.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ElementReferentiel" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "409": { "$ref": "#/components/responses/Err409" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+    "/referentiels/categories-solution/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/IdChemin" }],
+      "patch": {
+        "tags": ["Referentiels"],
+        "operationId": "modifierCategorieSolution",
+        "summary": "Modifier ou desactiver une categorie de solution",
+        "description": "RG-18, CA-24 : desactivation seule, aucune suppression.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureElementReferentielPartielle" } } } },
+        "responses": {
+          "200": { "description": "Element modifie.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ElementReferentiel" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "409": { "$ref": "#/components/responses/Err409" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+    "/referentiels/categories-solution/ordre": {
+      "put": {
+        "tags": ["Referentiels"],
+        "operationId": "reordonnerCategoriesSolution",
+        "summary": "Reordonner les categories de solution",
+        "description": "CA-23. Operation d'ensemble et transactionnelle.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureOrdre" } } } },
+        "responses": {
+          "204": { "description": "Ordre applique, aucun corps." },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+
+    "/referentiels/motifs-perte": {
+      "get": {
+        "tags": ["Referentiels"],
+        "operationId": "listerMotifsPerte",
+        "summary": "Lister les motifs de perte et d'abandon",
+        "description": "EF-2.5, US-17. Couvre la perte ET l'abandon : le CDC n'en distingue pas deux listes, aucune colonne de discrimination n'est creee.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/ParPage" },
+          { "$ref": "#/components/parameters/FiltreActif" },
+          { "$ref": "#/components/parameters/FilialeContexte" }
+        ],
+        "responses": {
+          "200": { "description": "Page d'elements.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PageElementReferentiel" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" }
+        }
+      },
+      "post": {
+        "tags": ["Referentiels"],
+        "operationId": "creerMotifPerte",
+        "summary": "Creer un motif de perte ou d'abandon",
+        "description": "EF-2.5. Memes droits et memes regles que les quatre autres referentiels.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureElementReferentiel" } } } },
+        "responses": {
+          "201": { "description": "Element cree.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ElementReferentiel" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "409": { "$ref": "#/components/responses/Err409" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+    "/referentiels/motifs-perte/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/IdChemin" }],
+      "patch": {
+        "tags": ["Referentiels"],
+        "operationId": "modifierMotifPerte",
+        "summary": "Modifier ou desactiver un motif de perte",
+        "description": "RG-18, CA-24 : desactivation seule, aucune suppression. En L2, core.piste pointera cette table avec ON DELETE RESTRICT.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureElementReferentielPartielle" } } } },
+        "responses": {
+          "200": { "description": "Element modifie.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ElementReferentiel" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "409": { "$ref": "#/components/responses/Err409" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+    "/referentiels/motifs-perte/ordre": {
+      "put": {
+        "tags": ["Referentiels"],
+        "operationId": "reordonnerMotifsPerte",
+        "summary": "Reordonner les motifs de perte",
+        "description": "CA-23. Operation d'ensemble et transactionnelle.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureOrdre" } } } },
+        "responses": {
+          "204": { "description": "Ordre applique, aucun corps." },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+
+    "/referentiels/types-activite": {
+      "get": {
+        "tags": ["Referentiels"],
+        "operationId": "listerTypesActivite",
+        "summary": "Lister les types d'activite",
+        "description": "EF-2.1, US-17. Seul referentiel a porter compte_rdv (RG-P12) : ce type compte comme rendez-vous qualifie, valeur lue par pilotage en L5.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/ParPage" },
+          { "$ref": "#/components/parameters/FiltreActif" },
+          { "name": "compte_rdv", "in": "query", "required": false, "schema": { "type": "boolean" }, "description": "Filtre sur les types comptant comme rendez-vous qualifie." },
+          { "$ref": "#/components/parameters/FilialeContexte" }
+        ],
+        "responses": {
+          "200": { "description": "Page de types d'activite.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PageTypeActivite" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" }
+        }
+      },
+      "post": {
+        "tags": ["Referentiels"],
+        "operationId": "creerTypeActivite",
+        "summary": "Creer un type d'activite",
+        "description": "EF-2.1, RG-P12. compte_rdv est facultatif et vaut false par defaut. AUCUNE colonne icone n'existe (ecart EC-01 d'ARCHI-L1, arbitrage MOA en attente) : elle n'est donc pas acceptee ici.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureTypeActivite" } } } },
+        "responses": {
+          "201": { "description": "Type cree.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TypeActivite" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "409": { "$ref": "#/components/responses/Err409" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+    "/referentiels/types-activite/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/IdChemin" }],
+      "patch": {
+        "tags": ["Referentiels"],
+        "operationId": "modifierTypeActivite",
+        "summary": "Modifier ou desactiver un type d'activite",
+        "description": "RG-18, CA-24 : desactivation seule, aucune suppression. Modifier compte_rdv change le comptage des rendez-vous qualifies a venir, jamais celui des activites deja enregistrees.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureTypeActivitePartielle" } } } },
+        "responses": {
+          "200": { "description": "Type modifie.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TypeActivite" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "409": { "$ref": "#/components/responses/Err409" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+    "/referentiels/types-activite/ordre": {
+      "put": {
+        "tags": ["Referentiels"],
+        "operationId": "reordonnerTypesActivite",
+        "summary": "Reordonner les types d'activite",
+        "description": "CA-23. Operation d'ensemble et transactionnelle.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureOrdre" } } } },
+        "responses": {
+          "204": { "description": "Ordre applique, aucun corps." },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    }
+  },
+
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Jeton personnel Sanctum, en-tete Authorization: Bearer <jeton>. Expiration absolue de 480 minutes evaluee COTE SERVEUR a chaque requete (ADR-L1-08). Le jeton d'un compte desactive cesse de fonctionner immediatement : le garde verifie utilisateur.actif a chaque requete, en plus de la purge effectuee a la desactivation."
+      }
+    },
+
+    "parameters": {
+      "Page": { "name": "page", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "default": 1 }, "description": "Numero de page." },
+      "ParPage": { "name": "par_page", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25 }, "description": "Taille de page. Une valeur superieure a 100 est RAMENEE a 100, jamais rejetee." },
+      "Recherche": { "name": "q", "in": "query", "required": false, "schema": { "type": "string", "maxLength": 120 }, "description": "Recherche libre. Le serveur restreint toujours au perimetre de l'appelant, quel que soit le filtre." },
+      "FiltreActif": { "name": "actif", "in": "query", "required": false, "schema": { "type": "boolean" }, "description": "Filtre sur l'etat actif. Absent : les deux etats sont rendus." },
+      "IdChemin": { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 }, "description": "Identifiant bigserial." },
+      "FilialeContexte": {
+        "name": "X-Filiale-Id",
+        "in": "header",
+        "required": false,
+        "schema": { "type": "integer", "minimum": 1 },
+        "description": "RGL1-03, CA-16, CA-17. Accepte pour dirigeant_groupe et admin_groupe : retrecit le contexte a cette seule filiale, sans jamais l'elargir au-dela du perimetre. IGNORE pour commercial, responsable_commercial et dg_filiale — sans erreur, la reponse reste limitee a leur filiale. Hors perimetre ou filiale inexistante : 403 code RG-06, journalise avec l'IP."
+      }
+    },
+
+    "responses": {
+      "Err401": { "description": "Non authentifie, jeton expire, ou compte desactive (code EF-1.3).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+      "Err403": { "description": "Authentifie mais hors droits ou hors perimetre. Un refus de perimetre porte le code RG-06 et est journalise avec l'IP.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+      "Err404": { "description": "Ressource inexistante, hors perimetre, OU module inactif pour la filiale du contexte (RGL1-02).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+      "Err409": { "description": "Conflit metier. Le champ code porte la regle qui refuse : RG-23, RG-18, EF-1.1, EF-1.3.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+      "Err422": { "description": "Validation d'entree.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } } },
+      "Err429": { "description": "Verrouillage apres 5 echecs, 15 minutes (RGL1-04). En-tete Retry-After en secondes. Le message ne revele jamais si le compte existe.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } }
+    },
+
+    "schemas": {
+      "Meta": {
+        "type": "object",
+        "description": "Bloc de pagination unique de toute l'API.",
+        "required": ["page", "par_page", "total", "total_pages"],
+        "properties": {
+          "page": { "type": "integer", "minimum": 1 },
+          "par_page": { "type": "integer", "minimum": 1, "maximum": 100 },
+          "total": { "type": "integer", "minimum": 0 },
+          "total_pages": { "type": "integer", "minimum": 0 }
+        }
+      },
+
+      "ErreurValidation": {
+        "type": "object",
+        "required": ["message", "errors"],
+        "properties": {
+          "message": { "type": "string", "examples": ["Les donnees sont invalides."] },
+          "errors": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } }
+        }
+      },
+
+      "ErreurMetier": {
+        "type": "object",
+        "required": ["message", "code"],
+        "properties": {
+          "message": { "type": "string", "examples": ["Cette filiale n'est pas dans votre perimetre de supervision."] },
+          "code": { "type": "string", "description": "Identifiant de regle du cahier des charges, jamais un code technique.", "examples": ["RG-06"] }
+        }
+      },
+
+      "AccuseReception": {
+        "type": "object",
+        "required": ["message"],
+        "properties": { "message": { "type": "string", "examples": ["Si un compte correspond a cette adresse, un lien vient d'etre envoye."] } }
+      },
+
+      "ReponseConnexion": {
+        "type": "object",
+        "description": "CA-11. Ne contient jamais de hachage de mot de passe (CA-13).",
+        "required": ["jeton", "type", "expire_at", "utilisateur"],
+        "properties": {
+          "jeton": { "type": "string", "description": "Jeton personnel Sanctum en clair. Rendu UNE SEULE FOIS, il n'est stocke en clair nulle part cote serveur." },
+          "type": { "type": "string", "enum": ["Bearer"] },
+          "expire_at": { "type": "string", "format": "date-time", "description": "Expiration absolue, 480 minutes apres l'emission. Evaluee cote serveur a chaque requete." },
+          "utilisateur": { "$ref": "#/components/schemas/ProfilUtilisateur" }
+        }
+      },
+
+      "FilialeResumee": {
+        "type": "object",
+        "required": ["id", "code", "raison_sociale"],
+        "properties": {
+          "id": { "type": "integer" },
+          "code": { "type": "string", "maxLength": 10 },
+          "raison_sociale": { "type": "string", "maxLength": 150 }
+        }
+      },
+
+      "EquipeResumee": {
+        "type": "object",
+        "required": ["id", "libelle"],
+        "properties": {
+          "id": { "type": "integer" },
+          "libelle": { "type": "string", "maxLength": 120 }
+        }
+      },
+
+      "Filiale": {
+        "type": "object",
+        "required": ["id", "groupe_id", "code", "raison_sociale", "pays", "devise", "actif", "created_at", "updated_at"],
+        "properties": {
+          "id": { "type": "integer" },
+          "groupe_id": { "type": "integer" },
+          "code": { "type": "string", "maxLength": 10, "description": "Unique sur le groupe. Immuable des qu'un devis est numerote (RG-32)." },
+          "raison_sociale": { "type": "string", "maxLength": 150 },
+          "pays": { "type": "string", "minLength": 2, "maxLength": 2 },
+          "devise": { "type": "string", "minLength": 3, "maxLength": 3, "description": "XOF en v1. Aucune conversion n'est cablee (ADR-L0-06)." },
+          "rccm": { "type": ["string", "null"], "maxLength": 50 },
+          "compte_contribuable": { "type": ["string", "null"], "maxLength": 50 },
+          "adresse": { "type": ["string", "null"], "maxLength": 255 },
+          "telephone": { "type": ["string", "null"], "maxLength": 40 },
+          "email": { "type": ["string", "null"], "format": "email", "maxLength": 180 },
+          "logo_path": { "type": ["string", "null"], "maxLength": 255 },
+          "actif": { "type": "boolean" },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "PageFiliale": {
+        "type": "object",
+        "required": ["data", "meta"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/Filiale" } },
+          "meta": { "$ref": "#/components/schemas/Meta" }
+        }
+      },
+      "EcritureFiliale": {
+        "type": "object",
+        "required": ["groupe_id", "code", "raison_sociale", "pays"],
+        "properties": {
+          "groupe_id": { "type": "integer", "minimum": 1 },
+          "code": { "type": "string", "minLength": 2, "maxLength": 10 },
+          "raison_sociale": { "type": "string", "minLength": 2, "maxLength": 150 },
+          "pays": { "type": "string", "minLength": 2, "maxLength": 2 },
+          "devise": { "type": "string", "minLength": 3, "maxLength": 3, "default": "XOF" },
+          "rccm": { "type": ["string", "null"], "maxLength": 50 },
+          "compte_contribuable": { "type": ["string", "null"], "maxLength": 50 },
+          "adresse": { "type": ["string", "null"], "maxLength": 255 },
+          "telephone": { "type": ["string", "null"], "maxLength": 40 },
+          "email": { "type": ["string", "null"], "format": "email", "maxLength": 180 }
+        }
+      },
+      "EcritureFilialePartielle": {
+        "type": "object",
+        "minProperties": 1,
+        "description": "Tous les champs sont facultatifs ; au moins un est requis. code est refuse (422) des qu'un devis est numerote (RG-32).",
+        "properties": {
+          "code": { "type": "string", "minLength": 2, "maxLength": 10 },
+          "raison_sociale": { "type": "string", "minLength": 2, "maxLength": 150 },
+          "pays": { "type": "string", "minLength": 2, "maxLength": 2 },
+          "devise": { "type": "string", "minLength": 3, "maxLength": 3 },
+          "rccm": { "type": ["string", "null"], "maxLength": 50 },
+          "compte_contribuable": { "type": ["string", "null"], "maxLength": 50 },
+          "adresse": { "type": ["string", "null"], "maxLength": 255 },
+          "telephone": { "type": ["string", "null"], "maxLength": 40 },
+          "email": { "type": ["string", "null"], "format": "email", "maxLength": 180 },
+          "actif": { "type": "boolean", "description": "false desactive la filiale. 409 code EF-1.1 si elle porte encore des utilisateurs actifs." }
+        }
+      },
+
+      "Equipe": {
+        "type": "object",
+        "required": ["id", "filiale_id", "libelle", "actif", "created_at", "updated_at"],
+        "properties": {
+          "id": { "type": "integer" },
+          "filiale_id": { "type": "integer" },
+          "libelle": { "type": "string", "maxLength": 120 },
+          "responsable": { "oneOf": [{ "$ref": "#/components/schemas/UtilisateurResume" }, { "type": "null" }] },
+          "actif": { "type": "boolean" },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "PageEquipe": {
+        "type": "object",
+        "required": ["data", "meta"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/Equipe" } },
+          "meta": { "$ref": "#/components/schemas/Meta" }
+        }
+      },
+      "EcritureEquipe": {
+        "type": "object",
+        "required": ["filiale_id", "libelle"],
+        "properties": {
+          "filiale_id": { "type": "integer", "minimum": 1 },
+          "libelle": { "type": "string", "minLength": 2, "maxLength": 120 },
+          "responsable_id": { "type": ["integer", "null"], "minimum": 1, "description": "Doit designer un utilisateur de la meme filiale, sinon 422." }
+        }
+      },
+      "EcritureEquipePartielle": {
+        "type": "object",
+        "minProperties": 1,
+        "properties": {
+          "libelle": { "type": "string", "minLength": 2, "maxLength": 120 },
+          "responsable_id": { "type": ["integer", "null"], "minimum": 1 },
+          "actif": { "type": "boolean" }
+        }
+      },
+
+      "UtilisateurResume": {
+        "type": "object",
+        "required": ["id", "nom", "prenom"],
+        "properties": {
+          "id": { "type": "integer" },
+          "nom": { "type": "string", "maxLength": 100 },
+          "prenom": { "type": "string", "maxLength": 100 }
+        }
+      },
+
+      "Utilisateur": {
+        "type": "object",
+        "description": "CA-13 : ce schema ne porte ni mot de passe, ni hachage, ni jeton — jamais, sous aucun nom.",
+        "required": ["id", "nom", "prenom", "email", "roles", "actif", "created_at", "updated_at"],
+        "properties": {
+          "id": { "type": "integer" },
+          "nom": { "type": "string", "maxLength": 100 },
+          "prenom": { "type": "string", "maxLength": 100 },
+          "email": { "type": "string", "format": "email", "maxLength": 180 },
+          "telephone": { "type": ["string", "null"], "maxLength": 40 },
+          "fonction": { "type": ["string", "null"], "maxLength": 120 },
+          "filiale": { "oneOf": [{ "$ref": "#/components/schemas/FilialeResumee" }, { "type": "null" }], "description": "null pour un compte groupe (admin_groupe, dirigeant_groupe) — cas limite n.1 de SPEC-L1." },
+          "equipe": { "oneOf": [{ "$ref": "#/components/schemas/EquipeResumee" }, { "type": "null" }] },
+          "roles": { "type": "array", "minItems": 1, "items": { "type": "string", "enum": ["admin_groupe", "dirigeant_groupe", "dg_filiale", "responsable_commercial", "commercial"] }, "description": "Plusieurs roles sont admis et leurs droits s'UNISSENT (CDC § 6)." },
+          "taux_remise_max": { "type": ["number", "null"], "minimum": 0, "maximum": 100, "description": "Pourcentage, deux decimales. Lu par le controle des remises en L4." },
+          "deux_facteurs": { "type": "boolean", "description": "Migre et INEXPLOITE en v1 : EF-1.6 reporte par decision MOA du 15/09/2026, reserve R-02. Toujours false." },
+          "actif": { "type": "boolean" },
+          "derniere_connexion_at": { "type": ["string", "null"], "format": "date-time" },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "PageUtilisateur": {
+        "type": "object",
+        "required": ["data", "meta"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/Utilisateur" } },
+          "meta": { "$ref": "#/components/schemas/Meta" }
+        }
+      },
+      "EcritureUtilisateur": {
+        "type": "object",
+        "description": "Aucun mot de passe n'est transmis : le compte est cree sans mot de passe utilisable et un lien de definition est envoye a l'interesse (EF-1.5).",
+        "required": ["nom", "prenom", "email", "roles"],
+        "properties": {
+          "nom": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "prenom": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "email": { "type": "string", "format": "email", "maxLength": 180, "description": "Unique a la casse pres. 409 si deja pris." },
+          "telephone": { "type": ["string", "null"], "maxLength": 40 },
+          "fonction": { "type": ["string", "null"], "maxLength": 120 },
+          "filiale_id": { "type": ["integer", "null"], "minimum": 1, "description": "null pour un compte groupe. Obligatoire des que equipe_id est fourni." },
+          "equipe_id": { "type": ["integer", "null"], "minimum": 1, "description": "L'equipe doit appartenir a filiale_id, sinon 422." },
+          "roles": { "type": "array", "minItems": 1, "items": { "type": "string", "enum": ["admin_groupe", "dirigeant_groupe", "dg_filiale", "responsable_commercial", "commercial"] } },
+          "taux_remise_max": { "type": ["number", "null"], "minimum": 0, "maximum": 100 }
+        }
+      },
+      "EcritureUtilisateurPartielle": {
+        "type": "object",
+        "minProperties": 1,
+        "description": "actif N'EST PAS acceptable ici : la desactivation passe par POST /utilisateurs/{id}/desactiver, seule voie qui appelle RG-23. Un actif transmis rend 422.",
+        "properties": {
+          "nom": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "prenom": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "email": { "type": "string", "format": "email", "maxLength": 180 },
+          "telephone": { "type": ["string", "null"], "maxLength": 40 },
+          "fonction": { "type": ["string", "null"], "maxLength": 120 },
+          "filiale_id": { "type": ["integer", "null"], "minimum": 1 },
+          "equipe_id": { "type": ["integer", "null"], "minimum": 1 },
+          "roles": { "type": "array", "minItems": 1, "items": { "type": "string", "enum": ["admin_groupe", "dirigeant_groupe", "dg_filiale", "responsable_commercial", "commercial"] } },
+          "taux_remise_max": { "type": ["number", "null"], "minimum": 0, "maximum": 100 }
+        }
+      },
+
+      "ResultatDesactivation": {
+        "type": "object",
+        "description": "CA-20, ADR-L1-07. Le client DOIT lire verifications : en L1 la regle RG-23 ne peut pas se prononcer, et le serveur le dit explicitement plutot que de laisser croire qu'elle a tourne.",
+        "required": ["utilisateur", "etat_verification", "verifications", "avertissements"],
+        "properties": {
+          "utilisateur": { "$ref": "#/components/schemas/Utilisateur" },
+          "etat_verification": {
+            "type": "string",
+            "enum": ["conforme", "indetermine", "bloquant"],
+            "description": "conforme : les fournisseurs ont compte, aucun engagement. indetermine : au moins un fournisseur n'a pas pu repondre (module absent) — c'est l'etat de L1. bloquant : un engagement existe, la reponse est alors un 409, pas ce schema."
+          },
+          "verifications": {
+            "type": "object",
+            "required": ["pistes_actives", "comptes_detenus"],
+            "properties": {
+              "pistes_actives": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "string", "enum": ["indisponible"] }], "description": "Entier : nombre compte. 'indisponible' : core.piste n'existe pas encore (lot L2). Les deux ne doivent jamais etre confondus." },
+              "comptes_detenus": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "string", "enum": ["indisponible"] }], "description": "Entier : nombre compte. 'indisponible' : le module suivi n'est pas installe (lot L3)." }
+            }
+          },
+          "avertissements": {
+            "type": "array",
+            "description": "Vide si toutes les verifications ont abouti.",
+            "items": {
+              "type": "object",
+              "required": ["code", "message"],
+              "properties": {
+                "code": { "type": "string", "examples": ["RG-23"] },
+                "message": { "type": "string", "examples": ["Presence de pistes actives non verifiee : le module qui les detient n'est pas installe (lot L2)."] }
+              }
+            }
+          }
+        }
+      },
+
+      "Perimetre": {
+        "type": "object",
+        "description": "EF-1.4, RG-06. Relu en base a chaque appel : ni cache, ni porte par le jeton (ADR-L1-03).",
+        "required": ["utilisateur_id", "filiales"],
+        "properties": {
+          "utilisateur_id": { "type": "integer" },
+          "filiales": {
+            "type": "array",
+            "description": "Tableau VIDE si le perimetre est vide : le dirigeant ne voit alors rien, et surtout pas tout.",
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/FilialeResumee" },
+                {
+                  "type": "object",
+                  "properties": {
+                    "attribue_at": { "type": "string", "format": "date-time" },
+                    "attribue_par": { "$ref": "#/components/schemas/UtilisateurResume" }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+
+      "ModuleFiliale": {
+        "type": "object",
+        "required": ["module", "actif"],
+        "properties": {
+          "module": { "type": "string", "enum": ["suivi", "pilotage"] },
+          "actif": { "type": "boolean", "description": "Une ligne absente en base vaut false. Inactif signifie 404 sur les routes du module, jamais 403 (RGL1-02)." },
+          "modifie_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "ListeModuleFiliale": {
+        "type": "object",
+        "required": ["data"],
+        "properties": {
+          "data": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "$ref": "#/components/schemas/ModuleFiliale" } },
+          "filiale": { "$ref": "#/components/schemas/FilialeResumee" }
+        }
+      },
+
+      "ElementReferentiel": {
+        "type": "object",
+        "description": "Forme commune aux cinq referentiels (ADR-L1-06 : le comportement est factorise, l'identite ne l'est pas — cinq tables distinctes, cinq ressources distinctes).",
+        "required": ["id", "filiale_id", "libelle", "ordre", "actif", "created_at", "updated_at"],
+        "properties": {
+          "id": { "type": "integer" },
+          "filiale_id": { "type": "integer" },
+          "libelle": { "type": "string", "maxLength": 120 },
+          "ordre": { "type": "integer", "minimum": 0, "maximum": 32767 },
+          "actif": { "type": "boolean", "description": "false est la SEULE facon de retirer un element de l'usage (RG-18, CA-24)." },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "PageElementReferentiel": {
+        "type": "object",
+        "required": ["data", "meta"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/ElementReferentiel" } },
+          "meta": { "$ref": "#/components/schemas/Meta" }
+        }
+      },
+      "EcritureElementReferentiel": {
+        "type": "object",
+        "required": ["libelle"],
+        "properties": {
+          "libelle": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Unique dans la filiale, a la casse pres. 409 sinon." },
+          "ordre": { "type": "integer", "minimum": 0, "maximum": 32767, "default": 0 },
+          "filiale_id": { "type": "integer", "minimum": 1, "description": "Facultatif : renseigne par defaut a partir du contexte. Une filiale hors perimetre rend 403." }
+        }
+      },
+      "EcritureElementReferentielPartielle": {
+        "type": "object",
+        "minProperties": 1,
+        "properties": {
+          "libelle": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "ordre": { "type": "integer", "minimum": 0, "maximum": 32767 },
+          "actif": { "type": "boolean" }
+        }
+      },
+      "EcritureOrdre": {
+        "type": "object",
+        "required": ["elements"],
+        "properties": {
+          "elements": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Operation d'ensemble et transactionnelle : un identifiant hors de la filiale du contexte fait echouer toute la requete.",
+            "items": {
+              "type": "object",
+              "required": ["id", "ordre"],
+              "properties": {
+                "id": { "type": "integer", "minimum": 1 },
+                "ordre": { "type": "integer", "minimum": 0, "maximum": 32767 }
+              }
+            }
+          }
+        }
+      },
+
+      "TypeActivite": {
+        "allOf": [
+          { "$ref": "#/components/schemas/ElementReferentiel" },
+          {
+            "type": "object",
+            "required": ["compte_rdv"],
+            "properties": {
+              "compte_rdv": { "type": "boolean", "description": "RG-P12 : ce type compte comme rendez-vous qualifie. Lu par pilotage en L5." }
+            }
+          }
+        ]
+      },
+      "PageTypeActivite": {
+        "type": "object",
+        "required": ["data", "meta"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/TypeActivite" } },
+          "meta": { "$ref": "#/components/schemas/Meta" }
+        }
+      },
+      "EcritureTypeActivite": {
+        "allOf": [
+          { "$ref": "#/components/schemas/EcritureElementReferentiel" },
+          {
+            "type": "object",
+            "properties": {
+              "compte_rdv": { "type": "boolean", "default": false }
+            }
+          }
+        ]
+      },
+      "EcritureTypeActivitePartielle": {
+        "allOf": [
+          { "$ref": "#/components/schemas/EcritureElementReferentielPartielle" },
+          {
+            "type": "object",
+            "properties": {
+              "compte_rdv": { "type": "boolean" }
+            }
+          }
+        ]
+      },
+
+      "ProfilUtilisateur": {
+        "type": "object",
+        "description": "CA-13. Ne contient JAMAIS le hachage du mot de passe ni aucun jeton. Le perimetre et les modules sont relus en base a chaque appel.",
+        "required": ["id", "nom", "prenom", "email", "roles", "actif", "perimetre", "modules_par_filiale"],
+        "properties": {
+          "id": { "type": "integer" },
+          "nom": { "type": "string", "maxLength": 100 },
+          "prenom": { "type": "string", "maxLength": 100 },
+          "email": { "type": "string", "format": "email", "maxLength": 180 },
+          "telephone": { "type": ["string", "null"], "maxLength": 40 },
+          "fonction": { "type": ["string", "null"], "maxLength": 120 },
+          "filiale": { "oneOf": [{ "$ref": "#/components/schemas/FilialeResumee" }, { "type": "null" }], "description": "Filiale de rattachement. null pour un compte groupe." },
+          "equipe": { "oneOf": [{ "$ref": "#/components/schemas/EquipeResumee" }, { "type": "null" }] },
+          "roles": { "type": "array", "minItems": 1, "items": { "type": "string", "enum": ["admin_groupe", "dirigeant_groupe", "dg_filiale", "responsable_commercial", "commercial"] } },
+          "taux_remise_max": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+          "deux_facteurs": { "type": "boolean", "description": "Toujours false en v1 (EF-1.6 reporte, reserve R-02)." },
+          "actif": { "type": "boolean" },
+          "derniere_connexion_at": { "type": ["string", "null"], "format": "date-time" },
+          "filiale_contexte": { "oneOf": [{ "$ref": "#/components/schemas/FilialeResumee" }, { "type": "null" }], "description": "Filiale effective de la requete apres resolution de X-Filiale-Id. null si le contexte couvre plusieurs filiales." },
+          "perimetre": {
+            "type": "array",
+            "description": "Filiales visibles, resultat de filialesAutorisees() : sa filiale pour un role mono-filiale, les filiales de perimetre_supervision pour un dirigeant groupe, toutes pour un admin groupe. Tableau VIDE pour un dirigeant au perimetre vide.",
+            "items": { "$ref": "#/components/schemas/FilialeResumee" }
+          },
+          "modules_par_filiale": {
+            "type": "array",
+            "description": "Modules actifs, une entree par filiale du perimetre — une seule pour un role mono-filiale. Forme uniforme : le client n'a aucun cas particulier a traiter.",
+            "items": {
+              "type": "object",
+              "required": ["filiale_id", "modules"],
+              "properties": {
+                "filiale_id": { "type": "integer" },
+                "code": { "type": "string", "maxLength": 10 },
+                "modules": { "type": "array", "items": { "type": "string", "enum": ["suivi", "pilotage"] }, "description": "Modules ACTIFS uniquement. core n'y figure jamais : il n'est pas activable, il est toujours la." }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,244 @@
+{
+  "id": "L1-CORE-AUTH-PERIMETRES",
+  "objectif_metier": "Permettre a un groupe et a ses filiales de se connecter a la plateforme et d'y exister : organisation (groupe, filiales, equipes), comptes utilisateurs, roles, perimetres de supervision, et activation des modules vendus filiale par filiale. Sans ce lot, aucune donnee commerciale ne peut etre cloisonnee ni autorisee, puisque le cloisonnement repose entierement sur l'existence de l'utilisateur, de sa filiale et de son perimetre.",
+  "profils_concernes": [
+    "admin_groupe",
+    "dirigeant_groupe",
+    "dg_filiale",
+    "responsable_commercial",
+    "commercial"
+  ],
+  "interface_requise": false,
+  "choix_structurant": true,
+  "priorite": "must",
+
+  "user_stories": [
+    {
+      "id": "US-11",
+      "role": "utilisateur de la plateforme",
+      "action": "me connecter par email et mot de passe et recevoir un jeton d'API",
+      "benefice": "j'accede a mes donnees, et a elles seules"
+    },
+    {
+      "id": "US-12",
+      "role": "administrateur groupe",
+      "action": "creer et desactiver filiales, equipes et comptes utilisateurs, et leur attribuer un role",
+      "benefice": "l'organisation reelle du groupe est representee dans l'outil sans intervention technique"
+    },
+    {
+      "id": "US-13",
+      "role": "administrateur groupe",
+      "action": "attribuer a un dirigeant groupe un perimetre de supervision compose de filiales nommement designees",
+      "benefice": "un dirigeant ne voit que les filiales dont il a la responsabilite (EF-1.4, RG-06)"
+    },
+    {
+      "id": "US-14",
+      "role": "administrateur groupe",
+      "action": "activer ou desactiver le module suivi ou pilotage filiale par filiale",
+      "benefice": "chaque filiale n'accede qu'aux produits qu'elle a achetes"
+    },
+    {
+      "id": "US-15",
+      "role": "utilisateur authentifie",
+      "action": "consulter mon profil, mon role, ma filiale, mon perimetre et mes modules actifs",
+      "benefice": "le client sait ce qui lui est accessible sans le deviner"
+    },
+    {
+      "id": "US-16",
+      "role": "responsable de la securite",
+      "action": "avoir la garantie qu'un acces hors perimetre est refuse cote serveur et journalise",
+      "benefice": "le filtrage ne depend jamais du client (ET-06, ET-P07)"
+    },
+    {
+      "id": "US-17",
+      "role": "responsable commercial ou DG de filiale",
+      "action": "gerer les referentiels de ma filiale : origines de contact, fonctions decisionnelles, categories de solution, motifs de perte, types d'activite",
+      "benefice": "chaque filiale adapte l'outil a ses pratiques sans intervention technique (EF-2.1 a EF-2.5)"
+    }
+  ],
+
+  "regles_gestion": [
+    {
+      "id": "RG-01",
+      "enonce": "Toute donnee commerciale appartient a une seule filiale. Aucune n'est visible d'une filiale a l'autre, hors dirigeants groupe dans leur perimetre.",
+      "source": "metier"
+    },
+    {
+      "id": "RG-06",
+      "enonce": "Un dirigeant groupe consulte uniquement les filiales de son perimetre, en lecture seule. Toute modification de perimetre est reservee a l'administrateur groupe et journalisee.",
+      "source": "metier"
+    },
+    {
+      "id": "RG-23",
+      "enonce": "Un compte commercial ne peut etre desactive tant qu'il reste porteur de pistes actives ou titulaire de comptes. En L1 les tables piste et affectation_compte n'existent pas : le CONTRAT de verification doit etre pose et appele, son implementation complete arrive en L2 et L3.",
+      "source": "metier"
+    },
+    {
+      "id": "RGL1-01",
+      "enonce": "filialesAutorisees() renvoie : sa filiale pour commercial, responsable_commercial et dg_filiale ; les filiales de perimetre_supervision pour dirigeant_groupe ; toutes pour admin_groupe, dont les Policies commerciales renvoient neanmoins false.",
+      "source": "metier"
+    },
+    {
+      "id": "RGL1-02",
+      "enonce": "Les routes d'un module inactif pour la filiale du contexte renvoient 404, jamais 403 : le module n'existe pas pour cette filiale.",
+      "source": "metier"
+    },
+    {
+      "id": "RGL1-03",
+      "enonce": "L'en-tete X-Filiale-Id est accepte pour les roles multi-filiales, verifie contre le perimetre, et ignore pour les roles mono-filiale. Un X-Filiale-Id forge sur une filiale hors perimetre renvoie 403 et est journalise avec l'IP.",
+      "source": "metier"
+    },
+    {
+      "id": "RGL1-04",
+      "enonce": "Mots de passe haches en Argon2id. Verrouillage 15 minutes apres 5 echecs. Session expiree cote serveur, pas seulement cote client.",
+      "source": "metier"
+    },
+    {
+      "id": "RGL1-05",
+      "enonce": "Aucune table hors de docs/schema-donnees.md. Les 8 objets deja valides par la MOA peuvent etre migres. Toute autre table nouvelle exige un arbitrage prealable.",
+      "source": "metier"
+    },
+    {
+      "id": "RGL1-06",
+      "enonce": "Ordre de realisation impose : migrations, modeles, services, policies, requests, controleurs, resources, tests. Les tests de service sont ecrits AVANT les controleurs.",
+      "source": "metier"
+    },
+    {
+      "id": "RG-18",
+      "enonce": "Un element de referentiel deja utilise ne peut jamais etre supprime, seulement desactive. En L1 aucune table consommatrice n'existe encore : le controle doit neanmoins etre pose, et la suppression physique interdite des maintenant.",
+      "source": "metier"
+    },
+    {
+      "id": "RGL1-07",
+      "enonce": "Les cinq referentiels (origine_contact, fonction_decisionnelle, categorie_solution, motif_perte, type_activite) sont realises en L1. Ils portent tous filiale_id, libelle, ordre, actif ; type_activite porte en plus compte_rdv (RG-P12).",
+      "source": "deduite"
+    }
+  ],
+
+  "criteres_acceptation": [
+    {
+      "id": "CA-11",
+      "us": "US-11",
+      "etant_donne": "un utilisateur actif dont le mot de passe est correct",
+      "quand": "il appelle POST /api/v1/auth/connexion",
+      "alors": "il recoit 200 et un jeton Sanctum exploitable ; avec un mot de passe errone il recoit 401, et apres 5 echecs le compte est verrouille 15 minutes"
+    },
+    {
+      "id": "CA-12",
+      "us": "US-11",
+      "etant_donne": "un utilisateur dont le compte est inactif",
+      "quand": "il tente de se connecter avec des identifiants corrects",
+      "alors": "l'acces est refuse et aucun jeton n'est emis"
+    },
+    {
+      "id": "CA-13",
+      "us": "US-15",
+      "etant_donne": "un utilisateur authentifie",
+      "quand": "il appelle GET /api/v1/moi",
+      "alors": "la reponse contient son profil, son role, sa filiale, son perimetre et la liste des modules actifs, et ne contient jamais le hachage du mot de passe"
+    },
+    {
+      "id": "CA-14",
+      "us": "US-13",
+      "etant_donne": "un dirigeant groupe dont le perimetre couvre la filiale A mais pas la filiale B",
+      "quand": "il liste ou consulte une ressource de la filiale B",
+      "alors": "il recoit 403, et le refus est journalise dans journal_audit avec son adresse IP"
+    },
+    {
+      "id": "CA-15",
+      "us": "US-13",
+      "etant_donne": "un dirigeant groupe dont on retire la filiale A du perimetre",
+      "quand": "il rejoue la meme requete juste apres",
+      "alors": "l'acces est coupe des la requete suivante, sans attendre une reconnexion"
+    },
+    {
+      "id": "CA-16",
+      "us": "US-16",
+      "etant_donne": "un utilisateur mono-filiale",
+      "quand": "il envoie un en-tete X-Filiale-Id designant une autre filiale",
+      "alors": "l'en-tete est ignore et la reponse reste limitee a sa propre filiale"
+    },
+    {
+      "id": "CA-17",
+      "us": "US-16",
+      "etant_donne": "un dirigeant groupe",
+      "quand": "il envoie un X-Filiale-Id designant une filiale hors de son perimetre",
+      "alors": "il recoit 403 et le refus est journalise"
+    },
+    {
+      "id": "CA-18",
+      "us": "US-14",
+      "etant_donne": "une filiale pour laquelle le module pilotage est inactif",
+      "quand": "un utilisateur de cette filiale appelle une route /pilotage/...",
+      "alors": "il recoit 404, et jamais 403"
+    },
+    {
+      "id": "CA-19",
+      "us": "US-12",
+      "etant_donne": "un administrateur groupe",
+      "quand": "il consulte une ressource commerciale d'une filiale",
+      "alors": "l'acces est refuse : il gere la structure et les acces, jamais le contenu commercial"
+    },
+    {
+      "id": "CA-20",
+      "us": "US-12",
+      "etant_donne": "un compte utilisateur",
+      "quand": "on tente de le desactiver",
+      "alors": "le contrat de verification RG-23 est appele ; en L1 il ne peut pas encore se prononcer sur les pistes et les comptes, ce qui doit etre explicite dans le code et couvert par un test"
+    },
+    {
+      "id": "CA-21",
+      "us": "US-12",
+      "etant_donne": "le depot apres le lot",
+      "quand": "on execute php artisan migrate sur une base vierge puis la suite de tests",
+      "alors": "les migrations passent, et pint, phpstan niveau 6, phpmd et pest sortent tous en code 0"
+    },
+    {
+      "id": "CA-22",
+      "us": "US-16",
+      "etant_donne": "les modeles metier du module core",
+      "quand": "un utilisateur d'une filiale A les interroge",
+      "alors": "aucune ligne d'une filiale B n'est retournee, y compris via les listes, la recherche et les exports"
+    },
+    {
+      "id": "CA-23",
+      "us": "US-17",
+      "etant_donne": "un responsable commercial de la filiale A",
+      "quand": "il cree, modifie, reordonne ou desactive un element de l'un des cinq referentiels",
+      "alors": "l'operation reussit sur sa filiale uniquement, et les referentiels d'une filiale B restent invisibles et intouchables"
+    },
+    {
+      "id": "CA-24",
+      "us": "US-17",
+      "etant_donne": "un element de referentiel",
+      "quand": "on tente de le supprimer physiquement",
+      "alors": "la suppression est refusee : seule la desactivation existe (RG-18). Aucune route de suppression n'est exposee."
+    }
+  ],
+
+  "cas_limites": [
+    "utilisateur sans filiale (compte groupe) : filiale_id est NULL, le scope ne doit pas filtrer sur NULL",
+    "dirigeant groupe au perimetre vide : il ne voit rien, il ne voit pas tout",
+    "responsable commercial sans equipe (equipe_id NULL) : ne doit pas voir toutes les pistes, defaut deja corrige en L0",
+    "auth() null en contexte console : commandes artisan, seeders et files d'attente",
+    "derniere filiale d'un groupe desactivee",
+    "utilisateur desactive dont le jeton Sanctum est encore valide : le jeton doit cesser de fonctionner",
+    "deux roles cumules sur un meme compte (admin_groupe et dirigeant_groupe, prevu par le CDC section 6)"
+  ],
+
+  "hors_perimetre": [
+    "Tiers, contacts, pistes, activites, devis : lot L2.",
+    "Portefeuilles, affectations, spectre, actions a suivre : lot L3.",
+    "Catalogue, lignes de devis, validation, PDF : lot L4.",
+    "Tout le module pilotage : lots L5 et L6.",
+    "Tableaux de bord, consolidation, exports, notifications : lot L7.",
+    "Toute conversion multi-devise : mono-devise XOF en v1 (ADR-L0-06).",
+    "Toute purge ou anonymisation de donnees personnelles (ADR-L0-03).",
+    "L'implementation complete de RG-23 et EF-1.7, qui dependent de piste et affectation_compte (L2, L3) : seul le contrat est pose en L1.",
+    "La double authentification EF-1.6 : REPORTEE par decision MOA du 15/09/2026. Le booleen utilisateur.deux_facteurs est migre et reste inexploite ; aucune colonne de secret TOTP n'est creee. Reserve R-02 de docs/schema-donnees.md — ce n'est pas un oubli.",
+    "EF-1.8, delegation temporaire de supervision (priorite Could) : aucune table, non realisee.",
+    "EF-2.7 taux de conversion et EF-2.8 champs personnalises : hors L1.",
+    "Le front-end, absent de ce depot.",
+    "L'enchainement sur le lot L2 sans feu vert explicite."
+  ]
+}

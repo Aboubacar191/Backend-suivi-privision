@@ -1,0 +1,1019 @@
+{
+  "id": "ARCHI-L5",
+  "cible": "L5 — module pilotage : lignes d'offre, baremes d'entree, grilles de scoring, entree au pipeline, evaluations, probabilites",
+  "date": "2026-09-17",
+  "auteur": "tech-lead",
+  "iteration": 1,
+
+  "_exigences_non_fonctionnelles_lues": "Regle 1 de CLAUDE.md et docs/architecture.md lignes 5-7 et 41-75 : pilotage ne reference JAMAIS suivi — ni FK, ni import, ni requete croisee ; les deux modules ne se parlent que par les evenements de core et par les interfaces de Core\\Contracts. Regle 2 (filiale_id et Global Scope sur toute table metier, CA-22). Regle 3 et ET-06 (autorisation serveur : module actif ET filiale ET perimetre ET Policy). Regle 4 et RG-P20 (aucune evaluation supprimable, historisation). Regle 6 (montants entiers FCFA ; probabilites decimal(5,4) dans [0,1] ; JAMAIS de flottant). ARCHI-L1-ADDENDUM et ADR-L1-11 (GELES) sur l'autorisation ; BUG-L1-14 (ajouter un role retirait un acces) comme mode d'echec a rendre impossible. ARCHI-L3 comme patron a prolonger : charge utile de SpectreMisAJour, contrat FournisseurCouvertureDecisionnelle et son repli CouvertureIndisponible. ET-03 (ecran courant < 2 s, 200 utilisateurs simultanes), ET-04 (99,5 %), ET-P03 (cascade d'une filiale de 500 pistes < 3 s, L6). RG-P01 a RG-P15, RG-P20, EF-P2.x, EF-P3.x, EF-P4.x, EF-P5.x. Valeurs de reference de RG-P08 (docs/tests.md § 1) traitees comme un CONTRAT, jamais comme un resultat a ajuster.",
+
+  "_ce_que_cette_decision_engage": "Elle engage QUATRE choses couteuses a defaire. (1) LA REPRESENTATION DE LA PROBABILITE dans tout le produit Pilocom : type de calcul, type de transport, type de stockage, regle d'arrondi. Une probabilite multipliee par un montant devient un CA pondere : une derive de representation cesse d'etre un detail de typage et devient un ecart de chiffre d'affaires, lu par un directeur general. (2) LE GEL DE RG-P04, qui doit tenir EN BASE et pas dans un service : c'est la seule regle du lot dont la violation ne produit aucune erreur, seulement des chiffres faux le jour ou un barème evolue. (3) LE VERSIONNEMENT des baremes et des grilles : une evaluation de 2026 doit rester lisible avec la grille de 2026, trois versions plus tard. (4) LE SENS UNIQUE core -> pilotage : L5 est le premier lot qui CONSOMME les six evenements de core et le premier qui APPELLE un contrat implemente par suivi. Si pilotage nomme suivi une seule fois, Pilocom vendu seul ne demarre plus — et le defaut ne se voit pas sur un poste ou les trois schemas existent.",
+
+  "_portee": "Ce contrat NE ROUVRE NI ARCHI-L0, NI ARCHI-L1, NI ARCHI-L1-ADDENDUM, NI ARCHI-L2, NI ARCHI-L3 et n'en modifie aucun. ARCHI-L1-ADDENDUM et son ADR-L1-11 sont GELES et font AUTORITE sur l'autorisation : en cas de contradiction, c'est l'ADDENDUM qui prime et ce contrat est a corriger. API-L5 est HORS PERIMETRE : mission separee. Sont hors perimetre et nommes comme tels : hypotheses, repartitions, cascade, suivi de periode, statuts et alertes (L6) ; tableaux de bord, consolidation groupe, exports et notifications (L7) ; TOUT suivi (portefeuilles, spectre, catalogue, lignes de devis, validation, PDF). Aucun code n'est ecrit par ce contrat : ni app/, ni database/, ni config/, ni tests/ — un dev-backend travaille en parallele sur la couche HTTP de L3.",
+
+  "_methode_d_ecriture": "Contrat ecrit PAR SECTIONS SUCCESSIVES, sauvegarde ET REVALIDE apres chacune : squelette, puis modele_donnees, puis les ADR un par un, puis conventions, puis standards, puis seuils_qualite. Aucune section n'est tenue en memoire avant d'etre ecrite. Trois contrats ont ete perdus sur ce projet en etant produits d'un seul bloc final.",
+
+  "stack": {
+    "_inchangee": "AUCUNE dependance ajoutee en L5 : ni package Composer, ni extension PostgreSQL, ni service d'infrastructure. Les quatre points structurants du lot — arithmetique exacte d'une probabilite, gel de valeurs en base, versionnement de referentiels, consommation d'evenements — se traitent tous avec ce qui est deja la. MESURE sur le poste le 17/09/2026 (php -r) : bcmath DISPONIBLE, pcov DISPONIBLE, gmp et intl ABSENTS. bcmath etait le candidat evident pour RG-P08 ; ADR-L5-01 ne le retient PAS, et le justifie. Aucune brique nouvelle ne resoudrait mieux ces quatre points, et une dependance ajoutee est une dependance a auditer, a mettre a jour et a retirer un jour.",
+    "langage": "PHP 8.5.9 sur le poste, contrainte composer.json ^8.3 — LA CONTRAINTE, PAS LE POSTE, FAIT FOI : aucune fonction apparue apres 8.3 n'est utilisable (en particulier bcround/bcfloor/bcceil, PHP 8.4+). ADR-L5-01 en tient compte.",
+    "framework": "laravel/framework 13.31.0 (contrainte ^13.17)",
+    "bdd": "PostgreSQL 16, schemas core, suivi, pilotage + public. L5 EST LE PREMIER LOT QUI ECRIT DANS LE SCHEMA pilotage : jusqu'ici ce schema n'existait que par sa migration de creation (database/migrations/pilotage/2026_09_14_000400_create_schema_pilotage.php, livree en L0). Plage de numerotation reservee : 000400-000599.",
+    "cache_files": "Redis — cache, sessions, file 'default'. L5 est le lot ou la file devient VITALE pour Pilocom : six ecouteurs y vivent. Sans worker, l'API repond normalement et l'historique de probabilite cesse d'etre alimente, sans qu'aucun ecran ne le signale (voir contraintes_perf).",
+    "auth_api": "laravel/sanctum ^4.0, garde 'sanctum'",
+    "droits": "spatie/laravel-permission ^6.0 — ROLES SEULS, aucune permission granulaire",
+    "tests": "pestphp/pest ^4.7.8 — 368 tests verts a l'entree de L5",
+    "analyse_statique": "larastan/larastan ^3.12, niveau 6",
+    "style": "laravel/pint 1.32.1",
+    "complexite": "phpmd/phpmd ^2.15, cable en CI depuis L0",
+    "couverture": "PCOV, disponible et mesure depuis L2 (87,79 % sur la couche metier). Le seuil de 85 % est une porte reelle, pas une intention.",
+    "_ce_que_L5_sollicite_pour_la_premiere_fois": "LE CONTENEUR D'INJECTION COMME FRONTIERE DE MODULE, DU COTE CONSOMMATEUR. Jusqu'ici les contrats de Core\\Contracts etaient DECLARES et IMPLEMENTES ; L5 est le premier lot qui en CONSOMME un ecrit par un autre module (FournisseurCouvertureDecisionnelle, implemente par suivi en L3). pilotage injecte l'INTERFACE, jamais l'implementation : il ne sait pas — et ne doit pas pouvoir savoir — si c'est SpectreDecisionProvider ou CouvertureIndisponible qui repond. C'est le mecanisme qui rend Pilocom vendable seul, et son defaut ne se voit QUE sur une installation ou le schema suivi n'existe pas."
+  },
+
+  "standards": {
+    "_prolonge": "Les standards d'ARCHI-L0, L1, L1-ADDENDUM, L2 et L3 restent en vigueur et sont recopies ici quand L5 s'y appuie, parce qu'un contrat doit se lire seul. En cas de contradiction avec ARCHI-L1-ADDENDUM sur l'autorisation, c'est l'ADDENDUM qui prime. CES CHOIX SONT IMPOSES, PAS PROPOSES : ce qui ne figure pas ici n'existe pas pour les developpeurs, et un desaccord entre dev-backend et dev-frontend sur une structure d'API s'arbitre ici, jamais entre eux.",
+    "style_api": "REST — inchange. Aucune sur-recuperation constatee, un seul client. GraphQL ajouterait un moteur de resolution qu'aucune exigence ne porte, et rendrait le cloisonnement par filiale plus difficile a garantir : un resolveur imbrique contourne les scopes Eloquent sans le dire.",
+    "format_contrat": "OpenAPI 3.1 JSON. API-L5 est une mission SEPAREE ; les codes d'erreur metier a y publier sont listes dans conventions.gestion_erreurs et ne sont pas negociables par les developpeurs.",
+    "identifiants": "bigserial, entier auto-incremente, expose tel quel. Inchange : aucune fusion de bases prevue, exposition authentifiee. Aucune raison nouvelle en L5.",
+    "format_date": "ISO 8601, stockage UTC, timestamptz pour les moments SYSTEME (evaluation.date, probabilite_historique.date). Les dates METIER sans heure restent des `date` : bareme_entree.date_effet, grille_scoring.date_effet, entree_pipeline.date_entree. Dans les charges d'evenements, les dates voyagent en CHAINE ISO 8601, et l'ecouteur utilise la date TRANSPORTEE, jamais now() (ADR-L5-05).",
+    "casse_json": "snake_case, identique aux colonnes. Aucune transformation entre la base et l'API.",
+    "casse_code": "PSR-12 : classes en PascalCase, methodes en camelCase, colonnes et tables en snake_case francais au singulier.",
+    "montants": "ENTIER FCFA sans centimes, bigint en base, entier en JSON : entree_pipeline.montant_estime, probabilite_historique.valeur_piste et ca_pondere. Jamais de decimal, jamais de flottant, ni en base, ni en PHP, ni en JSON.",
+    "probabilites": {
+      "_autorite": "ADR-L5-01 fait foi. Ce bloc est le resume opposable a API-L5, a dev-backend et a dev-frontend.",
+      "stockage": "decimal(5,4) dans [0,1] — PostgreSQL numeric, jamais real ni double precision.",
+      "transport": "CHAINE decimale a QUATRE decimales, '0.5797', dans le JSON de l'API, dans les charges d'evenement et dans toute valeur de retour de service. Identique a la representation retenue pour la couverture en L3 (ADR-L3-02) : une seule grammaire pour les deux modules.",
+      "calcul": "ENTIER PHP en DIX-MILLIEMES, 0..10000, confine a Pilotage\\Services\\CalculProbabilite et jamais expose.",
+      "interdits": "float, double, round(), floatval(), et les casts Eloquent 'float', 'double' et 'decimal:x' sur toute probabilite et tout montant. Le cast impose est 'string', qui preserve ce que PDO rend deja pour un numeric.",
+      "arrondi": "Demi superieur, en arithmetique entiere : intdiv(2N + D, 2D) pour la probabilite, intdiv(valeur x proba_e4 + 5000, 10000) pour le CA pondere.",
+      "affichage": "0,1 % — AFFAIRE DU CLIENT. Le serveur expose '0.5797' et n'expose jamais 57,9 : un second arrondi cote serveur creerait une seconde verite."
+    },
+    "pagination": {
+      "defaut": 25,
+      "maximum": 100,
+      "forme": "page + total (inchange depuis ARCHI-L0)",
+      "_obligatoire_sur": "Les listes de L5 sans exception : GET /pilotage/pipeline, GET /pilotage/pistes/en-attente-entree, GET /pilotage/pistes/{id}/evaluations. QUATRE des onze tables de L5 sont a volume ELEVE, et probabilite_historique est celle qui croit le plus vite du projet.",
+      "_non_paginees_et_pourquoi": "Les referentiels de parametrage — lignes d'offre, etapes d'un barème, criteres et options d'une grille — sont rendus ENTIERS, non pagines : ce sont des ensembles bornes par nature (quelques lignes) et paginer une grille rendrait la somme des maxima = 100 invisible a l'utilisateur qui la parametre. La borne est posee cote serveur a l'ecriture, pas a la lecture.",
+      "_regle_du_total": "Le total rendu est le total APRES Global Scope et scope de visibilite, jamais le total de la table (CA-19bis, mesure en L1 : total = 7 au lieu de 2)."
+    },
+    "enveloppe_erreur": { "message": "string", "code": "string", "erreurs": "object (422 uniquement)" },
+    "regle_du_code_d_erreur": "IMPOSEE A API-L5, reprise d'ARCHI-L3 apres trois occurrences du meme defaut sur ce projet : tout code publie est adosse SOIT a une regle de FormRequest — 422 DE FORME, sans champ 'code' — SOIT a un jet d'exception metier identifiable dans un Service — 409, 403 ou 422 AVEC code. Un code d'erreur dont on ne peut nommer ni le fichier ni la ligne qui le produit n'entre pas dans le contrat : il fait ecrire au client une branche morte dans son chemin d'erreur, c'est-a-dire du code non teste sur le chemin le moins teste.",
+    "isolation_des_modules": {
+      "_autorite": "Regle 1 de CLAUDE.md. C'EST LE STANDARD DONT LA VIOLATION EST UN MOTIF DE REJET IMMEDIAT DU LOT.",
+      "enonce": "pilotage ne reference JAMAIS suivi : ni cle etrangere, ni import de classe, ni nom pleinement qualifie, ni resolution dynamique, ni jointure, ni requete nommant le schema suivi. Reciproquement pour suivi.",
+      "seul_pont_autorise": "Les evenements declares dans Modules\\Core\\Events et les interfaces de Modules\\Core\\Contracts. pilotage injecte L'INTERFACE ; le conteneur decide de l'implementation, et pilotage ne doit pas pouvoir savoir laquelle a repondu.",
+      "regle_du_null": "Un contrat qui rend null dit « JE NE SAIS PAS ». null n'est JAMAIS zero, jamais une valeur par defaut, jamais l'option de plus petit rang. Confondre les deux est un motif de rejet (ADR-L5-06).",
+      "table_pivot": "core.categorie_solution est le seul rapprochement autorise entre ce qui est installe chez le tiers (suivi) et ce qui est vendu (pilotage) : les deux pointent vers core, jamais l'un vers l'autre."
+    },
+    "gel_des_valeurs_a_l_entree": {
+      "_autorite": "ADR-L5-02. Resume opposable a dev-backend et a API-L5.",
+      "immuables_sans_exception": "entree_pipeline.piste_id, bareme_id, etape_bareme_id, concurrence_a_entree, plafond, date_entree — trigger BEFORE UPDATE, refus en base.",
+      "immuable_sauf_acte_motive": "entree_pipeline.probabilite_base — modifiable UNIQUEMENT si corrige_par et motif_correction sont renseignes par le meme UPDATE (EF-P3.6).",
+      "librement_modifiables": "entree_pipeline.ligne_offre_id (RG-P02, tant que la piste n'est pas close) et montant_estime (EF-P5.3, tant qu'aucune offre n'est emise). LE GEL EST PAR COLONNE, PAS PAR LIGNE.",
+      "consequence_api": "Le corps de PATCH sur une entree n'accepte QUE ligne_offre_id et montant_estime ; tout autre champ est refuse par la FormRequest en 422 de forme. La correction de base a sa propre route, sa propre Policy et son motif obligatoire."
+    },
+    "versionnement_des_referentiels_de_pilotage": {
+      "_autorite": "ADR-L5-03.",
+      "enonce": "Une version est une LIGNE. bareme_entree et grille_scoring : version >= 1, unique par filiale ; statut brouillon -> actif -> archive ; AU PLUS UNE version 'actif' par filiale, garantie par index unique partiel ; immuabilite totale de l'en-tete et des lignes filles des l'activation.",
+      "reference_par_les_faits": "entree_pipeline pointe la VERSION du barème (RG-P04), evaluation pointe la VERSION de la grille (EF-P4.3). Jamais « la version active ».",
+      "non_supporte_en_L5": "Activation differee a une date future. date_effet est la date d'activation, passee ou du jour."
+    },
+    "suppression_physique": "INTERDITE sur les onze tables (RG-P20, EF-P2.4, regle 4 de CLAUDE.md). Aucun SoftDeletes, aucune route DELETE, aucune methode delete ou supprimer dans les six Policies, aucune FK ON DELETE CASCADE ni SET NULL vers core.piste, core.activite, core.utilisateur ni vers pilotage.ligne_offre, bareme_entree, grille_scoring, evaluation. Les sorties sont : ligne d'offre -> actif = false ; version -> statut 'archive' ; evaluation erronee -> une NOUVELLE evaluation, qui devient la derniere ; piste sortie du pipeline -> statut de la piste dans core, l'entree demeure. AUCUNE EXCEPTION EN L5 : contrairement a L3, ou le remplacement d'un spectre supprimait des lignes de parametrage, aucune table de pilotage ne contient d'ensemble remplacable — une version se remplace par une AUTRE version.",
+    "forme_imposee_des_policies_commerciales": {
+      "_autorite": "ARCHI-L1-ADDENDUM standards.forme_imposee_des_policies_commerciales, GELE, outille par ADR-L2-02 et ADR-L3-06, applique sans amenagement par ADR-L5-07.",
+      "squelette": "return RolesCumules::unAuMoins($u, fn (string $role): bool => match ($role) { 'commercial' => <predicat>, 'responsable_commercial' => <predicat sur $u->equipe_id>, 'dg_filiale' => $u->filiale_id !== null && $u->filiale_id === $objet->filiale_id, 'dirigeant_groupe' => $u->superviseFiliale($objet->filiale_id), 'admin_groupe' => false, default => false, });",
+      "instruction_unique": "Le corps de la methode est CETTE SEULE INSTRUCTION. Rien avant, rien apres : c'est ce qui ne laisse aucun endroit ou ecrire le return anticipe de BUG-L1-14. L'octroi conditionnel — if (predicat) return true; — vit UNE FOIS, a l'interieur de RolesCumules::unAuMoins, et nulle part ailleurs.",
+      "lecture": "'admin_groupe' => false est une BRANCHE DU MATCH, evaluee pour ce role seulement : elle ne court-circuite rien et unAuMoins continue d'interroger les autres roles portes. Un refus ecrit au nom d'un autre role porte est l'anti-patron exact de BUG-L1-14.",
+      "propriete_nommee": "MONOTONIE DE L'OCTROI — ajouter un role a un compte ne lui retire jamais un acces. Verifiee sur TOUTES les paires de roles, pour toutes les Policies commerciales, par un test generique qui decouvre les Policies par reflexion : les six de L5 y entrent sans une ligne de plus.",
+      "interdictions": [
+        "Aucun appel a filialesAutorisees() dans une Policy, directement ou via un helper. Zero occurrence, verifie par commande.",
+        "Aucune lecture de $u->role : la colonne n'existe pas (EC-03). Le pseudo-code de docs/securite-droits.md ligne 42 est FAUX.",
+        "Aucun `if hasRole('admin_groupe') return false` en tete : transformation d'une absence d'octroi en interdiction, casse le cumul.",
+        "Aucune branche 'dirigeant_groupe' sur une methode d'ECRITURE (RG-P01, RG-06). Son absence refuse par default => false, ce qui est monotone.",
+        "Aucune branche 'commercial' sur les methodes d'ECRITURE des objets de parametrage (matrice CDC Pilocom § 9 : L seulement).",
+        "Aucune methode delete ou supprimer dans les six Policies de L5 (RG-P20, EF-P2.4)."
+      ],
+      "deux_mecanismes_jamais_un_seul": "Les LISTES filtrent en base par un scope de visibilite ; les FICHES chargent le parent par anticipation et la Policy travaille EN MEMOIRE. Aucune Policy de L5 n'emet de requete — le droit sur une entree ou une evaluation derive de la piste qui la porte, ce qui serait un N+1 garanti sans chargement anticipe."
+    },
+    "ecouteurs": {
+      "_autorite": "ADR-L5-05. Resume opposable.",
+      "forme": "ShouldQueue, connection 'redis', queue 'default', tries = 5, backoff [10, 60, 300, 900]. Aucun ecouteur synchrone, aucun try/catch de confort : un echec doit echouer, la file rejoue, l'echec definitif est visible dans failed_jobs.",
+      "non_blocage": "Un ecouteur ne bloque JAMAIS l'action d'origine (docs/architecture.md ligne 44). La garantie vient de la file et de ShouldDispatchAfterCommit deja porte par les evenements de core, pas d'une capture d'exception.",
+      "idempotence": "Upsert sur la cle naturelle (piste_id, declencheur, date) de pilotage.probabilite_historique, ou date est la date METIER transportee par l'evenement. Cinq tentatives produisent une ligne, pas cinq.",
+      "premiere_instruction": "Sortie silencieuse si le module pilotage n'est pas actif pour la filiale de l'evenement. Un ecouteur ne leve jamais pour signaler un cas non applicable."
+    }
+  },
+
+  "seuils_qualite": {
+    "_repris": "Les seuils d'ARCHI-L1, de son ADDENDUM, d'ARCHI-L2 et d'ARCHI-L3 restent en vigueur A L'IDENTIQUE, recopies parce qu'un contrat doit se lire seul. Les seuils NOUVEAUX de L5 sont marques. Tous sont exprimes en nombre ou en pourcentage, et tous sont verifiables par une commande : un seuil qu'aucune commande ne verifie n'est pas un seuil. Le dev-backend lit CES valeurs, il n'en fixe aucune.",
+    "couverture_couche_metier": 85,
+    "_perimetre_couche_metier": "app/Modules/*/Services et app/Modules/*/Policies. Mesure a 87,79 % en L2, PCOV disponible : la porte est reelle. Elle est d'autant plus critique en L5 que cinq regles de ce lot n'ont aucune contrainte de base qui les porte (voir conventions.strategie_tests.tests_de_regles_sans_filet_en_base).",
+    "couverture_services_de_calcul": 100,
+    "_couverture_services_de_calcul": "NOUVEAU SEUIL L5, issu de docs/tests.md ligne 3 (« 100 % sur les services de calcul »). Perimetre EXACT et nomme, pour qu'il ne soit ni elargi ni dilue : app/Modules/Pilotage/Services/CalculProbabilite.php, ValeurPiste.php et DetecteurRdvQualifie.php. Ce sont trois fonctions pures, sans dependance de framework : les couvrir entierement coute peu et vaut cher. Commande : php artisan test --coverage --min=100 --filter=... sur ce perimetre, ou lecture du rapport Clover sur ces trois fichiers.",
+    "couverture_globale_plancher": 60,
+    "complexite_cyclomatique_max": 10,
+    "longueur_fonction_max": 50,
+    "profondeur_imbrication_max": 3,
+    "niveau_analyse_statique": 6,
+    "style_bloquant": true,
+    "requetes_max_ecran_liste": 12,
+    "requetes_max_resolution_perimetre": 1,
+    "_requetes_max_resolution_perimetre": "INCHANGE. core.perimetre_supervision est lue AU PLUS UNE FOIS par requete HTTP. RESERVE HONNETE reconduite de L3 : BUG-L1-12 (ouvert) mesure 2 sur le chemin X-Filiale-Id. Je ne declare pas ce seuil tenu sur ce chemin, je le maintiens comme cible et je ne l'utilise pas pour bloquer L5.",
+    "requetes_max_calcul_probabilite_pour_N_pistes": 4,
+    "_requetes_max_calcul_probabilite_pour_N_pistes": "NOUVEAU SEUIL L5, ADR-L5-08. Afficher la probabilite et le CA pondere de N pistes coute AU PLUS QUATRE requetes — les entrees, les dernieres evaluations, les grilles de ces evaluations, les devis actifs —, JAMAIS 4N. Verifie par assertQueryCount sur GET /pilotage/pipeline a N = 1 puis N = 100 : c'est l'EGALITE des deux mesures qui prouve l'absence de N+1, pas le plafond. C'est le N+1 le plus previsible du lot, parce que CalculProbabilite est unitaire par nature et sera appele dans une boucle par le premier developpeur presse.",
+    "occurrences_de_float_dans_pilotage": 0,
+    "_occurrences_de_float_dans_pilotage": "NOUVEAU SEUIL L5, ADR-L5-01, ET C'EST UN MOTIF DE REJET. Commande : grep -rniE \"float|double|floatval|(^|[^a-z_])round\\(\" app/Modules/Pilotage/ --include=*.php — attendu : AUCUNE ligne. Un flottant sur une probabilite multipliee par un montant devient un ecart de chiffre d'affaires ; la mesure du 17/09/2026 chiffre la divergence a 2 082 cas sur 918 441.",
+    "valeurs_de_reference_RG_P08_reproduites": 6,
+    "_valeurs_de_reference_RG_P08_reproduites": "NOUVEAU SEUIL L5, ET C'EST UN SEUIL EXACT : LES SIX, PAS CINQ. Commande : php artisan test --filter=CalculProbabilite — les six lignes de docs/tests.md § 1 comparees en CHAINES, sans tolerance. Ces valeurs sont un contrat : elles ne sont JAMAIS ajustees pour faire passer du code. Si le code diverge, c'est le code qui a tort ; si le cahier des charges doit changer, il change d'abord.",
+    "references_croisees_suivi_pilotage": 0,
+    "_references_croisees_suivi_pilotage": "REPRIS D'ARCHI-L3 ET DEVENU REEL DANS LES DEUX SENS. Trois commandes, toutes a zero ligne : (a) grep -rn \"Modules\\\\\\\\Suivi\" app/Modules/Pilotage/ ; (b) grep -rn \"Modules\\\\\\\\Pilotage\" app/Modules/Suivi/ ; (c) aucune FK croisant les schemas suivi et pilotage, lue dans information_schema contre PostgreSQL reel, plus aucune occurrence de 'suivi.' dans les migrations et requetes de pilotage. C'EST LE SEUIL DONT LA VIOLATION EST UN MOTIF DE REJET IMMEDIAT DU LOT.",
+    "tables_de_L5_sans_filiale_id": 0,
+    "_tables_de_L5_sans_filiale_id": "NOUVEAU SEUIL L5. Les ONZE tables portent filiale_id NOT NULL, le trait AppartientAFiliale et une declaration EXPLICITE de natureCloisonnement() dans leur propre classe. Lu dans information_schema.columns contre PostgreSQL reel, et par reflexion pour la declaration. Une table metier sans filiale_id est une table sans Global Scope, donc une fuite par jointure.",
+    "modeles_de_L5_declarant_leur_nature": 100,
+    "_modeles_de_L5_declarant_leur_nature": "REPRIS. Verifie par reflexion : (new ReflectionMethod($modele, 'natureCloisonnement'))->getDeclaringClass()->getName() === $modele, pour les onze modeles de L5.",
+    "occurrences_de_withoutGlobalScope_dans_pilotage": 0,
+    "_occurrences_de_withoutGlobalScope_dans_pilotage": "NOUVEAU SEUIL L5, ET C'EST UN ZERO STRICT, contrairement au UN de suivi (ADR-L3-07) : aucune operation de pilotage n'a besoin de sortir du cloisonnement. Commande : grep -rn \"withoutGlobalScope\" app/Modules/Pilotage/ — attendu : AUCUNE ligne. Toute occurrence, meme bien intentionnee, est a rejeter en revue.",
+    "occurrences_de_filialesAutorisees_dans_les_policies": 0,
+    "_occurrences_de_filialesAutorisees_dans_les_policies": "REPRIS D'ARCHI-L1-ADDENDUM. Commande : grep -rn \"filialesAutorisees(\" app/Modules/*/Policies/ — attendu : AUCUNE ligne.",
+    "occurrences_de_flot_de_controle_dans_les_policies": 0,
+    "_occurrences_de_flot_de_controle_dans_les_policies": "REPRIS D'ADR-L2-02, etendu aux six Policies de L5. Aucun `if (`, `else`, `?:`, `??` ni `foreach` dans app/Modules/*/Policies/*Policy.php, EXACTEMENT UN return par methode publique. Commande : grep -rnE \"if \\(|else|foreach\" app/Modules/*/Policies/*Policy.php — attendu : AUCUNE ligne.",
+    "policies_commerciales_couvertes_par_le_test_de_monotonie": 100,
+    "_policies_commerciales_couvertes_par_le_test_de_monotonie": "REPRIS. Les six Policies de L5 sont couvertes AUTOMATIQUEMENT par le test generique, qui decouvre par reflexion. RESERVE : tant que BUG-L1-15 n'est pas clos, ce 100 % mesure une couverture, pas une garantie — a verifier par injection de defaut (ADR-L5-07).",
+    "ecritures_de_pilotage_dans_une_table_core": 0,
+    "_ecritures_de_pilotage_dans_une_table_core": "NOUVEAU SEUIL L5, calque sur celui de L3. Commandes : aucune migration de database/migrations/pilotage/ ne fait Schema::table('core....') ; aucun insert/update/delete de app/Modules/Pilotage/ ne nomme une table core. Une ecriture de pilotage dans core.type_activite (tentation d'EF-P3.7) ferait de core un dependant de pilotage sans qu'aucun test de core ne le voie.",
+    "emissions_d_evenement_depuis_pilotage": 0,
+    "_emissions_d_evenement_depuis_pilotage": "NOUVEAU SEUIL L5. pilotage n'emet AUCUN evenement (docs/architecture.md ligne 55). Commande : grep -rnE \"(^|[^a-zA-Z])event\\(|Event::dispatch\\(\" app/Modules/Pilotage/ --include=*.php — attendu : AUCUNE ligne.",
+    "ecrivains_de_probabilite_historique": 1,
+    "_ecrivains_de_probabilite_historique": "NOUVEAU SEUIL L5, ET C'EST UN SEUIL EXACT : EXACTEMENT UN. Commande : grep -rln \"ProbabiliteHistorique::\\|probabilite_historique\" app/Modules/Pilotage/Services/ app/Modules/Pilotage/Listeners/ | grep -v HistoriqueProbabilite.php — attendu : AUCUN fichier. Deux ecrivains divergeront au premier correctif, et la divergence se verra sur une courbe, six mois plus tard.",
+    "lecteurs_de_probabilite_dans_etape_bareme": 1,
+    "_lecteurs_de_probabilite_dans_etape_bareme": "NOUVEAU SEUIL L5, ADR-L5-02, SEUIL EXACT : EXACTEMENT UN, Pilotage\\Services\\EntreeAuPipeline. Commande : grep -rln \"proba_avec_concurrence\\|proba_sans_concurrence\" app/Modules/Pilotage/ --include=*.php | grep -v \"EntreeAuPipeline.php\\|Models/EtapeBareme.php\\|Http/\" — attendu : AUCUN fichier hors parametrage. C'est la formulation executable de « aucune valeur du barème n'est relue apres l'entree » (docs/calculs.md ligne 32).",
+    "routes_DELETE_sur_les_entites_de_L5": 0,
+    "_routes_DELETE_sur_les_entites_de_L5": "NOUVEAU SEUIL L5, RG-P20 et EF-P2.4. Commande : php artisan route:list --method=DELETE — aucune route sous /pilotage. Les sorties passent par un changement de statut ou par une desactivation. AUCUNE EXCEPTION, contrairement a L3.",
+    "routes_PATCH_ou_PUT_sur_une_evaluation": 0,
+    "_routes_PATCH_ou_PUT_sur_une_evaluation": "NOUVEAU SEUIL L5, RG-P20. Une evaluation ne se modifie pas : on en cree une nouvelle, qui devient la derniere. Commande : php artisan route:list | grep evaluations — attendu : GET et POST seulement.",
+    "fk_cascadantes_vers_entites_protegees": 0,
+    "_fk_cascadantes_vers_entites_protegees": "REPRIS ET ETENDU. Aucune FK ON DELETE CASCADE ni SET NULL pointant vers core.piste, core.activite, core.utilisateur, core.filiale, ni vers pilotage.ligne_offre, bareme_entree, etape_bareme, grille_scoring, critere_scoring, option_critere, evaluation. Lu dans information_schema.referential_constraints. C'est le chemin de suppression que ni la revue de code ni les routes ne voient.",
+    "triggers_d_immuabilite_poses": 3,
+    "_triggers_d_immuabilite_poses": "NOUVEAU SEUIL L5, SEUIL EXACT, ADR-L5-02 et ADR-L5-03 : trois familles de triggers, verifiees dans information_schema.triggers contre PostgreSQL reel — (1) gel par colonne sur pilotage.entree_pipeline ; (2) immuabilite des versions de barème activees, sur bareme_entree et etape_bareme ; (3) immuabilite des versions de grille activees, sur grille_scoring, critere_scoring et option_critere. Un trigger absent ne casse RIEN de visible : il ouvre simplement la porte que l'ADR croit fermee. C'est pourquoi son existence est un seuil et pas un commentaire.",
+    "vulnerabilites_tolerees": {
+      "critique": 0,
+      "haute": 0,
+      "moyenne": "a arbitrer et a consigner dans dette_assumee avec sa date",
+      "_commande": "composer audit --abandoned=report + node ~/.claude/equipe/outils/scanner-secrets.mjs ."
+    },
+    "_commandes_de_verification": [
+      "./vendor/bin/pint --test",
+      "./vendor/bin/phpstan analyse --level=6",
+      "./vendor/bin/phpmd app text phpmd.xml",
+      "php artisan test",
+      "php artisan test --coverage --min=60",
+      "grep -rn \"Modules\\\\\\\\Suivi\" app/Modules/Pilotage/                                   (attendu : aucune ligne — REJET DU LOT sinon)",
+      "grep -rn \"Modules\\\\\\\\Pilotage\" app/Modules/Suivi/                                   (attendu : aucune ligne — REJET DU LOT sinon)",
+      "grep -rniE \"float|double|floatval\" app/Modules/Pilotage/ --include=*.php            (attendu : aucune ligne — REJET DU LOT sinon)",
+      "grep -rn \"withoutGlobalScope\" app/Modules/Pilotage/                                 (attendu : aucune ligne)",
+      "grep -rn \"filialesAutorisees(\" app/Modules/*/Policies/                              (attendu : aucune ligne)",
+      "grep -rnE \"if \\(|else|foreach\" app/Modules/*/Policies/*Policy.php                   (attendu : aucune ligne)",
+      "grep -rnE \"(^|[^a-zA-Z])event\\(|Event::dispatch\\(\" app/Modules/Pilotage/            (attendu : aucune ligne)",
+      "grep -rn \"SoftDeletes\" app/Modules/Pilotage/Models/                                 (attendu : aucune ligne)",
+      "php artisan route:list --method=DELETE                                              (attendu : aucune route /pilotage/*)",
+      "psql -c \"select trigger_name, event_object_table from information_schema.triggers where trigger_schema='pilotage'\"   (attendu : les trois familles d'ADR-L5-02 et ADR-L5-03)",
+      "psql -c \"select conname from pg_constraint c join pg_class t on t.oid=c.conrelid join pg_namespace n on n.oid=t.relnamespace where n.nspname='pilotage' and confrelid<>0 and confdeltype<>'a'\"   (attendu : aucune ligne — aucune FK cascadante)",
+      "composer audit --abandoned=report",
+      "node ~/.claude/equipe/outils/scanner-secrets.mjs ."
+    ]
+  },
+
+  "_note_modele_donnees": "ONZE tables du schema pilotage sont migrees en L5, dans la plage de numerotation 000400-000599 (docs/schema-donnees.md lignes 31-40). AUCUNE table n'est inventee : chacune figure nommement dans docs/schema-donnees.md lignes 529-571. AUCUNE colonne n'est ajoutee a ce que le document declare — les seules additions sont les colonnes COMMUNES imposees a TOUTE table metier par les lignes 3-7 du meme document (id, filiale_id, created_by, updated_by, created_at, updated_at). Les contraintes et index qui ne figurent pas au document sont marques « DERIVE » : ils relevent de l'architecture, pas du dictionnaire, et chacun est adosse a une regle de gestion nommee ou a un acces nomme. AUCUNE cle etrangere de ce modele ne vise le schema suivi, et aucune ne peut le viser : les cibles sont exclusivement core.filiale, core.utilisateur, core.piste, core.activite, core.categorie_solution et des tables de pilotage lui-meme. Les cinq tables jeu_hypotheses, hypothese_ligne, repartition_mensuelle, repartition_commercial, cascade_calculee et suivi_periode (schema lignes 573-597) relevent de L6 et NE SONT PAS migrees ici. Les entites prefixees core.* sont RAPPELEES pour la resolution des cles etrangeres et pour nommer ce que pilotage LIT : elles sont definies par ARCHI-L1 et ARCHI-L2, et L5 N'EN MODIFIE AUCUNE — ni colonne, ni index, ni contrainte, ni migration. FILIALE_ID SUR LES TABLES FILLES (ligne_offre_categorie, etape_bareme, critere_scoring, option_critere, detail_evaluation) : redondant avec celui du parent, et POSE QUAND MEME — c'est ce qui permet au Global Scope de s'appliquer sans jointure, donc a une lecture de table fille de rester cloisonnee meme quand le developpeur oublie de partir du parent. La coherence enfant/parent est verifiee par test, pas par trigger : elle n'a aucun chemin d'ecriture hors des services du module.",
+
+  "modele_donnees": [
+    {
+      "entite": "pilotage.ligne_offre",
+      "_source": "docs/schema-donnees.md ligne 531-532. EF-P2.1, EF-P2.4, RG-P02. Referentiel de filiale : l'axe d'analyse de tout Pilocom (pipeline, cascade, prevision).",
+      "_nature_cloisonnement": "Commerciale — annoncee comme telle par ARCHI-L1-ADDENDUM (natures_annoncees_pour_L2_et_au_dela, ou 'ligne_offre' est nomme). Confirme par la matrice du CDC Pilocom § 9 : admin_groupe porte un tiret sur les lignes d'offre.",
+      "volume_attendu": "faible",
+      "_volume": "Quatre a dix lignes par filiale (le jeu de reference du CDC en compte quatre : Etudes, Conseil, Formation, Facilitation).",
+      "attributs": ["id", "libelle", "description", "ordre", "actif", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "created_by", "updated_by"],
+      "unicite": [],
+      "contraintes": [
+        "libelle varchar(120) NOT NULL, CHECK (btrim(libelle) <> ''). varchar(120) et non 100 : ARB-L1-01 a deja elargi les referentiels de core a 120, et une ligne d'offre est un referentiel.",
+        "actif bool NOT NULL DEFAULT true. ordre smallint NOT NULL DEFAULT 0.",
+        "DERIVE — CREATE UNIQUE INDEX uq_ligne_offre_libelle ON pilotage.ligne_offre (filiale_id, lower(btrim(libelle))). Deux lignes d'offre homonymes dans une filiale rendent toute repartition de cascade (L6) ininterpretable, et la faute n'apparait qu'au moment ou un directeur lit deux lignes identiques dans son tableau. Unicite insensible a la casse et aux espaces de bord, comme les referentiels de core.",
+        "EF-P2.4 — AUCUNE SUPPRESSION : une ligne d'offre utilisee par une entree au pipeline ou par une hypothese (L6) ne se supprime pas, elle se DESACTIVE (actif = false). Consequence imposee : aucune route DELETE, aucun SoftDeletes, aucune methode delete/supprimer dans la Policy, et AUCUNE FK pointant vers cette table n'est ON DELETE CASCADE ou SET NULL. Le filet n'est pas un controle applicatif « y a-t-il des pistes ? » : c'est l'absence de tout chemin de suppression.",
+        "AUCUNE FK vers le schema suivi. En particulier PAS vers suivi.article : le catalogue de devis (L4) et la ligne d'offre sont deux notions distinctes, et les rapprocher par une FK ferait de Pilocom un dependant du CRM."
+      ]
+    },
+    {
+      "entite": "pilotage.ligne_offre_categorie",
+      "_source": "docs/schema-donnees.md ligne 534-535. EF-P2.2 (Should) : rattachement d'une ligne d'offre a une ou plusieurs categories de solutions du CRM, pour PROPOSER automatiquement la ligne d'offre d'une piste (RG-P02).",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "ligne_offre_id", "reference": "pilotage.ligne_offre" },
+        { "colonne": "categorie_solution_id", "reference": "core.categorie_solution" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "ligne_offre_id", "categorie_solution_id", "created_by", "updated_by"],
+      "unicite": [],
+      "contraintes": [
+        "DERIVE — CREATE UNIQUE INDEX uq_ligne_offre_categorie ON pilotage.ligne_offre_categorie (ligne_offre_id, categorie_solution_id). Un doublon ne casse rien visiblement : il double le poids d'une categorie dans la PROPOSITION de ligne d'offre (RG-P02) et fait gagner une ligne qui n'aurait pas du gagner. Defaut silencieux, donc contrainte en base.",
+        "core.categorie_solution EST LA TABLE PIVOT VOULUE entre ce qui est INSTALLE chez le tiers (suivi.solution_existante, ARCHI-L3) et ce qui est VENDU (pilotage.ligne_offre). Les deux modules pointent vers core, jamais l'un vers l'autre : c'est la regle 1 rendue concrete sur une donnee que les deux veulent.",
+        "La proposition est une SUGGESTION : RG-P02 et EF-P2.3 la declarent modifiable par le commercial. Aucune contrainte ne force entree_pipeline.ligne_offre_id a appartenir aux categories visees par la piste."
+      ]
+    },
+    {
+      "entite": "pilotage.bareme_entree",
+      "_source": "docs/schema-donnees.md lignes 537-538. EF-P3.1, EF-P3.3, RG-P04. En-tete de VERSION : un barème = une version, jamais une entite mise a jour (ADR-L5-03).",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "faible",
+      "_volume": "Une poignee de versions par filiale sur la duree de vie du produit. Ne se purge jamais : une entree de 2026 doit pouvoir renvoyer a la version de 2026 (RG-P04).",
+      "attributs": ["id", "version", "date_effet", "statut", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "auteur_id", "reference": "core.utilisateur" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "auteur_id", "created_by", "updated_by"],
+      "unicite": [],
+      "contraintes": [
+        "version smallint NOT NULL, CHECK (version >= 1). statut varchar(10) NOT NULL DEFAULT 'brouillon', CHECK (statut IN ('brouillon','actif','archive')) — schema ligne 538.",
+        "date_effet date NULL en brouillon, NOT NULL des l'activation : CHECK (statut = 'brouillon' OR date_effet IS NOT NULL). Une version active sans date d'effet rend RG-P04 inauditable — on ne peut plus dire quelle version etait en vigueur a une entree donnee.",
+        "DERIVE — CREATE UNIQUE INDEX uq_bareme_entree_version ON pilotage.bareme_entree (filiale_id, version).",
+        "DERIVE — CREATE UNIQUE INDEX uq_bareme_entree_actif ON pilotage.bareme_entree (filiale_id) WHERE statut = 'actif'. C'EST LA CONTRAINTE CENTRALE DU VERSIONNEMENT (ADR-L5-03) : « la version en vigueur » de RG-P04 n'a de sens que s'il y en a exactement une. Deux activations concurrentes la violeraient sans cet index, et l'entree suivante prendrait une version au hasard de l'ordre des lignes.",
+        "DERIVE — IMMUABILITE DE LA VERSION ACTIVEE (ADR-L5-03, ADR-L5-02) : trigger BEFORE UPDATE refusant toute modification d'une ligne dont l'ancien statut est 'actif' ou 'archive', a la seule exception de la transition statut 'actif' -> 'archive' (et de updated_at/updated_by). Un barème ne se corrige pas : on en cree une nouvelle version. C'est ce qui fait qu'une relecture de la version referencee par une entree rend TOUJOURS la meme valeur.",
+        "AUCUNE SUPPRESSION PHYSIQUE : une version remplacee passe en 'archive'. RG-P20 historise toute creation ou modification de barème.",
+        "AUCUNE FK vers le schema suivi."
+      ]
+    },
+    {
+      "entite": "pilotage.etape_bareme",
+      "_source": "docs/schema-donnees.md lignes 540-542. EF-P3.1, EF-P3.2. Etapes ordonnees d'une VERSION de barème, avec les deux colonnes de probabilite.",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "rang", "libelle", "proba_avec_concurrence", "proba_sans_concurrence", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "bareme_id", "reference": "pilotage.bareme_entree" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "bareme_id", "created_by", "updated_by"],
+      "unicite": [],
+      "contraintes": [
+        "proba_avec_concurrence et proba_sans_concurrence : decimal(5,4) NOT NULL, CHECK (valeur BETWEEN 0.0100 AND 0.9900) — EF-P3.2 (« comprises entre 1 et 99 % »), qui est la lecture PRECISE du « valeurs dans ]0,1[ » de docs/schema-donnees.md ligne 542 : [0,01 ; 0,99] est inclus dans ]0,1[, les deux enonces sont satisfaits ensemble. JAMAIS UN FLOTTANT, ni en base, ni en PHP, ni en JSON (ADR-L5-01).",
+        "CHECK (proba_sans_concurrence >= proba_avec_concurrence) — EF-P3.2, schema ligne 542. Contrainte de LIGNE : elle se pose en base parce qu'elle ne depend que de la ligne.",
+        "rang smallint NOT NULL, CHECK (rang >= 1). DERIVE — CREATE UNIQUE INDEX uq_etape_bareme_rang ON pilotage.etape_bareme (bareme_id, rang).",
+        "libelle varchar(120) NOT NULL, CHECK (btrim(libelle) <> ''). DERIVE — CREATE UNIQUE INDEX uq_etape_bareme_libelle ON pilotage.etape_bareme (bareme_id, lower(btrim(libelle))).",
+        "CROISSANCE PAR RANG (EF-P3.2) : contrainte MULTI-LIGNES, donc PAS en base — aucun CHECK ne voit la ligne voisine. Elle est verifiee par Pilotage\\Services\\ActivationBareme A L'ACTIVATION, sur l'ensemble des etapes, dans la meme transaction que le passage 'brouillon' -> 'actif' (ADR-L5-03). Le filet qui la rend durable n'est pas le service : c'est l'IMMUABILITE de la version activee — une fois la verification passee, plus rien ne peut modifier les etapes.",
+        "DERIVE — IMMUABILITE : trigger BEFORE UPDATE/DELETE refusant toute ecriture sur une etape dont le barème parent n'est plus en 'brouillon'. C'est le second pilier de RG-P04 (ADR-L5-02) : le plafond copie dans entree_pipeline provient de la derniere etape ; si cette etape pouvait changer, la copie et la source divergeraient en silence.",
+        "AUCUNE FK vers le schema suivi."
+      ]
+    },
+    {
+      "entite": "pilotage.grille_scoring",
+      "_source": "docs/schema-donnees.md lignes 544-546. EF-P4.1, EF-P4.2, EF-P4.3, RG-P06. En-tete de VERSION, meme patron que bareme_entree.",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "version", "date_effet", "score_min", "statut", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "auteur_id", "reference": "core.utilisateur" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "auteur_id", "created_by", "updated_by"],
+      "unicite": [],
+      "contraintes": [
+        "score_min smallint NOT NULL DEFAULT 0 — VALEUR CALCULEE (somme des options minimales, EF-P4.2), ECRITE PAR LE SERVICE A L'ACTIVATION, jamais saisie. Stockee et non recalculee a la lecture : c'est elle qui est le plancher de progression de RG-P08, et une valeur recalculee a chaque lecture serait une relecture de grille, exactement ce que RG-P04 interdit pour le barème.",
+        "DERIVE — CHECK (statut <> 'actif' OR score_min BETWEEN 0 AND 99). LA GRILLE DEGENEREE score_min = 100 EST INTERDITE EN BASE sur une grille activee, parce qu'elle annule le denominateur de RG-P08. En brouillon la contrainte ne mord pas : une grille en construction a forcement une somme incoherente. Le service ActivationGrille refuse la meme chose avec un message metier, et CalculProbabilite s'en protege QUAND MEME (ADR-L5-01) : trois filets, parce qu'une division par zero dans un calcul de CA pondere est un 500 sur l'ecran d'un directeur general.",
+        "version smallint NOT NULL, CHECK (version >= 1). statut varchar(10) NOT NULL DEFAULT 'brouillon', CHECK (statut IN ('brouillon','actif','archive')) — le schema ligne 545 ecrit `statut` sans enumerer : la liste est reprise TELLE QUELLE de bareme_entree (ligne 538), meme notion, meme cycle de vie. DERIVE et nomme comme tel.",
+        "CHECK (statut = 'brouillon' OR date_effet IS NOT NULL).",
+        "DERIVE — CREATE UNIQUE INDEX uq_grille_scoring_version ON pilotage.grille_scoring (filiale_id, version) ; CREATE UNIQUE INDEX uq_grille_scoring_actif ON pilotage.grille_scoring (filiale_id) WHERE statut = 'actif'.",
+        "DERIVE — IMMUABILITE DE LA VERSION ACTIVEE (ADR-L5-03) : meme trigger que bareme_entree. EF-P4.3 exige que les evaluations passees restent attachees a la version utilisee ; une grille modifiable apres coup rendrait FAUX le score_min d'une evaluation deja enregistree, donc fausse la probabilite qu'on recalculerait a partir d'elle.",
+        "AUCUNE FK vers le schema suivi."
+      ]
+    },
+    {
+      "entite": "pilotage.critere_scoring",
+      "_source": "docs/schema-donnees.md lignes 548-549. EF-P4.1, EF-P4.7, EF-P4.8, RG-P05, RG-P06.",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "libelle", "description", "ordre", "source_preremplissage", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "grille_id", "reference": "pilotage.grille_scoring" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "grille_id", "created_by", "updated_by"],
+      "unicite": [],
+      "contraintes": [
+        "libelle varchar(120) NOT NULL, CHECK (btrim(libelle) <> ''). ordre smallint NOT NULL. DERIVE — CREATE UNIQUE INDEX uq_critere_scoring_ordre ON pilotage.critere_scoring (grille_id, ordre).",
+        "source_preremplissage varchar(40) NULL, DERIVE — CHECK (source_preremplissage IS NULL OR source_preremplissage IN ('couverture_decisionnelle','concurrence','porteur_interne')). LISTE BLANCHE, pour la meme raison que celle de core.parametre_filiale (ADR-L0-09) : une faute de frappe sur cette colonne ne provoque AUCUNE erreur, elle desactive silencieusement le preremplissage — le commercial saisit alors a la main un critere qu'il croyait propose. 'couverture_decisionnelle' porte EF-P4.7 et RG-P06 (implemente en L5) ; 'concurrence' porte RG-P05 (implemente en L5) ; 'porteur_interne' porte EF-P4.8, priorite Could, DECLARE MAIS NON IMPLEMENTE EN L5 — la valeur est admise des maintenant pour qu'ajouter la fonction ne coute pas une migration de CHECK.",
+        "LE PREREMPLISSAGE N'EST PAS UNE VALEUR STOCKEE : cette colonne dit DE QUOI le critere se prerempli, jamais AVEC QUOI. La valeur proposee est calculee a l'affichage du formulaire (ADR-L5-06) et n'est ecrite nulle part tant que le commercial ne l'a pas confirmee. Une couverture indisponible rend null, et null n'est JAMAIS 'Aucun' : le critere est alors saisi manuellement.",
+        "AUCUNE FK vers le schema suivi. Le lien vers la couverture decisionnelle passe par Core\\Contracts\\FournisseurCouvertureDecisionnelle, pas par une colonne."
+      ]
+    },
+    {
+      "entite": "pilotage.option_critere",
+      "_source": "docs/schema-donnees.md lignes 551-552. EF-P4.1, RG-P06.",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "libelle", "points", "ordre", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "critere_id", "reference": "pilotage.critere_scoring" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "critere_id", "created_by", "updated_by"],
+      "unicite": [],
+      "contraintes": [
+        "points smallint NOT NULL, CHECK (points BETWEEN 0 AND 100). Borne de ligne seulement : la somme vaut 100 (RG-P06) est une contrainte d'AGREGAT sur trois tables, elle ne peut pas etre un CHECK (ADR-L5-04).",
+        "libelle varchar(120) NOT NULL, CHECK (btrim(libelle) <> ''). ordre smallint NOT NULL. DERIVE — CREATE UNIQUE INDEX uq_option_critere_ordre ON pilotage.option_critere (critere_id, ordre).",
+        "DERIVE — IMMUABILITE : aucune ecriture sur une option dont la grille parente n'est plus en 'brouillon' (ADR-L5-03), meme trigger que etape_bareme. Sans elle, changer les points d'une option rendrait faux le score deja enregistre d'une evaluation passee.",
+        "AUCUNE FK vers le schema suivi."
+      ]
+    },
+    {
+      "entite": "pilotage.entree_pipeline",
+      "_source": "docs/schema-donnees.md lignes 554-559. RG-P03, RG-P04, RG-P05, EF-P3.4, EF-P3.6, EF-P5.3. TABLE CENTRALE DU LOT : c'est elle qui porte le gel de RG-P04.",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "eleve",
+      "_volume": "Une ligne par piste qualifiee, sur une core.piste deja a volume eleve, et jamais supprimee. Elle est lue a chaque affichage du pipeline, c'est-a-dire sur l'ecran le plus consulte de Pilocom.",
+      "attributs": ["id", "date_entree", "concurrence_a_entree", "probabilite_base", "plafond", "montant_estime", "motif_correction", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "piste_id", "reference": "core.piste" },
+        { "colonne": "ligne_offre_id", "reference": "pilotage.ligne_offre" },
+        { "colonne": "bareme_id", "reference": "pilotage.bareme_entree" },
+        { "colonne": "etape_bareme_id", "reference": "pilotage.etape_bareme" },
+        { "colonne": "auteur_id", "reference": "core.utilisateur" },
+        { "colonne": "corrige_par", "reference": "core.utilisateur" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "piste_id", "ligne_offre_id", "bareme_id", "etape_bareme_id", "auteur_id", "corrige_par", "created_by", "updated_by"],
+      "unicite": ["piste_id"],
+      "contraintes": [
+        "UNIQUE (piste_id) — schema ligne 555 et ligne 559 (« une seule entree par piste »). C'est aussi ce qui rend l'ecouteur de sortie et toute reprise IDEMPOTENTS, et ce qui fait du 409 de POST /pilotage/pistes/{id}/entree un refus de BASE et pas un controle applicatif : deux entrees concurrentes, une seule gagne, l'autre recoit 409 et JAMAIS un 500.",
+        "probabilite_base decimal(5,4) NOT NULL, plafond decimal(5,4) NOT NULL — VALEURS COPIEES de l'etape choisie et de la DERNIERE etape du barème, dans la colonne correspondant a concurrence_a_entree (docs/calculs.md lignes 30-32). CE SONT DES COPIES, PAS DES DERIVEES : c'est le premier pilier de RG-P04 (ADR-L5-02). Aucune lecture de barème n'intervient apres l'entree.",
+        "CHECK (probabilite_base BETWEEN 0.0001 AND 1.0000) et CHECK (plafond BETWEEN 0.0100 AND 0.9900). Bornes dissymetriques ASSUMEES : le plafond provient toujours d'une etape (donc de [0,01 ; 0,99], EF-P3.2), tandis que la base peut avoir ete CORRIGEE a la main par un responsable (EF-P3.6) et n'est plus tenue par le barème.",
+        "DERIVE — CHECK (probabilite_base <= plafond). RG-P08 suppose une progression CROISSANTE : avec une base superieure au plafond, la probabilite DECROIT quand le score monte, et personne ne le verrait avant d'avoir compare deux pistes. Le cas ne peut naitre que d'une correction EF-P3.6 : c'est exactement pour ce chemin-la que la contrainte existe.",
+        "concurrence_a_entree varchar(8) NOT NULL, CHECK (concurrence_a_entree IN ('oui','non','inconnu')) — schema ligne 556. COPIE de core.piste.concurrence AU MOMENT DE L'ENTREE, et c'est tout le sens du suffixe _a_entree : RG-P05 rend core.piste.concurrence modifiable a tout moment, et cette modification ne doit RIEN changer a la base (elle agit sur le SCORE, via un critere de la grille). Deux colonnes distinctes dans deux schemas distincts : le gel ne repose sur aucune discipline de developpeur.",
+        "montant_estime bigint NOT NULL, CHECK (montant_estime >= 0) — ENTIER FCFA (regle 6). EF-P5.3 : modifiable tant qu'aucune offre n'est emise. IL N'EST JAMAIS ECRASE PAR LE MONTANT D'UN DEVIS (ADR-L5-05) : docs/calculs.md § 2 fait de la valeur de piste une DERIVEE lue a la demande (devis actif, sinon montant estime), et le dupliquer ici violerait l'interdit « aucune colonne dupliquant une donnee core » (docs/schema-donnees.md ligne 724).",
+        "DERIVE — CHECK ((corrige_par IS NULL) = (motif_correction IS NULL)) et CHECK (motif_correction IS NULL OR btrim(motif_correction) <> ''). EF-P3.6 : la correction de la probabilite de base est reservee au responsable, AVEC MOTIF OBLIGATOIRE. Une correction sans motif est une valeur dont plus personne ne saura d'ou elle vient. motif_correction varchar(255).",
+        "DERIVE — TRIGGER D'IMMUABILITE trg_entree_pipeline_gel, BEFORE UPDATE (ADR-L5-02) : refuse toute modification de bareme_id, etape_bareme_id, concurrence_a_entree, plafond, date_entree et piste_id — SANS AUCUNE EXCEPTION ; refuse la modification de probabilite_base SAUF si corrige_par et motif_correction sont renseignes par le MEME UPDATE (unique derogation, EF-P3.6). Restent librement modifiables : ligne_offre_id (RG-P02, modifiable tant que la piste n'est pas close) et montant_estime (EF-P5.3). LE GEL EST DONC PAR COLONNE, PAS PAR LIGNE : c'est la lecture exacte de RG-P04, qui gele la probabilite de base et rien d'autre.",
+        "DERIVE — INDEX (filiale_id, ligne_offre_id) : axe d'agregation de la vue pipeline et de tout Pilocom (EF-P5.4, EF-P5.5). Sans lui, chaque total par ligne d'offre balaye la table.",
+        "AUCUNE SUPPRESSION PHYSIQUE. La sortie du pipeline (RG-P09) est un ETAT de la piste dans core, pas la disparition de son entree : l'historique doit rester lisible (EF-P5.8 conserve les pistes closes dans l'analyse historique).",
+        "AUCUNE FK vers le schema suivi, et aucune n'est concevable : ni vers suivi.spectre_piste, ni vers suivi.ligne_devis, ni vers suivi.article."
+      ]
+    },
+    {
+      "entite": "pilotage.evaluation",
+      "_source": "docs/schema-donnees.md lignes 561-563. EF-P4.4, EF-P4.9, EF-P4.3, RG-P07, RG-P20.",
+      "_nature_cloisonnement": "Commerciale — nommee explicitement dans ARCHI-L1-ADDENDUM (natures annoncees).",
+      "volume_attendu": "eleve",
+      "_volume": "Une evaluation par rendez-vous qualifie et au moins une tous les 30 jours par piste active (RG-P07), JAMAIS supprimee (RG-P20). C'est la table qui croit le plus vite apres probabilite_historique.",
+      "attributs": ["id", "date", "score", "commentaire", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "piste_id", "reference": "core.piste" },
+        { "colonne": "grille_id", "reference": "pilotage.grille_scoring" },
+        { "colonne": "activite_declenchante_id", "reference": "core.activite" },
+        { "colonne": "auteur_id", "reference": "core.utilisateur" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "piste_id", "grille_id", "activite_declenchante_id", "auteur_id", "created_by", "updated_by"],
+      "unicite": [],
+      "contraintes": [
+        "score smallint NOT NULL, CHECK (score BETWEEN 0 AND 100) — le score est une somme de points bornee a 100 par RG-P06. Le service refuse en 422 un score hors bornes AVANT la base (docs/tests.md § 1 : « score hors bornes -> exception ») ; le CHECK est le filet, pas le controle.",
+        "grille_id NOT NULL : L'EVALUATION EST ATTACHEE A LA VERSION DE GRILLE UTILISEE (EF-P4.3), pas a « la grille active ». C'est cette FK, combinee a l'immuabilite des versions activees (ADR-L5-03), qui rend une evaluation de 2026 encore interpretable trois versions plus tard : son score_min, ses criteres et ses points n'ont pas bouge.",
+        "date timestamptz NOT NULL — moment systeme de l'evaluation. DERIVE — INDEX (piste_id, date DESC) : « la derniere evaluation de la piste » est l'acces le plus frequent du module (docs/calculs.md § 1, ligne 18) et il est appele pour CHAQUE ligne de la vue pipeline. Sans index descendant, chaque ligne de pipeline trie les evaluations de sa piste.",
+        "activite_declenchante_id NULL — l'evaluation peut naitre d'un rendez-vous qualifie (EF-P4.5) ou d'une saisie spontanee. NULL signifie « spontanee », jamais « inconnue ».",
+        "AUCUNE SUPPRESSION PHYSIQUE, AUCUNE MODIFICATION : RG-P20 (« aucune evaluation n'est supprimable ») et regle 4 de CLAUDE.md. Une evaluation erronee se corrige par une NOUVELLE evaluation, qui devient la derniere. Consequence imposee : aucune route DELETE ni PATCH sur /pilotage/pistes/{id}/evaluations, aucun SoftDeletes, aucune methode delete/update dans la Policy, et AUCUNE FK ON DELETE CASCADE ou SET NULL vers core.piste ni core.activite.",
+        "AUCUNE FK vers le schema suivi. Le critere « acces au spectre de decision » entre ici par la valeur d'une option choisie, jamais par une reference a suivi.spectre_piste."
+      ]
+    },
+    {
+      "entite": "pilotage.detail_evaluation",
+      "_source": "docs/schema-donnees.md lignes 565-566. EF-P4.4 : une option retenue par critere, et les points correspondants.",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "eleve",
+      "_volume": "Autant de lignes que de criteres par evaluation (cinq a dix attendus), sur une table d'evaluations a volume eleve.",
+      "attributs": ["id", "points", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "evaluation_id", "reference": "pilotage.evaluation" },
+        { "colonne": "critere_id", "reference": "pilotage.critere_scoring" },
+        { "colonne": "option_id", "reference": "pilotage.option_critere" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "evaluation_id", "critere_id", "option_id", "created_by", "updated_by"],
+      "unicite": [],
+      "contraintes": [
+        "DERIVE — CREATE UNIQUE INDEX uq_detail_evaluation_critere ON pilotage.detail_evaluation (evaluation_id, critere_id). UNE SEULE OPTION PAR CRITERE (EF-P4.4). Deux lignes sur le meme critere font un score superieur a 100 sans qu'aucune erreur n'apparaisse — et un score superieur a 100 fait sortir RG-P08 de [base ; plafond]. Invariant de donnees, donc index unique, pas un controle de service.",
+        "points smallint NOT NULL, CHECK (points BETWEEN 0 AND 100) — COPIE des points de l'option au moment de l'evaluation. Redondant avec option_critere.points tant que la version de grille est immuable : la copie est un SECOND filet, et elle rend le detail lisible sans jointure sur trois tables. Un test verifie l'egalite copie / source a l'ecriture.",
+        "AUCUNE CONTRAINTE DE BASE ne verifie que critere_id et option_id appartiennent a la grille de l'evaluation, ni que option_id appartient a critere_id : ce sont des contraintes de CHEMIN, portees par Pilotage\\Services\\Evaluation et par un test bloquant. Nomme ici comme une regle SANS FILET EN BASE, pour qu'elle ne soit pas supposee acquise.",
+        "AUCUNE SUPPRESSION PHYSIQUE (RG-P20, le detail suit son evaluation). AUCUNE FK vers le schema suivi."
+      ]
+    },
+    {
+      "entite": "pilotage.probabilite_historique",
+      "_source": "docs/schema-donnees.md lignes 568-571. EF-P5.7 (« une ligne a chaque changement »), RG-P20. Table en AJOUT SEUL.",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "eleve",
+      "_volume": "LA TABLE LA PLUS VOLUMINEUSE DU MODULE : une ligne a chaque entree, chaque evaluation, chaque correction de base, chaque emission de devis, chaque acceptation et chaque sortie de pipeline, sur toutes les pistes, sans purge. Elle croit plus vite que les pistes elles-memes.",
+      "attributs": ["id", "date", "probabilite", "score", "valeur_piste", "ca_pondere", "declencheur", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "piste_id", "reference": "core.piste" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "piste_id", "created_by", "updated_by"],
+      "unicite": [],
+      "contraintes": [
+        "probabilite decimal(5,4) NOT NULL, CHECK (probabilite BETWEEN 0.0000 AND 1.0000) — les bornes 0 et 1 sont ATTEINTES ici, contrairement aux etapes de barème : RG-P09 impose 0 a une piste perdue ou abandonnee et 1 a une piste gagnee. decimal(5,4) stocke 1.0000 sans debordement (maximum 9.9999).",
+        "valeur_piste bigint NOT NULL et ca_pondere bigint NOT NULL, CHECK (>= 0) — ENTIERS FCFA (regle 6). ca_pondere = round(valeur_piste x probabilite) a l'unite FCFA (docs/calculs.md ligne 63), calcule en arithmetique ENTIERE (ADR-L5-01), jamais par un produit flottant.",
+        "score smallint NULL, CHECK (score IS NULL OR score BETWEEN 0 AND 100) — NULL quand la ligne ne provient pas d'une evaluation. NULL veut dire « pas de score a cet instant », jamais zero : un score zero est une evaluation catastrophique, une absence de score est une piste jamais evaluee. La distinction est la meme que celle de la couverture indisponible (ADR-L5-06).",
+        "declencheur varchar(40) NOT NULL, DERIVE — CHECK (declencheur IN ('entree_pipeline','evaluation','correction_base','devis_emis','devis_accepte','piste_perdue','piste_abandonnee')). Liste blanche pour la meme raison que source_preremplissage : une valeur libre rendrait l'historique inexploitable par filtre, et la faute de frappe invisible.",
+        "DERIVE — CREATE UNIQUE INDEX uq_probabilite_historique_evenement ON pilotage.probabilite_historique (piste_id, declencheur, date). C'EST LA CLE NATURELLE D'IDEMPOTENCE DES ECOUTEURS (ADR-L5-05) : la colonne date porte la DATE METIER TRANSPORTEE PAR L'EVENEMENT (emisLe, accepteLe, sortieLe, date de l'evaluation), JAMAIS now(). Un rejeu de file — tries = 5 — reproduit donc exactement la meme cle et n'ajoute aucune ligne. Sans cette cle, cinq tentatives d'un job en echec partiel produisent cinq lignes d'historique et un graphe d'evolution faux.",
+        "CONSEQUENCE ACCEPTEE de cette cle : au plus une ligne par piste, par declencheur et par instant transporte. Pour 'devis_emis' et 'devis_accepte', l'instant vient d'une colonne DATE de core.devis (date_emission, date_acceptation) : deux devis de la meme piste emis le MEME JOUR produisent une seule ligne, la derniere ecrasant la precedente. C'est la granularite reelle de la source ; une granularite plus fine serait une fausse precision.",
+        "DERIVE — INDEX (piste_id, date) : courbe d'evolution d'une piste (EF-P4.9, EF-P5.7). Couvert par le prefixe de l'index unique ci-dessus.",
+        "TABLE EN AJOUT SEUL : aucun UPDATE hors de l'upsert d'idempotence, aucun DELETE, aucune route DELETE, aucun SoftDeletes. Elle n'est JAMAIS une source de verite : la probabilite courante se recalcule (ADR-L5-08). Un ecart entre l'historique et le calcul est un defaut a instruire, jamais une valeur a preferer.",
+        "AUCUNE FK vers le schema suivi."
+      ]
+    },
+
+    {
+      "entite": "core.filiale",
+      "_rappel": "Definie par ARCHI-L1. RAPPELEE pour la resolution des cles etrangeres. L5 NE LA MODIFIE PAS : ni colonne, ni index, ni contrainte, ni migration.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "code", "nom", "actif"],
+      "cles_etrangeres": [],
+      "index": ["code"],
+      "unicite": ["code"],
+      "contraintes": ["Cible de filiale_id sur les ONZE tables de pilotage. Aucune migration de pilotage ne touche cette table."]
+    },
+    {
+      "entite": "core.utilisateur",
+      "_rappel": "Definie par ARCHI-L1. Cible de auteur_id, corrige_par, created_by, updated_by.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "nom", "email", "equipe_id", "filiale_id", "actif"],
+      "cles_etrangeres": [],
+      "index": ["filiale_id", "equipe_id"],
+      "unicite": ["email"],
+      "contraintes": ["Aucune colonne 'role' (EC-03) : les roles vivent dans spatie/laravel-permission. Le pseudo-code de docs/securite-droits.md ligne 42 est FAUX et ne doit pas etre recopie."]
+    },
+    {
+      "entite": "core.piste",
+      "_rappel": "Definie par ARCHI-L2. Cible de piste_id sur entree_pipeline, evaluation et probabilite_historique. pilotage la LIT (statut, concurrence) et n'y ECRIT JAMAIS.",
+      "volume_attendu": "eleve",
+      "attributs": ["id", "filiale_id", "tiers_id", "intitule", "statut", "concurrence", "porteur_id", "budget_alloue", "archive"],
+      "cles_etrangeres": [],
+      "index": ["filiale_id", "tiers_id", "porteur_id", "statut"],
+      "unicite": [],
+      "contraintes": [
+        "statut IN (qualification, en_cours, offre_emise, negociation, gagnee, perdue, abandonnee, veille) — lu par RG-P03 (entree au pipeline au passage 'en_cours'), RG-P09 (gagnee/perdue/abandonnee) et RG-P10 (veille).",
+        "concurrence IN (oui, non, inconnu) VIT DANS core et les deux modules la lisent (docs/schema-donnees.md ligne 228, RG-P05). pilotage en prend une COPIE a l'entree (entree_pipeline.concurrence_a_entree) et ne la modifie jamais.",
+        "budget_alloue N'EST JAMAIS UNE VALEUR DE PIPELINE (RG-P11, docs/calculs.md ligne 61). Nomme ici parce que c'est la confusion la plus naturelle a la lecture du schema.",
+        "AUCUNE COLONNE AJOUTEE A CETTE TABLE PAR UNE MIGRATION DE pilotage — en particulier aucune colonne 'probabilite', 'score' ou 'ligne_offre_id' : ce sont les trois denormalisations qu'un developpeur presse proposera, et les trois feraient de core un dependant de pilotage."
+      ]
+    },
+    {
+      "entite": "core.activite",
+      "_rappel": "Definie par ARCHI-L2. Cible de evaluation.activite_declenchante_id. Lue par RG-P12 (docs/calculs.md § 3).",
+      "volume_attendu": "eleve",
+      "attributs": ["id", "filiale_id", "piste_id", "tiers_id", "type_activite_id", "date_heure", "correctif_de_id"],
+      "cles_etrangeres": [],
+      "index": ["filiale_id", "piste_id", "tiers_id", "type_activite_id"],
+      "unicite": [],
+      "contraintes": ["piste_id est NULLABLE (prospection amont sans piste) : l'ecouteur EvaluerRdvQualifie DOIT traiter ce cas en ne faisant rien, sans lever."]
+    },
+    {
+      "entite": "core.type_activite",
+      "_rappel": "Referentiel de filiale defini par ARCHI-L1. LU par pilotage pour RG-P12 (compte_rdv), sans FK depuis pilotage.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "filiale_id", "libelle", "ordre", "compte_rdv", "actif"],
+      "cles_etrangeres": [],
+      "index": ["filiale_id"],
+      "unicite": [],
+      "contraintes": [
+        "compte_rdv bool : ce type compte comme rendez-vous qualifie (RG-P12). core TRANSPORTE type_activite_id dans l'evenement ActiviteEnregistree et NE RESOUT PAS la regle : c'est pilotage qui lit compte_rdv, sinon core porterait une regle de pilotage (ARCHI-L2).",
+        "EF-P3.7 (Should) prevoit la CREATION AUTOMATIQUE de types d'activite correspondant aux etapes d'avancement, marques compte_rdv. C'est une ECRITURE DE pilotage DANS UNE TABLE DE core : elle est INTERDITE en direct et n'est PAS realisee en L5 (voir ambiguites_moa_a_trancher)."
+      ]
+    },
+    {
+      "entite": "core.devis",
+      "_rappel": "Defini par ARCHI-L2. LU par pilotage pour RG-P11, RG-P13 et RG-P12, sans FK depuis pilotage — la valeur de piste est une DERIVEE, pas une copie.",
+      "volume_attendu": "eleve",
+      "attributs": ["id", "filiale_id", "piste_id", "version", "statut", "date_emission", "date_acceptation", "total_ht", "total_recurrent_mensuel_ht", "duree_engagement_mois", "devise"],
+      "cles_etrangeres": [],
+      "index": ["filiale_id", "piste_id", "statut"],
+      "unicite": [],
+      "contraintes": [
+        "« Devis actif » au sens de docs/calculs.md § 2 : statut IN ('emis','accepte'), version la plus haute. Lecture de pilotage, jamais une ecriture.",
+        "core.devis VIT DANS core et existe donc en installation « Pilocom seul » (EF-P1.6 : saisie simplifiee des offres). Ce sont les LIGNES de devis qui vivent dans suivi (L4) : pilotage lit les TOTAUX de l'en-tete, jamais les lignes.",
+        "total_ht et total_recurrent_mensuel_ht sont des bigint FCFA. duree_comptabilisation : parametre de filiale 'duree_comptabilisation_mois', defaut 12, lu par Core\\Contracts\\ResolveurParametreFiliale (RG-P13, EF-P5.9)."
+      ]
+    },
+    {
+      "entite": "core.categorie_solution",
+      "_rappel": "Referentiel de filiale defini par ARCHI-L1, de nature STRUCTURE. Cible de ligne_offre_categorie.categorie_solution_id.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "filiale_id", "libelle", "ordre", "actif"],
+      "cles_etrangeres": [],
+      "index": ["filiale_id"],
+      "unicite": [],
+      "contraintes": ["TABLE PIVOT ENTRE LES DEUX MODULES : suivi.solution_existante dit ce qui est INSTALLE, pilotage.ligne_offre_categorie dit ce qui est VENDU. Les deux pointent vers core, jamais l'un vers l'autre. C'est le seul rapprochement suivi/pilotage autorise, et il est indirect par construction."]
+    }
+  ],
+
+  "conventions": {
+    "_prolonge": "Les conventions d'ARCHI-L0, L1, L1-ADDENDUM, L2 et L3 restent en vigueur SANS EXCEPTION : espaces de noms Modules\\..., logique metier dans les Services et jamais dans les controleurs, toute entree par une FormRequest et toute sortie par une Resource, francais au singulier pour les tables et les colonnes, snake_case sans accent, identifiants du CDC (RG-P08, EF-P4.3) cites en commentaire au-dessus de toute methode qui implemente une regle, nommage des trois ensembles de filiales (filialesAutorisees / perimetreDeSupervision / perimetreCommercial) et interdiction du mot « perimetre » seul, ordre transaction -> commit -> publication d'evenement. Ce qui suit COMPLETE sur ce que L5 apporte de nouveau. En cas de contradiction avec ARCHI-L1-ADDENDUM sur l'autorisation, C'EST L'ADDENDUM QUI PRIME et ce contrat est a corriger.",
+
+    "nature_de_cloisonnement_des_onze_tables_de_L5": "LES ONZE SONT DE NATURE COMMERCIALE, sans exception, y compris les tables de PARAMETRAGE (ligne_offre, bareme_entree, grille_scoring et leurs filles). Ce n'est pas une evidence et c'est pour cela que c'est ecrit : ces trois-la ressemblent a des referentiels, donc a de la STRUCTURE au sens d'ARCHI-L1-ADDENDUM. La matrice du CDC Pilocom § 9 tranche : admin_groupe porte un TIRET sur les lignes d'offre, les barèmes et les grilles, alors qu'il a C L M sur le parametrage de filiale de core. Un barème est une regle commerciale, pas une donnee d'administration. Consequence voulue : leur Global Scope lit perimetreCommercial(), donc un compte admin_groupe SEUL obtient l'ensemble vide, donc zero ligne sur les onze. Chaque modele porte le trait Modules\\Core\\Models\\Concerns\\AppartientAFiliale ET DECLARE natureCloisonnement() DANS SA PROPRE CLASSE : le defaut ::Commerciale du trait est un filet, pas une dispense.",
+
+    "premiere_migration_du_schema_pilotage": "database/migrations/pilotage/2026_09_14_000400_create_schema_pilotage.php EXISTE DEJA (livree en L0, verifiee le 17/09/2026) : L5 ne la recree pas et ne la modifie pas — une migration appliquee ne se modifie jamais (regle 5 de CLAUDE.md). Les migrations de L5 se placent dans la PLAGE 000401-000599 et DANS CET ORDRE, impose par les dependances de cles etrangeres : ligne_offre -> ligne_offre_categorie -> bareme_entree -> etape_bareme -> grille_scoring -> critere_scoring -> option_critere -> entree_pipeline -> evaluation -> detail_evaluation -> probabilite_historique, puis les migrations de TRIGGERS, placees en fin de plage parce qu'elles supposent toutes les tables presentes. Laravel trie par NOM DE FICHIER toutes sources loadMigrationsFrom confondues (RGL0-03) : une migration de pilotage hors de sa plage casserait la resolution des FK vers core, c'est une erreur de revue, pas un detail. AUCUNE migration de pilotage ne fait Schema::table('core....') ni Schema::table('suivi....').",
+
+    "structure_des_services_de_L5": {
+      "regle": "Un service par OPERATION METIER ou par TRANSITION D'ETAT, jamais un service par entite — reprise sans changement de L2 et L3. Un « ScoringService » generique deviendrait le fourre-tout du module et depasserait les seuils de complexite au troisieme ajout.",
+      "services_imposes": [
+        "Pilotage\\Services\\CalculProbabilite — RG-P08, ADR-L5-01. NOM IMPOSE par docs/calculs.md § 1. Deux methodes : pourPiste(int): ?string et pourPistes(array): array (forme groupee, anti N+1), plus les deux conversions statiques enDixMilliemes(string): int et enDecimal(int): string, QUI N'EXISTENT QU'ICI. Ne publie rien, n'ecrit rien, ne decide rien : il calcule.",
+        "Pilotage\\Services\\ValeurPiste — RG-P11, RG-P13, ADR-L5-08. NOM IMPOSE par docs/calculs.md § 2. Lit le devis actif de core (statut emis|accepte, version la plus haute) ou, a defaut, entree_pipeline.montant_estime. Lit duree_comptabilisation_mois par Core\\Contracts\\ResolveurParametreFiliale, defaut 12. N'ECRIT JAMAIS montant_estime.",
+        "Pilotage\\Services\\DetecteurRdvQualifie — RG-P12. NOM IMPOSE par docs/calculs.md § 3. Fonction pure sur des donnees de core : type marque compte_rdv ET date posterieure a l'emission du PREMIER devis de la piste. Ne persiste rien.",
+        "Pilotage\\Services\\EntreeAuPipeline — RG-P03, RG-P04, RG-P05, EF-P3.4. Cree l'entree dans UNE transaction : refuse si la piste n'est pas au statut 'en_cours', copie probabilite_base depuis l'etape choisie et plafond depuis la DERNIERE etape du barème actif dans la colonne dictee par la concurrence de la piste, copie cette concurrence dans concurrence_a_entree, puis ecrit la premiere ligne d'historique (declencheur 'entree_pipeline'). C'est le SEUL endroit du module qui lit une probabilite dans etape_bareme.",
+        "Pilotage\\Services\\CorrectionProbabiliteBase — EF-P3.6. Unique chemin autorise a modifier entree_pipeline.probabilite_base : ecrit corrige_par et motif_correction dans le MEME UPDATE (seule derogation admise par le trigger de gel, ADR-L5-02) et ajoute une ligne d'historique 'correction_base'.",
+        "Pilotage\\Services\\VersionBareme et Pilotage\\Services\\VersionGrille — EF-P3.3, EF-P4.3, ADR-L5-03. Creation d'un brouillon par COPIE de la version active, et modification du seul brouillon.",
+        "Pilotage\\Services\\ActivationBareme — EF-P3.1, EF-P3.2. Verifie dans UNE transaction : croissance des probabilites par rang, bornes [0,0100 ; 0,9900], sans_concurrence >= avec_concurrence sur chaque etape, au moins deux etapes ; archive l'ancienne version active, active la nouvelle.",
+        "Pilotage\\Services\\ActivationGrille — RG-P06, EF-P4.1, EF-P4.2, ADR-L5-04. Verifie la somme des maxima = 100, CALCULE ET ECRIT score_min, refuse une grille degeneree ; archive puis active.",
+        "Pilotage\\Services\\Evaluation — EF-P4.4, EF-P4.9. Enregistre une evaluation contre la VERSION ACTIVE de la grille, verifie qu'il y a exactement une option par critere et que chaque option appartient bien a son critere et a la grille, copie les points, calcule le score, puis delegue l'historisation. N'AUTORISE NI MODIFICATION NI SUPPRESSION (RG-P20).",
+        "Pilotage\\Services\\PreremplissageCritere — RG-P06, EF-P4.7, ADR-L5-06. Injecte Core\\Contracts\\FournisseurCouvertureDecisionnelle — L'INTERFACE, jamais une implementation. Rend { valeur_proposee: ?option_id, source: 'couverture'|'indisponible' }. null ne devient jamais une option.",
+        "Pilotage\\Services\\HistoriqueProbabilite — EF-P5.7. SEUL ECRIVAIN de pilotage.probabilite_historique, de tout le projet. Upsert sur la cle naturelle (piste_id, declencheur, date). Aucun autre service, aucun ecouteur, aucun controleur n'y insere directement.",
+        "Pilotage\\Services\\PropositionLigneOffre — EF-P2.2, RG-P02. Propose la ligne d'offre d'apres les categories de solution visees par la piste (core.piste_categorie_solution x pilotage.ligne_offre_categorie). PROPOSE : le commercial tranche.",
+        "Pilotage\\Services\\VuePipeline — EF-P5.4, EF-P5.5. Compose la vue et ses totaux en un nombre CONSTANT de requetes, en appelant les formes groupees de CalculProbabilite et ValeurPiste. C'est le seul endroit du module ou un N+1 est reellement probable."
+      ],
+      "ecouteurs_imposes": "Modules\\Pilotage\\Listeners : OuvrirEntreePipeline, EvaluerRdvQualifie, MajValeurPiste, EnregistrerCaSigne, SortirDuPipeline (enregistre sur l'interface Modules\\Core\\Events\\Contracts\\SortieDePiste, un seul ecouteur pour PistePerdue et PisteAbandonnee), MajCritereSpectre. Forme commune imposee par ADR-L5-05 : ShouldQueue, connection 'redis', queue 'default', tries = 5, backoff [10, 60, 300, 900], sortie silencieuse si le module est inactif pour la filiale, aucun try/catch de confort, aucune ecriture hors de HistoriqueProbabilite.",
+      "interdiction": "Aucun appel a event() ni a Event::dispatch() dans app/Modules/Pilotage : pilotage n'emet AUCUN evenement (docs/architecture.md ligne 55), il expose des valeurs lues par le front. Aucune insertion directe dans probabilite_historique hors de HistoriqueProbabilite. Aucune lecture de probabilite dans etape_bareme hors de EntreeAuPipeline."
+    },
+
+    "ce_que_pilotage_n_a_pas_le_droit_d_ecrire": "REGLE 1 DE CLAUDE.md, declinee en CINQ interdits executables. (1) AUCUNE occurrence de la chaine 'Modules\\Suivi' dans app/Modules/Pilotage/ : ni use, ni nom pleinement qualifie, ni resolution dynamique de classe, ni chaine passee au conteneur. (2) AUCUNE FK, aucune jointure, aucune requete nommant le schema suivi — y compris dans une migration, un seeder, une factory ou un test de pilotage. (3) AUCUNE ECRITURE DIRECTE dans une table de core : pilotage LIT core par ses modeles et n'y ecrit pas. En particulier, EF-P3.7 (creation automatique de types d'activite, priorite Should) N'EST PAS REALISEE EN L5 — elle serait une ecriture de pilotage dans core.type_activite ; si elle est retenue, elle passera par un service de core, jamais par une migration ni un seeder de pilotage. (4) AUCUNE COLONNE AJOUTEE A UNE TABLE core PAR UNE MIGRATION DE pilotage — en particulier aucune colonne 'probabilite', 'score', 'ligne_offre_id' ou 'ca_pondere' sur core.piste : ce sont les denormalisations qu'un developpeur presse proposera, et chacune ferait de core un dependant de pilotage. (5) AUCUN FLOTTANT : ni type float ou double, ni cast Eloquent 'float'/'double'/'decimal:x', ni round(), ni floatval(), sur une probabilite ou un montant (ADR-L5-01).",
+
+    "ce_que_pilotage_a_le_droit_de_faire_et_qui_surprend": "QUATRE choses legales que la revue pourrait prendre pour des fautes, inscrites ici pour qu'elles ne soient pas « corrigees » : (a) pilotage LIT DIRECTEMENT core.devis, core.activite, core.type_activite et core.piste par leurs modeles Eloquent — ce n'est pas une violation de module, core est le proprietaire du dictionnaire et les deux modules le referencent (docs/architecture.md lignes 5-7) ; (b) TROIS ECOUTEURS SUR SIX N'ECRIVENT RIEN (ADR-L5-05) : ils ne sont pas du code mort, ils sont le point d'accroche des alertes de L6, et leur propriete testable en L5 est precisement de ne rien ecrire ; (c) pilotage.detail_evaluation COPIE les points de l'option alors que la version de grille est deja immuable : redondance volontaire, second filet et lisibilite sans triple jointure ; (d) pilotage n'emet AUCUN evenement, contrairement a suivi qui en emet un : ce n'est pas un oubli, c'est docs/architecture.md ligne 55.",
+
+    "gestion_erreurs": "Enveloppe { message, code } d'ARCHI-L1, inchangee. CODES METIER NOUVEAUX EN L5, a publier dans API-L5 et NON NEGOCIABLES par les developpeurs : 'entree_deja_ouverte' (409 — UNIQUE (piste_id), rendu y compris sur violation d'index en concurrence, JAMAIS un 500) ; 'piste_non_qualifiee' (409 — RG-P03, la piste n'est pas au statut en_cours) ; 'entree_figee' (409 — refus du trigger de gel, ADR-L5-02, a intercepter et traduire) ; 'aucun_bareme_actif' et 'aucune_grille_active' (409 — la filiale n'a pas active sa version ; on ne suppose pas un barème, comme ControleRemise ne suppose pas un seuil) ; 'version_figee' (409 — modification d'une version activee, ADR-L5-03) ; 'bareme_incoherent' (422 — croissance par rang ou sans/avec concurrence, EF-P3.2) ; 'somme_maxima_invalide' (422 — RG-P06, l'ecart est nomme dans le message) ; 'grille_degeneree' (422 — score_min > 99) ; 'score_hors_bornes' (422 — docs/tests.md § 1) ; 'option_hors_grille' (422 — l'option choisie n'appartient pas a son critere ou a la grille de l'evaluation) ; 'critere_non_renseigne' (422 — un critere sans option) ; 'ligne_offre_inactive' (422) ; 'offre_deja_emise' (409 — modification du montant estime apres emission, EF-P5.3) ; 'piste_close' (409 — changement de ligne d'offre sur une piste close, RG-P02). N'EXISTE PAS ET NE DOIT PAS ETRE CREE : 'module_inactif' — un module inactif rend 404 par le middleware module:pilotage, jamais un code metier (docs/securite-droits.md lignes 8-9) ; 'couverture_indisponible' — une couverture indisponible n'est PAS une erreur, c'est un etat normal rendu par { valeur_proposee: null } (ADR-L5-06).\n\nREGLE GENERALE REPRISE D'ARCHI-L3, TROISIEME OCCURRENCE DU MEME DEFAUT SUR CE PROJET : un champ rejete par une FormRequest — regle prohibited, required, valeur hors enum, type invalide — produit un 422 DE FORME, SANS CODE METIER. Le 409 est reserve aux refus rendus PAR UN SERVICE sur un objet dont l'etat courant interdit l'operation. Tout code publie doit etre adosse soit a une regle de FormRequest, soit a un jet d'exception identifiable dans un Service : un code d'erreur dont on ne peut nommer ni le fichier ni la ligne qui le produit n'entre pas dans API-L5. En particulier, la correction de base sans motif (EF-P3.6) est un 422 DE FORME — motif 'required' —, PAS un code metier.",
+
+    "strategie_tests": {
+      "_principe": "Tests contre PostgreSQL REEL, port 5433, comme en L1, L2 et L3. Une doublure ne prouve ni un index unique partiel, ni un trigger d'immuabilite, ni un Global Scope, ni un CHECK. Les six tables a contraintes de ce lot reposent sur des mecanismes que seul PostgreSQL execute.",
+      "test_des_valeurs_de_reference_RG_P08": "BLOQUANT ET INTOUCHABLE. Les six lignes de docs/tests.md § 1 sont figees telles quelles : (0,05 ; 0,90 ; 31 ; 31) -> 0,0500 ; (0,05 ; 0,90 ; 50 ; 31) -> 0,2841 ; (0,05 ; 0,90 ; 74 ; 31) -> 0,5797 ; (0,05 ; 0,90 ; 100 ; 31) -> 0,9000 ; (0,15 ; 0,95 ; 65 ; 31) -> 0,5442 ; (0,15 ; 0,90 ; 65 ; 31) -> 0,5196. Comparaison de CHAINES, jamais de nombres a virgule flottante, jamais avec une tolerance. Si le code ne les reproduit pas, c'est le code qui a tort. Plus : piste gagnee -> 1,0000 ; perdue ou abandonnee -> 0,0000 ; sans evaluation -> la base ; sans entree au pipeline -> null ; score hors 0..100 -> exception ; score < score_min -> la base (bornage bas) ; score_min = 100 -> le plafond, sans division par zero.",
+      "test_du_gel_RG_P04": "Cinq cas, tous contre PostgreSQL reel : (a) UPDATE direct de probabilite_base sans corrige_par -> REFUSE par le trigger ; (b) UPDATE de plafond, de bareme_id, d'etape_bareme_id, de concurrence_a_entree ou de date_entree -> REFUSE dans les cinq cas ; (c) correction EF-P3.6 avec corrige_par ET motif_correction dans le meme UPDATE -> ACCEPTEE ; (d) modification de core.piste.concurrence apres l'entree -> concurrence_a_entree et probabilite_base INCHANGEES, probabilite ajustee inchangee ; (e) creation d'une version n+1 du barème avec d'autres probabilites -> les entrees existantes rendent la MEME probabilite qu'avant.",
+      "test_du_versionnement": "(a) Une evaluation faite sous la grille v1 rend le meme score et le meme score_min apres activation de v2 ; (b) toute ecriture sur une grille ou un barème 'actif' ou 'archive', en-tete comme lignes filles, est REFUSEE par la base ; (c) deux activations concurrentes -> une seule version active, la seconde recoit 409 et JAMAIS un 500 ; (d) creation d'un brouillon par copie -> contenu identique, version incrementee, aucune ligne partagee avec la version source.",
+      "test_RG_P06": "(a) Activation refusee si la somme des maxima vaut 97 ou 103, avec l'ecart dans le message ; (b) score_min ECRIT a l'activation et egal a la somme des minima ; (c) grille dont la somme des minima vaut 100 -> refusee a l'activation ET refusee par le CHECK si l'on force le statut en base ; (d) un critere sans option ou a option unique -> refuse.",
+      "test_du_null_de_couverture": "TEST DE REJET DU LOT s'il manque. (a) FournisseurCouvertureDecisionnelle rend null -> la reponse porte valeur_proposee: null et source: 'indisponible', AUCUNE option n'est preselectionnee, et en particulier PAS l'option « Aucun » ; (b) couverture 0,0000 rendue reellement par suivi -> l'option « Aucun » EST proposee. Les deux cas doivent produire des reponses DIFFERENTES : c'est la seule preuve que null n'a pas ete confondu avec zero ; (c) critere de preremplissage ne portant pas exactement quatre options -> aucune proposition.",
+      "test_d_isolation_pilotage_suivi": "tests/Unit/Architecture/IsolationSuiviPilotageTest.php EXISTE DEJA (CA-06) et devient REEL DANS LES DEUX SENS en L5 : (a) zero occurrence de 'Modules\\Suivi' dans app/Modules/Pilotage/ ; (b) zero FK croisant les schemas suivi et pilotage, lue dans information_schema contre PostgreSQL reel ; (c) zero requete de pilotage nommant le schema suivi. Le premier fichier de L5 le rencontre.",
+      "test_pilocom_seul": "Migrer ['core','pilotage'] UNIQUEMENT, verifier que le schema suivi n'existe pas, puis derouler le parcours COMPLET entree au pipeline -> evaluation -> probabilite -> CA pondere, avec le repli CouvertureIndisponible actif. C'est le test qui protege le produit vendu seul, et c'est le seul qui detecte une liaison de conteneur posee en boot() plutot qu'en register().",
+      "test_des_ecouteurs": "Pour les six : (a) module pilotage inactif pour la filiale -> l'ecouteur ne fait RIEN et ne leve pas ; (b) rejeu trois fois du meme evenement -> UNE SEULE ligne d'historique (idempotence par cle naturelle) ; (c) un ecouteur qui echoue NE FAIT PAS ECHOUER l'action d'origine : la piste est bien qualifiee, le devis bien emis, et le job part en file ; (d) ActiviteEnregistree avec pisteId null -> aucune action, aucune exception ; (e) DevisAccepte -> la ligne d'historique porte la DATE D'ACCEPTATION transportee, pas la date du traitement, meme apres rejeu ; (f) OuvrirEntreePipeline, EvaluerRdvQualifie et MajCritereSpectre N'ECRIVENT AUCUNE LIGNE — propriete testee explicitement, pas supposee.",
+      "tests_repris_automatiquement": "Le test de monotonie, le test discriminant, le test de forme des Policies et le test du composeur decouvrent les Policies par REFLEXION : les six de L5 y entrent sans qu'une ligne soit ecrite. RESERVE : tant que BUG-L1-15 n'est pas clos, ce filet mesure une couverture, pas une garantie (ADR-L5-07).",
+      "tests_de_perimetre": "Pour chaque endpoint de liste et de detail de L5 : un commercial ne voit pas l'entree ni les evaluations d'une piste d'un autre commercial ; un responsable ne voit pas une autre equipe ; un dirigeant groupe ne voit pas une filiale hors perimetre (403, journalise) ; un admin groupe n'accede a AUCUNE donnee de pilotage, y compris les lignes d'offre et les barèmes ; X-Filiale-Id forge sur une filiale hors perimetre -> 403 ; le TOTAL d'une liste est calcule apres scope (CA-19bis).",
+      "assertQueryCount": "Sur GET /pilotage/pipeline a par_page = 1 puis 100 : au plus 12 requetes, EXACTEMENT 1 lecture de core.perimetre_supervision, et un nombre de requetes IDENTIQUE aux deux tailles de page — c'est ce dernier point qui prouve l'absence de N+1, pas le plafond de 12.",
+      "tests_de_regles_sans_filet_en_base": "Aucune contrainte de table ne porte : la somme des maxima de RG-P06 (ADR-L5-04) ; l'appartenance de critere_id et option_id a la grille de l'evaluation ; la croissance des probabilites par rang (EF-P3.2) ; le fait que le plafond copie vienne de la DERNIERE etape ; le fait que HistoriqueProbabilite soit le seul ecrivain de son historique. Leur test de service est leur SEUL filet, et il est bloquant."
+    },
+
+    "tracabilite": "Chaque methode qui implemente une regle cite son identifiant en commentaire au-dessus d'elle (RG-P08, RG-P04, EF-P4.3...). Chaque migration qui pose un trigger, un index partiel ou un CHECK derive cite l'ADR qui le decide. Toute decision prise faute d'information est notee dans docs/decisions.md avec sa date et validee ensuite par la maitrise d'ouvrage — ce contrat en recense cinq dans ambiguites_moa_a_trancher, et aucune n'a ete devinee."
+  },
+
+  "adr": [
+    {
+      "id": "ADR-L5-01",
+      "objet": "RG-P08 : quel type PHP transporte une probabilite, et quelle arithmetique produit les six valeurs de reference",
+      "contexte": "RG-P08 pose : probabilite = base + (plafond - base) x (score - score_min) / (100 - score_min). docs/calculs.md ligne 33 impose « calcul en pleine precision, stockage decimal(5,4), affichage a 0,1 % ». La regle 6 de CLAUDE.md interdit le flottant pour les montants ET les probabilites. docs/tests.md § 1 fixe SIX valeurs de reference qui sont un CONTRAT : 0,05/0,90/score 31/min 31 -> 0,0500 ; score 50 -> 0,2841 ; score 74 -> 0,5797 ; score 100 -> 0,9000 ; 0,15/0,95/score 65 -> 0,5442 ; 0,15/0,90/score 65 -> 0,5196. Ces valeurs ne sont jamais ajustees pour faire passer du code. L'enjeu n'est pas la probabilite elle-meme : c'est ca_pondere = valeur_piste x probabilite, un ENTIER FCFA lu par un directeur general, et somme sur des centaines de pistes. Une derive de representation cesse alors d'etre un detail de typage. Le point aveugle a nommer : la division (score - score_min) / (100 - score_min) n'a PAS de representation binaire exacte des que 100 - score_min n'est pas une puissance de deux — 19/69 dans l'exemple de reference. « Pleine precision » ne peut donc pas vouloir dire float.",
+      "option_a": {
+        "nom": "Arithmetique ENTIERE en dix-milliemes : probabilites manipulees en int 0..10000, arrondi au demi superieur par intdiv(2N + D, 2D)",
+        "avantages": [
+          "EXACTE PAR CONSTRUCTION : tous les termes sont entiers et bornes. base et plafond sont des decimal(5,4), donc exactement 4 decimales, donc des entiers apres multiplication par 10 000 ; score et score_min sont des smallint. La seule division est faite UNE FOIS, a la fin, sur des entiers, avec son arrondi",
+          "MESURE le 17/09/2026 (php rgp08.php, sortie reportee au rapport) : les SIX valeurs de reference sont reproduites, 0,0500 / 0,2841 / 0,5797 / 0,9000 / 0,5442 / 0,5196. Aucune n'a ete ajustee",
+          "MESURE le 17/09/2026 (php cmp.php) : sur 918 441 combinaisons (score_min 0..99, base et plafond balayes, score balaye), la variante FLOTTANTE diverge de l'entier dans 2 082 cas — 0,23 % —, toujours par defaut d'un dix-millieme. Sur une piste a 25 000 000 FCFA, un dix-millieme vaut 2 500 FCFA : le flottant n'est pas ecarte par principe, il est ecarte par une mesure",
+          "Le cas limite score_min = 100 se traite par un test d'entier avant la division : aucune division par zero possible, quelle que soit la grille",
+          "AUCUNE DEPENDANCE : ni package, ni extension. Compatible PHP 8.3 (contrainte composer.json), donc independant du fait que le poste porte 8.5",
+          "Meme grammaire que les montants FCFA, deja entiers : un seul modele mental pour les deux grandeurs sensibles du produit"
+        ],
+        "inconvenients": [
+          "DEUX REPRESENTATIONS COEXISTENT : int en dix-milliemes a l'interieur du calcul, chaine decimale a 4 decimales aux frontieres (base, JSON, evenements). Toute conversion est un endroit ou se tromper, et il y en a deux",
+          "Le code est moins litteral que la formule du cahier des charges : intdiv(2N + D, 2D) ne se lit pas comme « base + (plafond - base) x progression ». Un commentaire citant RG-P08 au-dessus de la methode devient obligatoire, pas decoratif",
+          "Ne genera lise pas : le jour ou une grandeur aura besoin de plus de 4 decimales, il faudra revenir sur le facteur d'echelle"
+        ]
+      },
+      "option_b": {
+        "nom": "bcmath : chaines decimales de bout en bout, scale fixe, arrondi par bcadd('0.00005', scale 4)",
+        "avantages": [
+          "UNE SEULE REPRESENTATION du debut a la fin : la chaine decimale, identique a ce que PostgreSQL rend pour un decimal(5,4) et a ce que ARCHI-L3 a deja retenu pour la couverture (ADR-L3-02). Zero conversion",
+          "Le code reste litteral : bcadd, bcsub, bcmul, bcdiv se lisent dans l'ordre de la formule",
+          "MESURE : l'extension bcmath est presente sur le poste (php -r, 17/09/2026). Aucune installation a demander",
+          "Se generalise a n'importe quelle precision sans changer de modele"
+        ],
+        "inconvenients": [
+          "L'ARRONDI N'EST PAS FOURNI sous la contrainte du projet : bcround existe depuis PHP 8.4 et composer.json contraint ^8.3. Il faut donc ecrire l'arrondi a la main (bcadd de 0,00005 puis troncature), c'est-a-dire reecrire en chaines exactement ce que l'option A fait en entiers — avec un piege en plus, bcdiv TRONQUE au lieu d'arrondir, et une scale intermediaire mal choisie fausse le quatrieme chiffre sans qu'aucun test evident ne tombe",
+          "La scale intermediaire est un parametre a choisir, donc a justifier, donc a defendre en revue : c'est une decision de plus, invisible et consequente",
+          "Une dependance a une extension PHP pour une arithmetique que des entiers bornes a 10^6 traitent exactement : on paie une brique pour un probleme qu'on n'a pas",
+          "bcmath silencieux sur les entrees invalides : bcadd('abc','1') rend '1' sans lever. Un flottant egare dans une chaine ne produit aucune erreur, seulement un resultat faux"
+        ]
+      },
+      "decision": "OPTION A. LE TYPE PHP QUI TRANSPORTE UNE PROBABILITE EST, SELON L'ENDROIT ET SANS AMBIGUITE : (1) DANS LE CALCUL, `int`, en DIX-MILLIEMES, valeur dans 0..10000 — jamais expose hors de Pilotage\\Services\\CalculProbabilite ; (2) AUX FRONTIERES — valeur de retour des services, JSON de l'API, charge d'evenement, attribut Eloquent —, `string` a QUATRE DECIMALES ('0.5797'), jamais autre chose ; (3) EN BASE, `decimal(5,4)`. LE TYPE `float`, LE TYPE `double`, LA FONCTION round() ET LE CAST ELOQUENT 'float'/'double'/'decimal:4' SONT INTERDITS SUR TOUTE PROBABILITE ET TOUT MONTANT DE pilotage — le cast Eloquent impose est 'string', qui est un non-changement sur ce que PDO rend deja pour un numeric PostgreSQL. ALGORITHME IMPOSE, reproduit tel quel : si score hors 0..100 -> exception metier 'score_hors_bornes' (422) ; D = 100 - score_min ; si D <= 0 -> rendre le plafond (grille degeneree, ADR-L5-04) ; si score <= score_min -> rendre la base (bornage bas de docs/calculs.md ligne 24) ; sinon N = base_e4 x D + (plafond_e4 - base_e4) x (score - score_min), rendre intdiv(2N + D, 2D). CONVERSIONS : une seule implementation dans tout le module, deux methodes statiques publiques de CalculProbabilite — enDixMilliemes(string): int, qui parse par expression reguliere ^\\d\\.\\d{4}$ et n'appelle JAMAIS floatval, et enDecimal(int): string, qui formate par sprintf('%d.%04d'). ca_pondere = intdiv(valeur_piste x probabilite_e4 + 5000, 10000), entier FCFA, arrondi au demi superieur, sans flottant intermediaire. AFFICHAGE A 0,1 % : c'est une affaire de CLIENT. Le serveur expose '0.5797' ; il n'expose jamais 57,9 — un second arrondi cote serveur creerait une seconde verite.",
+      "justification_besoin": "Regle 6 de CLAUDE.md (« jamais de float », exigence de conformite et d'exactitude financiere) et docs/tests.md § 1, dont les six valeurs sont opposables. La mesure du 17/09/2026 tranche entre les options : l'option A reproduit les six valeurs et l'arithmetique flottante diverge dans 2 082 cas sur 918 441, soit, a 25 000 000 FCFA la piste, 2 500 FCFA d'ecart par piste concernee. Entre A et B, qui sont toutes deux exactes, l'exigence qui departage est la MOINDRE COMPLEXITE : B impose d'ecrire son propre arrondi faute de bcround sous PHP 8.3, c'est-a-dire de faire en chaines le travail que A fait en entiers, plus une dependance et un parametre de scale a defendre.",
+      "consequences_acceptees": "(1) Deux representations coexistent et les conversions sont un point de vigilance permanent : elles vivent a UN SEUL endroit, et un seuil a occurrence unique le verifie par commande. (2) Le code de RG-P08 ne se lit pas comme sa formule : la citation de RG-P08 en commentaire au-dessus de la methode devient une obligation de revue. (3) Les six valeurs de reference deviennent un test BLOQUANT : si un jour le calcul change, c'est le cahier des charges qui devra changer d'abord, jamais le test. (4) Le facteur d'echelle 10^4 est fige par decimal(5,4) : passer a 5 decimales serait une migration ET une reprise du service, cout accepte parce qu'aucune exigence ne demande cette precision. (5) La couverture decisionnelle recue de suivi arrive en CHAINE a 4 decimales (ADR-L3-02) et entre dans le meme tuyau de conversion : une seule grammaire pour les deux modules."
+    },
+    {
+      "id": "ADR-L5-02",
+      "objet": "RG-P04 : ce qui garantit le gel de la probabilite de base — le schema, pas la discipline du developpeur",
+      "contexte": "RG-P04 : « La probabilite de base est attribuee une seule fois, a l'entree au pipeline, par la version du barème alors en vigueur. Elle est figee : ni un changement d'etape, ni une evolution du barème, ni une modification de l'indicateur de concurrence ne la recalculent. » docs/calculs.md ligne 32 ajoute : « Aucune valeur du barème n'est relue apres l'entree. » LE MODE D'ECHEC EST MUET. Une base recalculee ne leve aucune exception, ne casse aucun test de parcours et n'apparait sur aucun ecran d'erreur : elle produit une probabilite differente de celle d'hier sur la meme piste, donc un CA pondere different, donc une prevision qui bouge sans qu'aucune donnee commerciale n'ait change. Personne ne s'en apercoit avant la premiere evolution de barème, c'est-a-dire apres la mise en production. TROIS CHEMINS mènent au defaut, et ils ne se ressemblent pas : (a) un service qui, au lieu de lire entree_pipeline.probabilite_base, refait la jointure vers etape_bareme ; (b) une modification d'une etape d'un barème deja utilise, qui change la valeur sous les entrees existantes ; (c) une modification de core.piste.concurrence (RG-P05 la rend modifiable a tout moment) qui rebasculerait la colonne du barème. Une regle de revue de code ne couvre que (a).",
+      "option_a": {
+        "nom": "Gel par le SCHEMA : copie de valeurs + immuabilite des versions activees + trigger d'immuabilite colonne par colonne sur entree_pipeline",
+        "avantages": [
+          "COUVRE LES TROIS CHEMINS, y compris ceux qu'aucune revue ne voit : (a) est neutralise parce que la valeur est une COLONNE COPIEE et non une derivee — meme une relecture du barème rendrait la meme valeur, puisque (b) est interdit par l'immuabilite de la version activee ; (c) est neutralise parce que concurrence_a_entree est une COLONNE DISTINCTE dans un autre schema que core.piste.concurrence",
+          "Le gel tient face a du code qui n'existe pas encore : L6 (cascade), L7 (consolidation) et toute commande artisan ecrite dans trois ans rencontrent la meme base",
+          "GEL PAR COLONNE, donc exact : bareme_id, etape_bareme_id, concurrence_a_entree, plafond, date_entree et piste_id sont immuables sans exception ; ligne_offre_id reste modifiable (RG-P02 l'exige tant que la piste n'est pas close) et montant_estime aussi (EF-P5.3). RG-P04 gele la probabilite de base, pas la ligne",
+          "L'unique derogation de RG-P04 — la correction motivee d'EF-P3.6 — est exprimee DANS le trigger : probabilite_base ne change que si corrige_par et motif_correction sont renseignes par le meme UPDATE. Une correction sans motif devient impossible, pas seulement deconseillee",
+          "Verifiable par commande contre PostgreSQL reel : le trigger existe, il refuse, et un test le prouve en tentant l'UPDATE interdit"
+        ],
+        "inconvenients": [
+          "UN TRIGGER PL/pgSQL EST DU CODE QUI NE VIT PAS DANS app/ : il echappe a Larastan, a Pint, a phpmd et a la lecture d'un developpeur PHP. C'est un endroit ou une regle se cache. Il doit etre commente dans sa migration et cite dans le modele Eloquent",
+          "Un message d'erreur de trigger n'est pas un message metier : le service doit intercepter l'erreur PostgreSQL et la traduire, sinon l'utilisateur recoit un 500 la ou il attendait un refus explique",
+          "Les tests deviennent dependants de PostgreSQL : aucun SQLite en memoire, aucune doublure. C'est deja la regle du projet depuis L1, mais L5 la rend indispensable, pas seulement souhaitable",
+          "Trois mecanismes a comprendre au lieu d'un : copie, immuabilite de version, trigger. Un developpeur qui n'en connait que deux croira le gel plus faible qu'il n'est"
+        ]
+      },
+      "option_b": {
+        "nom": "Gel par le CODE : colonnes copiees, aucun trigger, interdiction de relecture portee par la revue et par des tests de service",
+        "avantages": [
+          "Rien a apprendre hors de PHP : tout le comportement se lit dans les Services, avec des messages metier naturels",
+          "Les erreurs sont des exceptions metier des le depart, aucune traduction d'erreur PostgreSQL",
+          "Migration plus simple, pas de PL/pgSQL a maintenir ni a rejouer en cas de restauration partielle"
+        ],
+        "inconvenients": [
+          "NE COUVRE QUE LE CHEMIN (a), et seulement tant que tout le monde passe par les Services. Une commande artisan de reprise, un seeder, une correction manuelle en console tinker ou une migration de donnees ecrivent en base sans passer par eux — et c'est precisement dans ces situations-la, sous pression, qu'on touche a une valeur figee",
+          "Le chemin (b) reste entierement ouvert : rien n'empeche de corriger une etape d'un barème deja utilise, ce qui change la valeur SOUS les entrees existantes si un service la relit un jour",
+          "L'exigence de RG-P04 devient une propriete de l'equipe, pas du systeme : elle survit tant que les auteurs sont la. Or c'est exactement la definition d'une regle qu'on retrouvera violee",
+          "Ne rend pas EF-P3.6 verifiable : rien n'empeche une correction de base sans motif, et le CHECK seul ne dit pas QUAND la colonne a le droit de changer"
+        ]
+      },
+      "decision": "OPTION A, en TROIS PILIERS NOMMES, tous les trois dans le schema. PILIER 1 — COPIE : entree_pipeline.probabilite_base et entree_pipeline.plafond sont des colonnes decimal(5,4) NOT NULL, ECRITES UNE FOIS a l'entree a partir de l'etape choisie et de la DERNIERE etape du barème, dans la colonne dictee par concurrence_a_entree. Ce ne sont jamais des derivees : aucun service, aucune vue, aucun rapport ne rejoint etape_bareme pour obtenir une probabilite de base. PILIER 2 — IMMUABILITE DE LA VERSION UTILISEE : une version de bareme_entree passee en 'actif' ou 'archive' n'est plus modifiable, et ses etape_bareme non plus (ADR-L5-03, triggers BEFORE UPDATE/DELETE). Une relecture accidentelle du barème rendrait donc la MEME valeur que la copie : le chemin (b) est ferme meme si le chemin (a) etait rouvert. PILIER 3 — TRIGGER D'IMMUABILITE trg_entree_pipeline_gel, BEFORE UPDATE sur pilotage.entree_pipeline : refuse toute modification de piste_id, bareme_id, etape_bareme_id, concurrence_a_entree, plafond et date_entree, SANS EXCEPTION ; refuse la modification de probabilite_base SAUF lorsque corrige_par IS NOT NULL ET motif_correction renseigne dans le MEME UPDATE — unique derogation, celle d'EF-P3.6, qui est un acte humain motive et trace, pas un recalcul. S'AJOUTE, ET N'EST PAS UN PILIER MAIS UNE PROPRIETE DU MODELE : concurrence_a_entree est une COLONNE COPIEE de core.piste.concurrence, dans un autre schema ; RG-P05 peut donc faire varier la concurrence de la piste autant qu'on veut, elle n'atteint jamais la base — elle agit sur le SCORE par un critere de grille, ce qui est exactement ce que RG-P05 decrit. TRADUCTION D'ERREUR IMPOSEE au dev-backend : toute violation de ce trigger est rendue au client en 409 code 'entree_figee', jamais en 500.",
+      "justification_besoin": "RG-P04 et docs/calculs.md ligne 32, plus l'exigence non fonctionnelle de FIABILITE DES CHIFFRES : le CA pondere est la sortie du produit Pilocom, et le mode d'echec est silencieux. Une regle dont la violation ne produit aucun signal ne peut pas etre confiee a une revue de code — c'est le critere qui departage les deux options, et il est le meme que celui qui a fait poser un index unique partiel sur RG-27 en L3 plutot qu'un controle de service.",
+      "consequences_acceptees": "(1) Du comportement vit en PL/pgSQL, hors de portee de Larastan et de Pint : chaque trigger est commente dans sa migration, cite dans la docblock du modele Eloquent concerne, et couvert par un test qui tente l'UPDATE interdit et attend un refus. (2) La suite de tests exige PostgreSQL reel — deja le cas depuis L1. (3) Corriger une etape de barème mal saisie apres activation coute une NOUVELLE VERSION, pas un UPDATE : c'est plus lourd pour un parametreur qui s'est trompe, et c'est le prix du fait qu'une entree de 2026 reste interpretable en 2029. (4) Le gel etant par colonne, un developpeur peut croire la ligne entiere figee : la liste des colonnes modifiables (ligne_offre_id, montant_estime) est ecrite dans conventions et dans la migration. (5) Une correction EF-P3.6 est possible, donc probabilite_base n'est pas strictement immuable : elle est immuable SAUF acte motive et trace — c'est ce que RG-P04 dit, lu avec EF-P3.6, et non un affaiblissement."
+    },
+    {
+      "id": "ADR-L5-03",
+      "objet": "Versionnement des barèmes d'entree et des grilles de scoring (EF-P3.3, EF-P4.3) : nouvelle ligne-version ou historisation par audit",
+      "contexte": "EF-P3.3 : « Versionner le barème : les pistes deja entrees conservent la probabilite de base issue de la version en vigueur a leur entree. » EF-P4.3 : « Versionner la grille : les evaluations passees restent attachees a la version utilisee ; la nouvelle version s'applique a la prochaine evaluation. » RG-P20 impose par ailleurs l'historisation de toute creation ou modification d'un barème, d'une grille ou d'une evaluation. Le schema porte deja la reponse dans ses colonnes — bareme_entree.version, grille_scoring.version, statut(brouillon|actif|archive), date_effet — mais il ne dit pas ce qu'est une version : une LIGNE, ou un ETAT PASSE reconstituable. La difference se paie au moment ou un directeur ouvre une evaluation d'il y a deux ans et demande pourquoi le score valait 62. Enjeu supplementaire et propre a ce lot : grille_scoring.score_min est le DENOMINATEUR de RG-P08. Si une grille deja utilisee pouvait changer, score_min changerait, et toutes les probabilites recalculees a partir d'evaluations anciennes deviendraient fausses — sans qu'aucune donnee d'evaluation n'ait bouge.",
+      "option_a": {
+        "nom": "Une version = une LIGNE d'en-tete avec ses lignes filles, activee une a la fois, immuable des l'activation ; les faits referencent la version (bareme_id, grille_id)",
+        "avantages": [
+          "Une evaluation de 2026 reste LISIBLE telle quelle : sa FK grille_id pointe une ligne qui n'a pas bouge, avec ses criteres, ses options, ses points et son score_min d'origine. Aucune reconstitution, aucune lecture d'audit, aucune supposition",
+          "L'integrite est portee par des FK ordinaires : entree_pipeline.bareme_id et evaluation.grille_id ne peuvent pas pointer vers rien",
+          "« La version en vigueur » de RG-P04 devient une notion verifiable : index unique partiel sur (filiale_id) WHERE statut = 'actif'. Deux activations concurrentes ne peuvent pas produire deux versions actives",
+          "Le brouillon devient un etat de travail legitime : on construit une grille incomplete sans violer RG-P06, et c'est l'ACTIVATION qui verifie l'invariant (ADR-L5-04)",
+          "Combine a l'immuabilite, c'est le second pilier du gel de RG-P04 (ADR-L5-02) : la valeur copiee et sa source ne peuvent plus diverger"
+        ],
+        "inconvenients": [
+          "DUPLICATION ASSUMEE DES DONNEES : creer une version n+1 recopie tous les criteres et toutes les options. Modifier un libelle mal orthographie coute une version entiere, et l'ancienne reste en base pour toujours",
+          "Le parametreur doit comprendre le cycle brouillon -> actif -> archive. Ce n'est pas gratuit a l'usage : c'est plus lourd qu'un formulaire qu'on enregistre",
+          "Les ecrans de parametrage doivent distinguer « la version active » de « la version que je suis en train d'editer » : une source de confusion cote interface, a la charge du front",
+          "Les tables de versions ne se purgent jamais : volume faible ici, mais le principe est une croissance sans fin"
+        ]
+      },
+      "option_b": {
+        "nom": "Une seule ligne par filiale, modifiable, avec historisation des valeurs avant/apres dans core.journal_audit (RG-P20) et resolution « a la date »",
+        "avantages": [
+          "Modele plus simple a l'ecran : un barème, une grille, on edite et on enregistre",
+          "Aucune duplication : une correction de libelle reste une correction",
+          "RG-P20 est de toute facon satisfait par l'observer d'audit deja en place (docs/securite-droits.md ligne 135), qui journalise avant/apres en jsonb"
+        ],
+        "inconvenients": [
+          "RECONSTITUER un etat passe a partir d'un journal d'audit est une operation de forensique, pas une lecture applicative : le score_min d'une evaluation de 2026 devrait etre RECALCULE en rejouant les deltas. Aucune FK ne garantit que c'est possible, et rien ne casse si ca ne l'est plus",
+          "EF-P4.3 exige que les evaluations passees restent ATTACHEES a la version utilisee : attachees, pas reconstituables. L'option ne repond pas a l'exigence telle qu'elle est ecrite",
+          "Le denominateur de RG-P08 devient mobile : modifier une option de grille change score_min, donc change retroactivement toute probabilite recalculee. Defaut silencieux, exactement celui qu'ADR-L5-02 s'emploie a fermer",
+          "core.journal_audit est une table de core : en faire la SOURCE d'une valeur metier de pilotage ferait dependre un calcul de Pilocom d'un mecanisme transverse dont la retention n'est pas garantie",
+          "Supprimer un critere devenu inutile casserait les detail_evaluation existants ou imposerait une suppression en cascade — c'est-a-dire une perte de faits commerciaux, interdite par RG-P20"
+        ]
+      },
+      "decision": "OPTION A. UNE VERSION EST UNE LIGNE. Regles imposees, identiques pour bareme_entree et grille_scoring : (1) version smallint >= 1, UNIQUE (filiale_id, version) ; (2) statut IN ('brouillon','actif','archive'), au plus UNE version 'actif' par filiale, garantie par un index unique partiel — pas par un controle de service ; (3) l'activation est une TRANSACTION unique qui verifie les invariants du contenu (croissance par rang et bornes EF-P3.2 pour le barème ; somme des maxima = 100 et calcul de score_min pour la grille, ADR-L5-04), passe l'ancienne version 'actif' en 'archive', pose date_effet et bascule la nouvelle en 'actif' ; (4) DES L'ACTIVATION, L'EN-TETE ET SES LIGNES FILLES SONT IMMUABLES : triggers BEFORE UPDATE/DELETE sur bareme_entree, etape_bareme, grille_scoring, critere_scoring et option_critere, refusant toute ecriture des lors que le statut de l'en-tete n'est plus 'brouillon' — a la seule exception de la transition 'actif' -> 'archive' de l'en-tete, et de updated_at/updated_by ; (5) creer une version n+1 COPIE le contenu de la version active dans un nouveau brouillon : c'est l'operation offerte au parametreur, il ne repart pas d'une page blanche ; (6) LES FAITS REFERENCENT LA VERSION, jamais « la version active » : entree_pipeline.bareme_id et etape_bareme_id (RG-P04), evaluation.grille_id (EF-P4.3), detail_evaluation.critere_id et option_id. (7) DATE_EFFET EST LA DATE D'ACTIVATION, PASSEE OU DU JOUR : l'activation differee (« cette grille prendra effet au 1er janvier ») N'EST PAS IMPLEMENTEE en L5 — aucune exigence ne la demande, et la supporter exigerait de resoudre « la version en vigueur » par une comparaison de dates plutot que par un index unique, donc de perdre la garantie (2). Si la MOA la veut, c'est une decision a prendre AVANT L6 (voir ambiguites_moa_a_trancher).",
+      "justification_besoin": "EF-P3.3 et EF-P4.3, qui sont toutes deux Must, et RG-P04. L'exigence non fonctionnelle qui departage est l'AUDITABILITE DES CHIFFRES A TROIS ANS : une evaluation doit rester interpretable avec la grille qui l'a produite, sans reconstitution. L'option B ne repond pas a EF-P4.3 telle qu'elle est ecrite (« restent attachees ») et rend mobile le denominateur de RG-P08, ce qui reintroduit par la grille le defaut que RG-P04 interdit par le barème.",
+      "consequences_acceptees": "(1) Duplication assumee du contenu a chaque version, et croissance sans purge : le volume est faible (quelques versions par filiale), le cout est connu et accepte. (2) Corriger une faute de frappe dans un libelle active coute une version : c'est lourd, c'est voulu, et le parametreur dispose de la copie pour ne pas resaisir. (3) Le front doit distinguer version active et brouillon en cours : charge portee par API-L5 et par l'ux, signalee ici. (4) L'activation differee n'existe pas en L5 ; si elle arrive, l'index unique partiel devra ceder la place a une contrainte d'exclusion sur des intervalles de dates — migration et reprise, cout nomme d'avance. (5) Les triggers d'immuabilite sont du PL/pgSQL, avec les memes consequences que celles acceptees en ADR-L5-02."
+    },
+    {
+      "id": "ADR-L5-04",
+      "objet": "RG-P06 : ou vit l'invariant « somme des options maximales = exactement 100, somme des minimales = score_min » — contrainte de base ou controle de service",
+      "contexte": "RG-P06 : « La somme des options maximales de la grille de scoring vaut exactement 100 points ; la somme des options minimales definit le score minimal, utilise comme plancher de progression. » EF-P4.1 et EF-P4.2 la reprennent comme Must. L'invariant porte sur un AGREGAT A TROIS NIVEAUX — grille_scoring, ses critere_scoring, leurs option_critere — et il n'est vrai que sur une grille COMPLETE. Aucun CHECK de table ne peut l'exprimer : un CHECK ne voit que sa propre ligne. Et il ne peut pas etre vrai en permanence : au moment ou le parametreur ajoute son premier critere, la somme des maxima vaut 30, pas 100. Un invariant qui doit etre faux pendant la construction et vrai a la fin n'est pas une contrainte de ligne, c'est une condition de TRANSITION D'ETAT. Deuxieme enjeu, moins visible : la somme des minima produit score_min, qui est le DENOMINATEUR de RG-P08. Une grille ou cette somme vaudrait 100 rendrait 100 - score_min = 0.",
+      "option_a": {
+        "nom": "Contrainte de SERVICE a l'activation, adossee a l'immuabilite de la version activee, plus un CHECK de base sur le seul score_min",
+        "avantages": [
+          "Exprime l'invariant AU MOMENT OU IL EST VRAI : la transition 'brouillon' -> 'actif'. La grille en construction reste librement incomplete, ce qui est le comportement attendu d'un ecran de parametrage",
+          "LE FILET QUI REND LA VERIFICATION DURABLE N'EST PAS LE SERVICE, C'EST LE SCHEMA : une fois la version activee, criteres et options deviennent immuables (ADR-L5-03). L'invariant est verifie une fois et ne peut plus etre casse ensuite — c'est ce qui distingue cette option d'un simple controle applicatif",
+          "Message metier immediat et utilisable : « somme des maxima = 97, il manque 3 points », avec le detail par critere. Un trigger dirait « contrainte violee »",
+          "Le cas degenere reste tenu EN BASE, la ou il est dangereux : CHECK (statut <> 'actif' OR score_min BETWEEN 0 AND 99) sur grille_scoring. La division par zero de RG-P08 est ainsi impossible pour toute grille activee, meme si le service etait contourne",
+          "Aucun PL/pgSQL d'agregat a maintenir : le seul code SQL ajoute est le trigger d'immuabilite, deja decide par ADR-L5-03 pour une autre raison"
+        ],
+        "inconvenients": [
+          "UNE ECRITURE HORS SERVICE PEUT PRODUIRE UNE GRILLE ACTIVE INCOHERENTE : un seeder, une commande de reprise ou un INSERT manuel qui poserait statut = 'actif' sans passer par ActivationGrille echapperait au controle — sauf sur score_min, tenu par le CHECK. La somme des maxima, elle, ne serait verifiee par rien",
+          "L'invariant est ecrit en PHP : il est donc invisible pour qui lit le schema, et un developpeur pourrait croire que RG-P06 est garantie par la base",
+          "Le test du service est le SEUL filet de la somme des maxima : il est donc bloquant, et son absence ne se verrait pas"
+        ]
+      },
+      "option_b": {
+        "nom": "CONSTRAINT TRIGGER DEFERRABLE INITIALLY DEFERRED sur critere_scoring et option_critere, verifiant l'agregat au COMMIT de la transaction",
+        "avantages": [
+          "L'invariant devient une propriete de la BASE : aucune ecriture, d'ou qu'elle vienne, ne peut laisser une grille active dont la somme des maxima n'est pas 100",
+          "La verification differee au commit resout naturellement le probleme de la construction intermediaire : dans UNE transaction, on peut passer par des etats incoherents",
+          "Se lit dans le schema : un DBA voit la regle sans lire le code PHP"
+        ],
+        "inconvenients": [
+          "NE RESOUT PAS LE VRAI PROBLEME : un parametreur ne construit pas une grille dans une seule transaction. Il ajoute un critere aujourd'hui, deux options demain, et ferme son navigateur entre les deux. Le differe couvre la transaction, pas la session de travail — il faudrait donc le conditionner au statut 'actif', c'est-a-dire reecrire en PL/pgSQL la logique de transition que le service porte deja",
+          "Un trigger d'agregat s'execute A CHAQUE LIGNE inseree ou modifiee, et chacun refait une somme sur trois tables : cout inutile pendant toute la phase de brouillon",
+          "Message d'erreur illisible pour l'utilisateur, a retraduire dans le service : on paie le trigger ET le controle applicatif",
+          "Duplication de la regle metier a deux endroits, en deux langages. La premiere divergence entre les deux passera inapercue jusqu'a ce qu'un parametreur soit bloque sans comprendre pourquoi",
+          "PL/pgSQL d'agregat a maintenir, invisible pour Larastan, Pint et phpmd, et absent de toute mesure de couverture"
+        ]
+      },
+      "decision": "OPTION A. RG-P06 EST UNE CONTRAINTE DE SERVICE, VERIFIEE A L'ACTIVATION, ET RENDUE DURABLE PAR L'IMMUABILITE DE LA VERSION ACTIVEE. Pilotage\\Services\\ActivationGrille, dans UNE transaction : (1) charge la grille brouillon avec ses criteres et leurs options ; (2) refuse si un critere n'a aucune option, ou moins de deux options (un critere a une seule option ne discrimine rien et fausse le plancher) ; (3) calcule somme_max = Somme des MAX(points) par critere et refuse en 422 code 'somme_maxima_invalide' si somme_max <> 100, en nommant l'ecart ; (4) calcule score_min = Somme des MIN(points) par critere et refuse en 422 code 'grille_degeneree' si score_min > 99 ; (5) ECRIT score_min sur grille_scoring — valeur calculee, jamais saisie ; (6) archive l'ancienne version active et active la nouvelle. EN BASE RESTENT : CHECK (points BETWEEN 0 AND 100) sur option_critere, CHECK (statut <> 'actif' OR score_min BETWEEN 0 AND 99) sur grille_scoring, et les triggers d'immuabilite d'ADR-L5-03. TROISIEME FILET, INDEPENDANT DES DEUX AUTRES : Pilotage\\Services\\CalculProbabilite teste 100 - score_min <= 0 AVANT de diviser et rend le plafond (docs/calculs.md lignes 34-35). Ce n'est pas une redondance decorative : les grilles activees avant ce contrat n'existent pas, mais une grille importee, restauree depuis une sauvegarde ancienne ou creee par un seeder de demonstration existera, et une division par zero dans un calcul de CA pondere est un 500 sur l'ecran d'un directeur general.",
+      "justification_besoin": "RG-P06, EF-P4.1 et EF-P4.2 (Must). L'exigence non fonctionnelle qui departage les deux options est la MOINDRE COMPLEXITE a service rendu egal : l'option B ne protege reellement que si elle reimplemente la notion de transition d'etat en PL/pgSQL, c'est-a-dire si elle duplique en SQL une regle deja portee par le service, pour couvrir un chemin — l'ecriture hors service — que l'immuabilite de la version rend de toute facon non exploitable dans la duree. Le seul risque residuel qui compte, la division par zero, est tenu en base par un CHECK de ligne, qui lui coute une clause.",
+      "consequences_acceptees": "(1) Une grille active incoherente sur la somme des maxima reste POSSIBLE par une ecriture hors service (seeder, reprise, console) : le defaut est nomme, il est borne — il ne peut pas produire de division par zero, tenue par le CHECK —, et son filet est un test de service BLOQUANT, cite dans conventions.strategie_tests et dans seuils_qualite comme une regle sans filet en base. (2) RG-P06 n'est pas lisible dans le schema : la migration de grille_scoring porte un commentaire qui renvoie a ActivationGrille, et le present ADR fait foi. (3) score_min est une valeur STOCKEE, donc potentiellement en desaccord avec ses options si quelqu'un contourne le service : un test verifie l'egalite a l'activation, et l'immuabilite empeche la derive ensuite. (4) Le refus « moins de deux options par critere » est une lecture de ma part, pas une phrase du cahier des charges : il est nomme comme tel dans ambiguites_moa_a_trancher."
+    },
+    {
+      "id": "ADR-L5-05",
+      "objet": "Les six ecouteurs de pilotage : ce qu'ils ecrivent, ce qu'ils n'ecrivent pas, et comment un echec ne bloque jamais l'action d'origine",
+      "contexte": "docs/architecture.md lignes 46-53 fixe les six evenements de core et leurs ecouteurs pilotage : PisteQualifiee -> OuvrirEntreePipeline (RG-P03) ; ActiviteEnregistree -> EvaluerRdvQualifie (RG-P12) ; DevisEmis -> MajValeurPiste (RG-P11) ; DevisAccepte -> EnregistrerCaSigne (RG-P15) ; PistePerdue / PisteAbandonnee -> SortirDuPipeline (RG-P09) ; SpectreMisAJour -> MajCritereSpectre (RG-P06). La ligne 44 pose la regle qui domine : « Un ecouteur ne bloque jamais l'action d'origine : s'il echoue, il est rejoue via la file default. » Les sept classes d'evenements EXISTENT DEJA dans app/Modules/Core/Events (livrees en L2), toutes implementent ShouldDispatchAfterCommit et transportent une charge SCALAIRE avec une date METIER en chaine ISO 8601. LE POINT QUI DOIT ETRE TRANCHE ICI : quatre de ces six notions — file d'attente d'entree, rendez-vous qualifie, valeur de piste, exclusion du pipeline — sont DERIVABLES a la lecture des donnees de core, et le dictionnaire de pilotage ne fournit AUCUNE colonne pour les stocker. Il faut donc dire, ecouteur par ecouteur, ce qui est persiste et ce qui ne l'est pas — sinon le premier developpeur ajoutera la colonne qui manque, et cette colonne sera une copie d'une donnee de core.",
+      "option_a": {
+        "nom": "Ecouteurs MINIMAUX : un seul point d'ecriture, pilotage.probabilite_historique, et rien d'autre ; tout etat derivable reste derive",
+        "avantages": [
+          "N'INVENTE AUCUNE COLONNE : c'est la seule option compatible avec l'interdiction de creer une table ou une colonne absente de docs/schema-donnees.md, et avec l'interdit « toute colonne dupliquant une donnee core » (docs/schema-donnees.md ligne 724)",
+          "Une seule table ecrite par les ecouteurs, donc une seule cle d'idempotence a tenir : (piste_id, declencheur, date), ou date est la date METIER transportee. Un rejeu — tries = 5 — reproduit la meme cle et n'ajoute aucune ligne",
+          "Pas de desynchronisation possible : un drapeau « rdv qualifie » stocke serait faux des qu'une activite est corrigee ou qu'un devis change de date d'emission. Une derivee, elle, ne se desynchronise pas",
+          "La perte d'un job ne perd jamais un FAIT : les faits vivent dans core (devis emis, devis accepte, piste perdue). Seule une ligne d'historique manque, et elle est reconstituable par une commande de rattrapage",
+          "Le fonctionnement en « Pilocom seul » est identique : aucun de ces ecouteurs n'a besoin de suivi"
+        ],
+        "inconvenients": [
+          "TROIS DES SIX ECOUTEURS N'ECRIVENT RIEN EN BASE (OuvrirEntreePipeline, EvaluerRdvQualifie, MajCritereSpectre). Un ecouteur qui ne persiste rien ressemble a du code mort, et sera propose a la suppression par le premier relecteur qui ne lira pas cet ADR",
+          "CONTREDIT LA LETTRE de docs/architecture.md ligne 48, qui annonce que OuvrirEntreePipeline « cree une entree en attente de barème ». La documentation devra etre corrigee, ou l'ecart assume et trace",
+          "Le calcul de la vue pipeline devient plus couteux : tout est derive a chaque affichage, donc jointures et agregats la ou des colonnes materialisees auraient suffi",
+          "RG-P12 est recalcule a chaque lecture au lieu d'etre resolu une fois a l'enregistrement de l'activite"
+        ]
+      },
+      "option_b": {
+        "nom": "Ecouteurs MATERIALISANTS : chaque evenement fige un etat dans pilotage — ligne d'entree en attente, drapeau rdv_qualifie, montant du devis recopie dans entree_pipeline",
+        "avantages": [
+          "La vue pipeline se lit sans recalcul : chaque colonne est deja la, les ecrans de liste sont rapides par construction",
+          "RG-P12 est resolu une fois, au moment ou l'information est fraiche, plutot qu'a chaque affichage",
+          "Repond litteralement a docs/architecture.md ligne 48 : il existe bien une ligne « en attente de barème »"
+        ],
+        "inconvenients": [
+          "IMPOSSIBLE SANS INVENTER DES COLONNES : une entree « en attente » exigerait de rendre nullables ligne_offre_id, bareme_id, etape_bareme_id, probabilite_base, plafond et montant_estime, et d'ajouter un statut — soit sept modifications du dictionnaire pour un etat transitoire. Un drapeau rdv_qualifie exigerait une colonne sur une table de core ou une table nouvelle. Les deux sont des motifs de rejet",
+          "RECOPIER LE MONTANT DU DEVIS dans entree_pipeline.montant_estime DETRUIT le montant estime d'origine — celui que RG-P11 impose de garder tant qu'aucune offre n'est emise — et duplique une donnee de core, interdit explicite du schema",
+          "Chaque valeur materialisee devient fausse au premier evenement manque : un worker arrete pendant une heure laisse des pistes dont la valeur affichee n'est pas celle du devis, sans qu'aucun ecran ne le signale. Le mode de panne est silencieux et durable",
+          "Multiplie les cles d'idempotence : une par table ecrite, chacune a tenir sur cinq tentatives",
+          "Une entree nullable de partout rend RG-P04 ininterpretable : quelle est la base « figee » d'une entree sans base ?"
+        ]
+      },
+      "decision": "OPTION A, ECOUTEUR PAR ECOUTEUR, SANS ZONE GRISE. FORME COMMUNE, IMPOSEE AUX SIX : classe dans Modules\\Pilotage\\Listeners, implements ShouldQueue, connection 'redis', queue 'default', tries = 5, backoff [10, 60, 300, 900], PREMIERE INSTRUCTION = sortie silencieuse si le module pilotage n'est pas actif pour filialeId (Module::actif('pilotage', $filialeId)), SECONDE = sortie silencieuse si la piste concernee n'a pas d'entree au pipeline quand l'ecouteur en suppose une. Aucun ecouteur ne leve pour signaler un cas non applicable : il ne fait rien. Aucun ecouteur n'est appele en synchrone. Aucun n'ecrit dans une table de core. (1) PisteQualifiee -> OuvrirEntreePipeline (RG-P03) : N'INSERE RIEN. La file d'attente d'entree est un ENSEMBLE DERIVE — pistes de statut 'en_cours' sans ligne dans pilotage.entree_pipeline —, ce que docs/api.md ligne 117 ecrit noir sur blanc (« pistes qualifiees sans entree_pipeline »). L'ecouteur verifie l'activation du module et journalise l'ouverture du droit d'entree dans le canal applicatif 'pilotage'. CONTRADICTION DOCUMENTAIRE SIGNALEE : docs/architecture.md ligne 48 annonce la creation d'une ligne, que le dictionnaire rend impossible (sept colonnes NOT NULL qu'aucun automate ne peut renseigner — seul le commercial choisit sa ligne d'offre, son etape et son montant, EF-P3.4 et EF-P5.3). Voir ambiguites_moa_a_trancher, point 1. (2) ActiviteEnregistree -> EvaluerRdvQualifie (RG-P12) : NE PERSISTE RIEN. Ne fait rien si pisteId est null (prospection amont, ARCHI-L2). Applique Pilotage\\Services\\DetecteurRdvQualifie — type d'activite marque compte_rdv ET date posterieure a l'emission du PREMIER devis de la piste (docs/calculs.md § 3) — et journalise. La proposition d'evaluation d'EF-P4.5 est une information EXPOSEE PAR L'API, calculee a la lecture, jamais un enregistrement ; EF-P4.5 precise qu'elle ne doit JAMAIS bloquer la saisie de l'activite, ce que la file garantit deja. (3) DevisEmis -> MajValeurPiste (RG-P11) : N'ECRASE PAS montant_estime. Ecrit UNE ligne pilotage.probabilite_historique, declencheur 'devis_emis', date = emisLe transporte, probabilite = valeur courante rendue par CalculProbabilite, valeur_piste = valeur rendue par ValeurPiste (qui bascule d'elle-meme sur le devis actif), ca_pondere recalcule, score = celui de la derniere evaluation ou null. (4) DevisAccepte -> EnregistrerCaSigne (RG-P15) : ecrit UNE ligne, declencheur 'devis_accepte', date = accepteLe transporte — JAMAIS now(), parce que RG-P15 impute le CA signe au MOIS D'ACCEPTATION et qu'un rejeu ne doit pas changer le mois d'imputation —, probabilite = 1.0000, valeur_piste = valeur du devis accepte, ca_pondere = valeur_piste. (5) PistePerdue / PisteAbandonnee -> SortirDuPipeline (RG-P09) : UN SEUL ecouteur enregistre sur l'interface Modules\\Core\\Events\\Contracts\\SortieDePiste, deja portee par les deux evenements. Ecrit UNE ligne, declencheur 'piste_perdue' ou 'piste_abandonnee' selon la classe recue, date = sortieLe, probabilite = 0.0000, ca_pondere = 0, valeur_piste = derniere valeur connue. L'exclusion de la prevision (EF-P5.8) est DERIVEE du statut de core.piste, jamais d'un drapeau de pilotage. (6) SpectreMisAJour -> MajCritereSpectre (RG-P06) : NE PERSISTE RIEN, voir ADR-L5-06 — le preremplissage est une lecture a la demande. IDEMPOTENCE : les trois ecouteurs qui ecrivent le font par UPSERT sur la cle naturelle (piste_id, declencheur, date), index unique de pilotage.probabilite_historique. NON-BLOCAGE : garanti par la file, pas par un try/catch. Un ecouteur ne rattrape JAMAIS ses propres exceptions pour « ne pas bloquer » — il laisse echouer, la file rejoue, et l'echec definitif atterrit dans failed_jobs ou il est visible. Un catch silencieux transformerait un incident en absence de donnee.",
+      "justification_besoin": "Regle 1 de CLAUDE.md (aucune donnee de suivi ni de core dupliquee dans pilotage), interdit explicite de docs/schema-donnees.md ligne 724, interdiction d'inventer une table ou une colonne (CLAUDE.md), et docs/architecture.md ligne 44 (un ecouteur ne bloque jamais l'action d'origine). L'exigence non fonctionnelle qui tranche est la JUSTESSE DES CHIFFRES SOUS PANNE PARTIELLE : ET-04 fixe 99,5 % de disponibilite, ce qui autorise des interruptions ; avec l'option B, un worker arrete produit des valeurs fausses affichees comme vraies, tandis qu'avec l'option A il ne produit qu'un trou dans une courbe historique, rattrapable par commande.",
+      "consequences_acceptees": "(1) TROIS ECOUTEURS SUR SIX N'ECRIVENT RIEN EN L5 : ils sont malgre tout ecrits, enregistres et testes, parce qu'ils sont le point d'accroche des alertes de L6 (RG-P07 score perime, EF-P4.5 proposition d'evaluation, EF-P4.6) — c'est la que leur effet persistant apparaitra. Le present ADR est leur justification, et une suppression « de code mort » en revue serait une regression. (2) LA VUE PIPELINE EST ENTIEREMENT DERIVEE : c'est le cout de performance accepte, et il est borne par un seuil chiffre (voir seuils_qualite : la probabilite de N pistes coute un nombre CONSTANT de requetes, jamais N). (3) Une piste passee a 'gagnee' SANS devis accepte ne produit aucune ligne d'historique — aucun evenement core ne porte ce cas —, mais RG-P09 continue de rendre 1,0 a la lecture : l'historique est incomplet, le calcul reste juste. Nomme, et signale en ambiguites_moa_a_trancher. (4) Au plus une ligne d'historique par piste, par declencheur et par instant transporte : deux devis emis le meme jour sur la meme piste n'en produisent qu'une (contrainte de granularite de core.devis.date_emission, qui est une date). (5) Une commande de rattrapage d'historique sera necessaire un jour : elle n'est PAS ecrite en L5, elle est inscrite en dette_assumee."
+    },
+    {
+      "id": "ADR-L5-06",
+      "objet": "RG-P06 : comment pilotage obtient l'acces au spectre de decision, donnee qui vit dans suivi, sans jamais nommer suivi — et pourquoi null n'est pas zero",
+      "contexte": "RG-P06 impose de PROPOSER le critere « Acces au spectre de decision » a partir de la couverture decisionnelle : « moins de 25 % -> Aucun, de 25 a 50 % -> Partiel, de 50 a 75 % -> Direct, au-dela de 75 % avec un decideur de poids 4 rencontre -> Engage. La valeur proposee est toujours confirmable par le commercial » (EF-P4.7, priorite Should). CETTE DONNEE VIT DANS suivi : elle se calcule sur suivi.spectre_piste et core.activite (RG-09, docs/calculs.md § 8). pilotage n'a pas le droit de la lire — ni FK, ni jointure, ni import. L3 a livre les deux moities du pont : Core\\Contracts\\FournisseurCouvertureDecisionnelle::pourPiste(int): ?string, implemente par Suivi\\Services\\SpectreDecisionProvider quand suivi est la, et par Modules\\Core\\Services\\Repli\\CouvertureIndisponible — qui rend null — quand il ne l'est pas ; plus l'evenement Core\\Events\\SpectreMisAJour, emis par suivi a chaque changement de spectre ET a chaque activite enregistree, portant la couverture en chaine decimale a quatre decimales. IL Y A DONC DEUX CHEMINS POSSIBLES POUR LA MEME VALEUR, un PULL et un PUSH, et garder les deux sans dire lequel fait foi produirait deux verites. Point critique, et motif de rejet du lot s'il est manque : le repli rend null quand Pilocom est vendu seul. NULL VEUT DIRE « JE NE SAIS PAS », JAMAIS « ZERO » — et zero, dans le bareme de RG-P06, se traduirait par « Aucun », c'est-a-dire par une affirmation fausse sur la realite commerciale, proposee par defaut a un commercial presse.",
+      "option_a": {
+        "nom": "PULL : la valeur est demandee au contrat au moment ou le formulaire d'evaluation est construit, et n'est stockee nulle part",
+        "avantages": [
+          "UNE SEULE VERITE, celle de suivi au moment de la question. Aucune valeur perimee ne peut etre proposee, puisqu'aucune valeur n'est conservee",
+          "IDENTIQUE DANS LES DEUX MODES DE DEPLOIEMENT : avec suivi, le calcul reel repond ; sans suivi, le repli rend null et le critere est saisi a la main. pilotage ne sait pas lequel des deux lui a repondu, et c'est exactement ce qui rend Pilocom vendable seul",
+          "Aucune colonne, aucune table, aucune migration : rien a inventer, donc rien a faire valider",
+          "Le cout est borne et connu : UN appel pour UN formulaire d'evaluation, qui concerne UNE piste. Ce n'est pas un ecran de liste",
+          "Aucun probleme d'invalidation : le probleme n'existe pas"
+        ],
+        "inconvenients": [
+          "L'EVENEMENT SpectreMisAJour SE RETROUVE SANS CONSOMMATEUR REEL en L5, alors que ADR-L3-01 l'a concu pour en avoir un, et qu'il est emis plus souvent que necessaire precisement parce que le consommateur devait etre idempotent. Le canal reste ouvert, il ne transporte plus rien d'utile",
+          "Le formulaire d'evaluation depend d'une capacite d'un autre module au moment ou l'utilisateur l'ouvre : si le calcul de couverture est lent, l'ouverture du formulaire l'est aussi",
+          "Aucune trace de l'historique de la couverture cote pilotage : on ne peut pas dire ce que la couverture valait au moment d'une evaluation passee — sauf a lire l'option retenue, qui est justement ce qui a ete confirme par le commercial"
+        ]
+      },
+      "option_b": {
+        "nom": "PUSH : l'ecouteur MajCritereSpectre conserve la valeur recue (colonne, table dediee ou cache Redis) et le formulaire lit ce qui a ete conserve",
+        "avantages": [
+          "Lecture immediate et sans dependance : le formulaire d'evaluation ne depend plus d'un service d'un autre module au moment de son affichage",
+          "L'evenement de L3 retrouve le consommateur pour lequel il a ete concu",
+          "Permettrait de conserver l'historique de la couverture cote pilotage"
+        ],
+        "inconvenients": [
+          "AUCUN SUPPORT DE STOCKAGE N'EXISTE : le dictionnaire ne prevoit ni colonne ni table pour une valeur PROPOSEE, et en creer une serait inventer un objet hors de docs/schema-donnees.md — motif de rejet. La variante « cache Redis » echappe a l'objection mais en cree une pire : une valeur metier dont la duree de vie depend d'un vidage de cache",
+          "DUPLIQUE UNE DONNEE DE suivi DANS pilotage : formellement sans FK ni import, mais c'est la meme dependance, deplacee dans une colonne. Elle deviendrait fausse des qu'un evenement serait perdu, et rien ne le signalerait",
+          "Ne fonctionne pas en Pilocom seul : sans emetteur, la valeur conservee reste vide, et il faut DE TOUTE FACON le chemin de repli. On paie donc les deux mecanismes",
+          "Reintroduit la confusion que le null evite : une valeur conservee absente se distingue mal d'une couverture nulle, et c'est precisement la confusion interdite",
+          "Optimisation non mesuree : on materialise pour un gain suppose sur un formulaire unitaire"
+        ]
+      },
+      "decision": "OPTION A — PULL. Le preremplissage est calcule A LA DEMANDE par Pilotage\\Services\\PreremplissageCritere, qui injecte l'INTERFACE Core\\Contracts\\FournisseurCouvertureDecisionnelle et jamais une implementation : le nom Suivi\\Services\\SpectreDecisionProvider n'apparait NULLE PART dans app/Modules/Pilotage, sous aucune forme, y compris en resolution dynamique de classe. REGLE DU NULL, NON NEGOCIABLE : pourPiste() rend null lorsque suivi est absent, lorsque le module suivi est inactif pour la filiale, ou lorsque la couverture est indefinie (spectre vide, somme des poids nulle) — trois causes distinctes, un seul null, par choix d'ADR-L3-02. Dans les trois cas, pilotage NE PROPOSE AUCUNE OPTION : le critere est presente non prerempli, la reponse d'API porte explicitement { valeur_proposee: null, source: 'indisponible' }, et le commercial saisit. IL EST INTERDIT de traduire null en '0.0000', de le traduire en l'option « Aucun », de lui substituer l'option de plus petit rang, ou de choisir une option par defaut. TRADUCTION DU BAREME RG-P06, bornes fermees comme ADR-L3-03 les a fermees : couverture < 0,2500 -> Aucun ; 0,2500 <= c < 0,5000 -> Partiel ; 0,5000 <= c < 0,7500 -> Direct ; c > 0,7500 ET un decideur de poids 4 rencontre -> Engage ; c > 0,7500 SANS decideur de poids 4 -> Direct. L'appariement d'un palier avec une option_critere se fait par l'ORDRE des options du critere porteur de source_preremplissage = 'couverture_decisionnelle' : palier n -> option de rang n, et si le critere ne porte pas exactement quatre options, AUCUNE proposition n'est faite — on ne devine pas une correspondance. LA VALEUR EST TOUJOURS CONFIRMABLE : ce qui est enregistre dans detail_evaluation est l'option CHOISIE par le commercial, jamais la proposition. L'ECOUTEUR MajCritereSpectre EST MALGRE TOUT ECRIT ET ENREGISTRE (ADR-L5-05) : il verifie l'activation du module et journalise la mise a jour recue, sans rien persister. Il est le point d'accroche de l'alerte de L6 « la couverture a change depuis la derniere evaluation » ; en L5, sa propriete testable est de NE RIEN ECRIRE.",
+      "justification_besoin": "Regle 1 de CLAUDE.md et docs/architecture.md lignes 57-75 (une capacite d'un autre module s'obtient par un contrat de Core\\Contracts, jamais par une lecture directe), EF-P1.5 et le mode de deploiement « Pilocom seul » de docs/architecture.md lignes 78-83 : c'est l'exigence de VENDABILITE SEPAREE des deux produits qui tranche. L'option B ne fonctionne pas sans suivi et impose donc de payer les deux mecanismes ; l'option A fonctionne a l'identique dans les trois configurations. S'y ajoute la MOINDRE COMPLEXITE : zero colonne, zero cache, zero invalidation, pour un appel unitaire sur un formulaire unitaire.",
+      "consequences_acceptees": "(1) SpectreMisAJour n'a pas de consommateur qui ecrit en L5 : ADR-L3-01 a dimensionne l'emission pour un consommateur idempotent, et le consommateur ne persiste rien. C'est un cout paye en L3 pour un usage qui arrive en L6 ; je le nomme plutot que de le justifier apres coup. (2) L'ouverture d'un formulaire d'evaluation declenche un appel a un service de suivi : mesure a faire des la livraison, budget compte dans les 500 ms de reponse API. Si ce cout devenait sensible — non mesure a ce jour —, le remede serait une forme groupee cote suivi (CouvertureDecisionnelle::pourPistes existe deja, ADR-L3-03), pas un cache dans pilotage. (3) pilotage ne conserve aucun historique de couverture : ce que l'evaluation garde, c'est l'option retenue, qui est le fait commercial. (4) Un critere de preremplissage mal parametre — nombre d'options different de quatre — desactive silencieusement la proposition : c'est volontaire, et c'est un cas de test bloquant ; proposer au hasard serait pire que ne rien proposer. (5) Le classement de la borne haute sans decideur de poids 4 vers « Direct » est une LECTURE de ma part : RG-P06 dit ce qui vaut « Engage » et ne dit pas ce que vaut une couverture superieure a 75 % sans decideur de poids 4. Nomme dans ambiguites_moa_a_trancher."
+    },
+    {
+      "id": "ADR-L5-07",
+      "objet": "Policies du module pilotage : le squelette gele s'applique sans amenagement, y compris aux objets de parametrage qui n'ont pas de porteur",
+      "contexte": "ARCHI-L1-ADDENDUM, GELE, impose la forme des Policies commerciales et son invariant de non-contamination (ADR-L1-11) : une branche de role ne consulte que des ensembles derives de CE role. BUG-L1-14 a etabli le mode d'echec a rendre impossible : un return anticipe, ou un refus ecrit au nom d'un autre role porte, retire un acces a un compte qui cumule des roles — ajouter un role lui enlevait un droit. ADR-L2-02 puis ADR-L3-06 ont outille la forme : le corps d'une methode de Policy est UNE SEULE INSTRUCTION, aucun flot de controle, aucun appel a filialesAutorisees(). L5 ajoute une difficulte que L2 et L3 n'avaient pas rencontree sous cette forme : SES OBJETS SE REPARTISSENT EN DEUX FAMILLES. Les objets de PARAMETRAGE — ligne_offre, bareme_entree, grille_scoring et leurs lignes filles — n'ont pas de porteur : ils appartiennent a la filiale. Les objets de PISTE — entree_pipeline, evaluation, probabilite_historique — se rattachent a une piste, donc a un porteur et a des co-commerciaux, par core.affectation_piste (RG-02, ADR-L0-11). La matrice du CDC Pilocom § 9 les traite differemment : sur les lignes d'offre, barèmes et grilles, le commercial a L seulement ; sur l'entree au pipeline et les evaluations, il a C et L sur LES SIENNES ; la correction de la probabilite de base est M (motivee) pour le responsable et le DG, et L pour le commercial ; admin_groupe porte un tiret partout ; dirigeant_groupe est en L (perimetre) partout, donc en LECTURE SEULE (RG-P01, RG-06).",
+      "option_a": {
+        "nom": "Le squelette gele, applique tel quel aux six Policies, avec un predicat de branche 'commercial' propre a chaque famille",
+        "avantages": [
+          "AUCUNE EXCEPTION A UNE FORME DEJA EPROUVEE : les tests generiques de L2 — monotonie sur toutes les paires de roles, test discriminant, test de forme — decouvrent les Policies par reflexion et couvrent les six de L5 sans qu'une ligne soit ecrite",
+          "L'endroit exact ou BUG-L1-14 est ne — le corps d'une methode de Policy — reste inhabitable : une seule instruction, aucun `if`, donc nulle part ou loger un return anticipe",
+          "La difference entre les deux familles se loge la ou elle doit etre, dans le PREDICAT d'une branche, pas dans la structure : 'commercial' => $u->filiale_id === $objet->filiale_id pour le parametrage en lecture, 'commercial' => $piste->estIntervenantActif($u) pour les objets de piste",
+          "Une methode absente vaut refus par default => false, qui est monotone : c'est ainsi que dirigeant_groupe reste en lecture seule et qu'admin_groupe n'accede a rien, sans qu'aucun refus ne soit ecrit au nom d'un role",
+          "Verifiable par commande : zero occurrence de filialesAutorisees(, zero flot de controle, exactement un return par methode publique"
+        ],
+        "inconvenients": [
+          "REPETITION : six Policies, chacune reecrivant le meme match a cinq branches. Un relecteur y verra de la duplication et proposera de factoriser — c'est justement ce qu'il ne faut pas faire",
+          "Le predicat de la branche 'commercial' des objets de piste exige que la piste et ses affectations actives soient CHARGEES PAR ANTICIPATION, faute de quoi chaque ligne d'un ecran de liste emet des requetes. La contrainte n'est pas dans la Policy, elle est sur son appelant",
+          "La forme interdit d'ecrire une condition lisible la ou le metier en aurait une : tout doit tenir dans une expression"
+        ]
+      },
+      "option_b": {
+        "nom": "Factoriser : une classe de base PolicyParametrage et une classe de base PolicyDePiste, dont les six Policies heritent",
+        "avantages": [
+          "Le match a cinq branches n'est ecrit que deux fois au lieu de six",
+          "Une correction de la regle d'autorisation se fait a un seul endroit par famille",
+          "Moins de code a lire pour un nouvel arrivant"
+        ],
+        "inconvenients": [
+          "DEPLACE LA REGLE HORS DE LA POLICY : la Policy de l'objet ne dit plus qui a le droit, elle dit de quelle classe elle herite. Une revue de securite doit alors remonter une chaine d'heritage pour repondre a « qui peut modifier une grille ? »",
+          "Rend le test de forme plus fragile : les gardes de l'addendum inspectent les methodes des Policies enregistrees ; des methodes heritees et non redeclarees peuvent echapper a une inspection par reflexion mal ecrite — et BUG-L1-15 a deja montre que ces gardes peuvent ne pas echouer sur le defaut qu'elles visent",
+          "Ouvre la porte a des surcharges partielles : une sous-classe qui redefinit une branche, et l'invariant de non-contamination redevient une affaire de vigilance",
+          "La duplication evitee est une duplication de FORME, pas de REGLE : six objets ont six regles differentes, et les ecrire six fois est le prix de les lire une par une. C'est un cout de lecture assume, pas un defaut"
+        ]
+      },
+      "decision": "OPTION A, SANS AMENAGEMENT. SIX POLICIES : LigneOffrePolicy, BaremeEntreePolicy, GrilleScoringPolicy, EntreePipelinePolicy, EvaluationPolicy, ProbabiliteHistoriquePolicy. SQUELETTE IMPOSE, RECOPIE DE ARCHI-L1-ADDENDUM (GELE) : return RolesCumules::unAuMoins($u, fn (string $role): bool => match ($role) { 'commercial' => <predicat>, 'responsable_commercial' => <predicat sur $u->equipe_id>, 'dg_filiale' => $u->filiale_id !== null && $u->filiale_id === $objet->filiale_id, 'dirigeant_groupe' => $u->superviseFiliale($objet->filiale_id), 'admin_groupe' => false, default => false, }); — LE CORPS DE LA METHODE EST CETTE SEULE INSTRUCTION, rien avant, rien apres. 'admin_groupe' => false EST UNE BRANCHE DU MATCH, evaluee pour ce role seulement : elle ne court-circuite rien, et unAuMoins continue d'interroger les autres roles portes. L'octroi conditionnel — if (predicat) return true; — vit UNE FOIS, a l'interieur de RolesCumules::unAuMoins, et NULLE PART AILLEURS. INTERDITS, repris et etendus a pilotage : aucun appel a filialesAutorisees() dans une Policy, directement ou via un helper ; aucune lecture de $u->role, colonne qui n'existe pas (EC-03 — le pseudo-code de docs/securite-droits.md ligne 42 est FAUX) ; aucun `if hasRole('admin_groupe') return false` en tete ; aucune branche 'dirigeant_groupe' sur une methode d'ECRITURE (RG-P01, RG-06 : lecture seule, son absence refuse par default => false, ce qui est monotone) ; aucune methode delete/supprimer dans les six Policies (RG-P20, EF-P2.4). PREDICATS DE LA BRANCHE 'commercial', PAR FAMILLE — PARAMETRAGE (ligne_offre, bareme_entree, grille_scoring) : en LECTURE, $u->filiale_id !== null && $u->filiale_id === $objet->filiale_id (matrice : L pour le commercial) ; en ECRITURE, AUCUNE BRANCHE 'commercial' — le match n'en comporte pas, et l'absence refuse par default. OBJETS DE PISTE (entree_pipeline, evaluation, probabilite_historique) : $objet->piste->estIntervenantActif($u), derive de core.affectation_piste sans date_fin (RG-02, ADR-L0-11) — porteur OU co-commercial, jamais une colonne denormalisee. METHODE SPECIFIQUE corrigerBase SUR EntreePipelinePolicy (EF-P3.6, matrice « M (motivee) ») : branches 'responsable_commercial' et 'dg_filiale' seulement ; ni 'commercial', ni 'dirigeant_groupe'. La methode update d'EntreePipelinePolicy ne couvre QUE ligne_offre_id et montant_estime : le gel des autres colonnes n'est pas une affaire d'autorisation, c'est ADR-L5-02. LIGNES FILLES SANS POLICY PROPRE : etape_bareme, critere_scoring, option_critere, detail_evaluation et ligne_offre_categorie n'ont pas de Policy ; le droit derive du PARENT charge par anticipation, comme le spectre derive de la piste en L3. Aucune Policy de L5 n'emet de requete. PROBABILITE_HISTORIQUE : lecture seule pour tous, aucune methode create, update ni delete — les lignes naissent des services et des ecouteurs, jamais d'une requete HTTP.",
+      "justification_besoin": "ARCHI-L1-ADDENDUM et ADR-L1-11, GELES et faisant autorite ; matrice des droits du CDC Pilocom § 9 ; RG-P01 et RG-06 (dirigeant groupe en lecture seule) ; ET-06 (autorisation serveur, role ET filiale ET perimetre). L'exigence non fonctionnelle qui tranche entre les deux options est la SECURITE, premiere dans l'ordre de priorite du projet : la propriete a garantir est la MONOTONIE DE L'OCTROI — ajouter un role a un compte ne lui retire jamais un acces — et elle est verifiee par un test generique qui decouvre les Policies par reflexion. Une factorisation par heritage rend cette verification dependante de la facon dont la reflexion traite les methodes heritees, et BUG-L1-15 a montre que ces gardes peuvent ne pas echouer sur le defaut qu'elles visent.",
+      "consequences_acceptees": "(1) Six Policies repetitives : la duplication de forme est assumee et ne doit PAS etre factorisee en revue. (2) Tout controleur qui rend une liste ou une fiche d'objet de piste doit charger la piste et ses affectations actives par anticipation, faute de quoi l'ecran devient un N+1 — la contrainte pese sur l'appelant et est reprise en seuils_qualite. (3) Les filtres de LISTE ne passent pas par les Policies mais par un scope de visibilite en base : deux mecanismes, jamais un seul, comme en L2 et L3. (4) RESERVE HONNETE : BUG-L1-15 (en correction a l'entree de L5) etablit que les deux gardes de l'addendum ne peuvent pas echouer sur le defaut qu'elles visent. Tant qu'il n'est pas clos, la couverture des six Policies de L5 par ces gardes mesure une couverture, pas une garantie : elle est a verifier par injection de defaut, comme l'a fait CumulRolesPolicyTest. Je ne declare pas ce filet tenu, je declare ce qu'il vaut."
+    },
+    {
+      "id": "ADR-L5-08",
+      "objet": "La probabilite courante et le CA pondere sont-ils calcules a la lecture ou materialises — et ce que pilotage.probabilite_historique est autorise a etre",
+      "contexte": "EF-P5.4 demande le CA pondere de chaque piste et les totaux du pipeline, brut et pondere, par ligne d'offre, commercial, equipe et filiale. EF-P5.5 decrit une vue pipeline a douze colonnes. EF-P5.7 exige d'historiser la probabilite ajustee a chaque changement. Le dictionnaire ne prevoit AUCUNE colonne 'probabilite_courante' ni 'ca_pondere' sur entree_pipeline : les seules colonnes portant ces grandeurs sont celles de probabilite_historique, qui est par definition une trace. La question posee est donc double : d'ou vient la probabilite affichee, et l'historique peut-il en tenir lieu ? Elle n'est pas theorique : la vue pipeline est l'ecran le plus consulte de Pilocom, ET-03 fixe un ecran courant sous 2 s a 200 utilisateurs simultanes, et la probabilite d'une piste depend de quatre sources — le statut de la piste (RG-P09), son entree (base et plafond), sa derniere evaluation (score) et le score_min de la grille de cette evaluation.",
+      "option_a": {
+        "nom": "Probabilite et CA pondere DERIVES a la lecture par Pilotage\\Services\\CalculProbabilite et ValeurPiste ; probabilite_historique reste une trace en ajout seul",
+        "avantages": [
+          "UNE SEULE SOURCE DE VERITE, et elle est composee de faits : statut de piste, entree figee, derniere evaluation. La valeur affichee ne peut pas etre perimee, parce qu'elle n'est pas conservee",
+          "N'INVENTE AUCUNE COLONNE : conforme a l'interdit de creer un objet absent de docs/schema-donnees.md",
+          "Un worker arrete ou une file en retard n'alterent RIEN de ce qui est affiche : seule la courbe historique a un trou. Sous ET-04 (99,5 %, donc des interruptions admises), c'est la difference entre une donnee manquante et une donnee fausse",
+          "La regle RG-P09 — gagnee 1,0, perdue ou abandonnee 0,0 — s'applique naturellement au moment de la lecture, sans qu'aucun evenement n'ait eu a passer",
+          "Le cout est maitrisable et se mesure : la derniere evaluation par piste est un acces indexe (piste_id, date DESC), et la forme groupee evite le N+1"
+        ],
+        "inconvenients": [
+          "LA VUE PIPELINE PAIE LE CALCUL A CHAQUE AFFICHAGE : quatre lectures groupees et un calcul en memoire par ligne, la ou deux colonnes materialisees auraient suffi",
+          "Le tri et le filtre SUR la probabilite ou sur le CA pondere ne peuvent pas se faire en SQL sur une colonne : il faut soit trier apres calcul — donc apres pagination, ce qui est faux —, soit exprimer le calcul en SQL, donc l'ecrire deux fois",
+          "Deux implementations du meme calcul risquent d'apparaitre, une en PHP et une en SQL, et de diverger",
+          "Un total de pipeline pondere sur une filiale entiere devient une agregation calculee, pas un SUM de colonne"
+        ]
+      },
+      "option_b": {
+        "nom": "Materialiser probabilite_courante et ca_pondere sur entree_pipeline, mis a jour par les services et les ecouteurs",
+        "avantages": [
+          "Tri, filtre et totaux en SQL pur : la vue pipeline devient une requete ordinaire, paginee et triee en base, et les totaux sont des SUM",
+          "Cout de lecture constant quel que soit le nombre de sources du calcul",
+          "Un seul chemin de calcul, ecrit une fois, au moment de l'ecriture"
+        ],
+        "inconvenients": [
+          "INVENTE DEUX COLONNES absentes du dictionnaire : motif de rejet en l'etat, et il faudrait un arbitrage MOA pour les ajouter",
+          "TOUTE VALEUR MATERIALISEE PEUT ETRE PERIMEE, et celle-ci depend d'evenements asynchrones : un job perdu laisse une probabilite fausse AFFICHEE COMME VRAIE, sur l'ecran qui sert a decider. C'est le mode de panne le plus couteux du produit",
+          "RG-P09 devrait etre propagee par evenement a chaque changement de statut, alors qu'elle est aujourd'hui une simple lecture du statut : on remplace une lecture par une chaine de mise a jour",
+          "Impose une commande de recalcul global et sa fenetre d'execution, plus une surveillance de l'ecart entre le calcul et la colonne",
+          "Optimisation NON MESUREE : aucun chiffre n'etablit aujourd'hui que la derivation ne tient pas le budget"
+        ]
+      },
+      "decision": "OPTION A. LA PROBABILITE COURANTE N'EST PAS STOCKEE : elle est rendue par Pilotage\\Services\\CalculProbabilite, dont c'est la responsabilite unique, et le CA pondere par le produit entier de ValeurPiste et de cette probabilite (ADR-L5-01). pilotage.probabilite_historique EST UNE TRACE ET N'EST JAMAIS UNE SOURCE : aucun service, aucune Resource, aucun ecran ne lit « la derniere ligne d'historique » pour afficher la probabilite courante. Un ecart constate entre l'historique et le calcul est un DEFAUT A INSTRUIRE, jamais une valeur a preferer — et l'ecart est mesurable, donc c'est un test. CONTRE LE N+1, obligation imposee : CalculProbabilite expose DEUX formes, pourPiste(int): ?string et pourPistes(array): array, la seconde chargeant en une fois les entrees, les dernieres evaluations et les grilles. Le meme patron qu'ADR-L3-03 a impose a la couverture, pour la meme raison : un service unitaire sera appele dans une boucle par le premier developpeur presse, et la vue pipeline est exactement l'endroit ou cela se produira. TRI ET FILTRE SUR LA PROBABILITE (EF-P5.6) : NON SUPPORTES EN L5 sur la probabilite ajustee ni sur le CA pondere. Le tri et le filtre portent sur des colonnes reelles — ligne d'offre, commercial, valeur, etape d'entree, concurrence, score de la derniere evaluation, score perime. Trier en memoire une page deja paginee donnerait un resultat FAUX et silencieux ; ecrire le calcul une seconde fois en SQL creerait deux verites. Si la MOA exige ce tri, il faudra materialiser, et c'est une decision a prendre avec elle (voir ambiguites_moa_a_trancher). TOTAUX DE PIPELINE (EF-P5.4) : calcules par agregation sur l'ensemble filtre, hors pagination, en une requete de valeurs plus un calcul en memoire ; pas de SUM d'une colonne qui n'existe pas.",
+      "justification_besoin": "Interdiction d'inventer une colonne (CLAUDE.md), interdit « aucune colonne dupliquant une donnee core » (docs/schema-donnees.md ligne 724), EF-P5.7 (l'historique est une trace) et ET-04 (99,5 %, donc pannes partielles admises). L'exigence non fonctionnelle qui tranche est la JUSTESSE SOUS PANNE PARTIELLE, avant la performance : ET-03 fixe un budget de temps, qu'aucune mesure n'etablit aujourd'hui comme menace, tandis que l'option B cree un mode de panne certain — une valeur fausse affichee comme vraie — pour un gain suppose. On n'optimise que ce qu'on a mesure.",
+      "consequences_acceptees": "(1) LE TRI ET LE FILTRE SUR LA PROBABILITE AJUSTEE ET SUR LE CA PONDERE N'EXISTENT PAS EN L5 : c'est une restriction fonctionnelle reelle sur EF-P5.6 (Should), ecrite ici plutot que decouverte a la recette, et portee a la MOA. (2) La vue pipeline coute un nombre CONSTANT de requetes par page, pas une par ligne : c'est un seuil chiffre et verifie par assertQueryCount, pas une intention. (3) Si la mesure montre que le budget de 500 ms serveur ne tient pas sur une filiale de 500 pistes, le remede est d'abord l'index (piste_id, date DESC) puis une vue materialisee rafraichie, PAS une colonne mise a jour par evenement — l'ordre des remedes est fixe ici pour qu'il ne soit pas improvise sous pression. (4) L'historique peut avoir des trous — job perdu, worker arrete —, et la courbe d'evolution d'EF-P4.9 s'en ressent ; la probabilite affichee, elle, reste juste. (5) Une commande de rattrapage de l'historique est inscrite en dette_assumee et n'est pas ecrite en L5."
+    }
+  ],
+
+  "_grille_de_notation_des_options": {
+    "_lecture": "Note de 1 a 5 par axe, appliquee a l'option RETENUE et a l'option ECARTEE de chaque ADR. Adequation = repond-elle au besoin PRECIS, pas au besoin general. Competence = l'equipe la maitrise-t-elle. Sortie = peut-on s'en defaire. Maturite = ecosysteme et support a trois ans. A score proche, l'ordre de priorite du projet tranche : securite > fiabilite > performance > delai > esthetique.",
+    "ADR-L5-01": { "option_a_entiers": { "adequation": 5, "competence": 5, "sortie": 4, "maturite": 5, "total": 19 }, "option_b_bcmath": { "adequation": 4, "competence": 3, "sortie": 4, "maturite": 4, "total": 15 }, "_depart": "Adequation : l'arrondi demi superieur n'existe pas en bcmath sous PHP 8.3, il faut l'ecrire. Competence : l'arithmetique entiere est deja le modele mental des montants FCFA du projet." },
+    "ADR-L5-02": { "option_a_schema": { "adequation": 5, "competence": 3, "sortie": 3, "maturite": 5, "total": 16 }, "option_b_code": { "adequation": 2, "competence": 5, "sortie": 5, "maturite": 5, "total": 17 }, "_depart": "L'option B gagne au total et PERD sur l'axe qui compte : l'adequation. Le besoin precis n'est pas « empecher les services de recalculer », c'est « empecher TOUT chemin de recalculer », y compris un seeder, une commande de reprise ou une console. La priorite fiabilite tranche contre le total. C'est le cas ou l'addition des notes serait un mauvais juge, et c'est pourquoi la grille est notee axe par axe." },
+    "ADR-L5-03": { "option_a_ligne_version": { "adequation": 5, "competence": 5, "sortie": 4, "maturite": 5, "total": 19 }, "option_b_audit": { "adequation": 1, "competence": 4, "sortie": 2, "maturite": 3, "total": 10 }, "_depart": "EF-P4.3 exige que les evaluations restent ATTACHEES a leur version, pas reconstituables : l'option B ne repond pas a l'exigence telle qu'elle est ecrite." },
+    "ADR-L5-04": { "option_a_service": { "adequation": 5, "competence": 5, "sortie": 5, "maturite": 5, "total": 20 }, "option_b_trigger_differe": { "adequation": 2, "competence": 2, "sortie": 3, "maturite": 4, "total": 11 }, "_depart": "Un parametreur ne construit pas une grille dans une seule transaction : le differe couvre la transaction, pas la session de travail." },
+    "ADR-L5-05": { "option_a_minimaux": { "adequation": 5, "competence": 5, "sortie": 4, "maturite": 5, "total": 19 }, "option_b_materialisants": { "adequation": 2, "competence": 4, "sortie": 2, "maturite": 4, "total": 12 }, "_depart": "L'option B exige d'inventer sept colonnes et de dupliquer une donnee de core : elle est disqualifiee avant d'etre notee." },
+    "ADR-L5-06": { "option_a_pull": { "adequation": 5, "competence": 5, "sortie": 5, "maturite": 5, "total": 20 }, "option_b_push": { "adequation": 2, "competence": 4, "sortie": 2, "maturite": 3, "total": 11 }, "_depart": "L'option B ne fonctionne pas en Pilocom seul et impose de payer les deux mecanismes." },
+    "ADR-L5-07": { "option_a_squelette_gele": { "adequation": 5, "competence": 5, "sortie": 4, "maturite": 5, "total": 19 }, "option_b_heritage": { "adequation": 3, "competence": 4, "sortie": 3, "maturite": 4, "total": 14 }, "_depart": "Securite, premiere priorite : l'heritage rend la verification par reflexion dependante de la facon dont les methodes heritees sont inspectees, et BUG-L1-15 a montre que ces gardes peuvent ne pas echouer sur le defaut qu'elles visent." },
+    "ADR-L5-08": { "option_a_derive": { "adequation": 4, "competence": 5, "sortie": 5, "maturite": 5, "total": 19 }, "option_b_materialise": { "adequation": 3, "competence": 4, "sortie": 2, "maturite": 4, "total": 13 }, "_depart": "L'option A perd un point d'adequation — elle ne sait pas trier sur la probabilite (EF-P5.6, Should) — et gagne sur la fiabilite sous panne partielle. On n'optimise que ce qu'on a mesure, et rien n'est mesure ici." }
+  },
+
+  "contraintes_perf": {
+    "_source": "Budgets DERIVES des exigences techniques du CDC, NON MESURES sur la cible. Je distingue ce qui est mesure de ce qui est suppose. LES SEULS CHIFFRES MESURES DE CE CONTRAT sont ceux d'ADR-L5-01 (six valeurs de reference reproduites, 2 082 divergences flottantes sur 918 441 combinaisons, 17/09/2026) et l'inventaire de l'existant (PHP 8.5.9, bcmath et pcov presents, 368 tests verts, schema pilotage vide). Tout le reste de ce bloc est derive ou suppose, et dit lequel.",
+    "budget_reponse_api_ms": 500,
+    "_budget_reponse_api_ms": "Part serveur d'ET-03 (ecran courant < 2 s). Repris d'ARCHI-L1, L2 et L3 sans changement.",
+    "requetes_sql_par_requete_http": "Perimetre : au plus 1 lecture de core.perimetre_supervision (cible, voir la reserve BUG-L1-12). Liste paginee : 12 au maximum. Probabilite et CA pondere de N pistes : 4 au maximum, INDEPENDAMMENT de N.",
+    "ecran_le_plus_expose": "GET /pilotage/pipeline pour un dg_filiale, sans filtre. Il combine le scope de visibilite, quatre lectures groupees — entrees, dernieres evaluations, grilles, devis actifs — et un calcul en memoire par ligne, sur une filiale entiere. L'index (piste_id, date DESC) de pilotage.evaluation est ce qui le tient : « la derniere evaluation » est l'acces le plus frequent du module. SUPPOSE, non mesure : a instrumenter des la livraison.",
+    "calcul_le_plus_frequent": "RG-P08, appele une fois par ligne de pipeline et a chaque enregistrement d'evaluation. Le calcul lui-meme est une poignee d'operations entieres : son cout est negligeable, et ce n'est PAS lui qu'il faut surveiller. CE QU'IL FAUT SURVEILLER, c'est le nombre de requetes qui l'alimentent — d'ou le seuil requetes_max_calcul_probabilite_pour_N_pistes, qui est le vrai garde-fou.",
+    "table_la_plus_volumineuse": "pilotage.probabilite_historique — une ligne a chaque entree, evaluation, correction, emission, acceptation et sortie, sur toutes les pistes, sans purge. pilotage.evaluation suit, avec au moins une ligne par piste active tous les 30 jours (RG-P07). Aucune des deux n'est jamais purgee (RG-P20).",
+    "budget_traitement_ecouteur": "NON CONTRAINT en duree d'execution : un ecouteur s'execute en file, hors du temps de reponse HTTP. CE QUI DOIT ETRE CONTRAINT, et ne l'est par personne aujourd'hui, c'est le DELAI ACCEPTABLE entre un fait commercial et sa trace dans probabilite_historique. ARCHI-L3 avait note que ce budget devrait etre formule en L5, « ou il aura un consommateur reel » : le consommateur existe desormais, et le budget n'a toujours pas ete formule par la MOA. Je ne l'invente pas — il est porte en ambiguites_moa_a_trancher. Ce que je fixe, en revanche : le retard d'un ecouteur n'altere AUCUNE valeur affichee (ADR-L5-08), seulement l'exhaustivite d'une courbe.",
+    "volume_attendu": "200 utilisateurs simultanes (ET-03), 10 filiales en consolidation groupe, 500 pistes par filiale (ET-P03). Quatre des onze tables de L5 sont a volume eleve.",
+    "disponibilite_cible": "99,5 % en heures ouvrees (ET-04). MODE DE PANNE PARTIELLE A PORTER A L'INGENIEUR-DEVOPS : sans worker de file, l'API de pilotage repond normalement, les probabilites affichees restent JUSTES (elles sont derivees), et seule probabilite_historique cesse d'etre alimentee — sans qu'aucun ecran ne le signale. C'est une panne silencieuse dont la consequence n'apparait que plus tard, sur une courbe d'evolution. La supervision doit voir la profondeur de la file 'default' et l'age du plus ancien job, pas seulement la reponse HTTP.",
+    "cout_ajoute_aux_actions_de_core": "Chaque qualification de piste, enregistrement d'activite, emission et acceptation de devis, perte et abandon declenche desormais un job de pilotage. NUL sur le temps de reponse HTTP (file, apres commit), non nul sur la charge du worker : quatre a six jobs par piste sur son cycle de vie. SUPPOSE negligeable, a verifier au premier test de charge."
+  },
+
+  "dette_assumee": [
+    {
+      "objet": "Aucune commande de rattrapage de pilotage.probabilite_historique",
+      "raison": "Un job definitivement echoue apres cinq tentatives laisse un trou dans la courbe d'evolution (EF-P4.9, EF-P5.7). Rien ne permet aujourd'hui de reconstituer les lignes manquantes a partir des faits de core. Ecrire cette commande en L5 serait ecrire un outil de reparation avant d'avoir observe la panne, et la reconstitution exacte suppose de rejouer des valeurs de piste historiques qu'on ne sait pas rejouer.",
+      "date": "2026-09-17",
+      "revoir_si": "Premiere entree dans failed_jobs sur un ecouteur de pilotage en production, ou premiere demande d'audit d'une courbe d'evolution."
+    },
+    {
+      "objet": "EF-P5.6 : tri et filtre sur la probabilite ajustee et sur le CA pondere non supportes",
+      "raison": "ADR-L5-08. Ces deux grandeurs sont derivees et n'existent dans aucune colonne : trier en memoire une page deja paginee donnerait un resultat FAUX et silencieux, et reecrire le calcul en SQL creerait deux verites. Le tri reste possible sur toutes les colonnes reelles. EF-P5.6 est de priorite Should.",
+      "date": "2026-09-17",
+      "revoir_si": "La MOA confirme que ce tri est indispensable : il faudra alors materialiser deux colonnes, donc un arbitrage sur le dictionnaire et une strategie de recalcul."
+    },
+    {
+      "objet": "EF-P3.7 non realise : les types d'activite d'etapes d'avancement ne sont pas crees automatiquement",
+      "raison": "Ce serait une ECRITURE de pilotage dans core.type_activite, interdite par la regle 1 telle que L3 l'a declinee. Priorite Should. Le contournement est une saisie manuelle des types dans le parametrage de la filiale, ce qui n'empeche RG-P12 de fonctionner.",
+      "date": "2026-09-17",
+      "revoir_si": "La MOA confirme le besoin : le chemin sera un service de core appele a l'activation du module pilotage pour une filiale, jamais un seeder de pilotage."
+    },
+    {
+      "objet": "Aucune alerte sur score perime (RG-P07, EF-P4.6) en L5",
+      "raison": "Le parametre core.parametre_filiale.delai_score_perime_jours existe et le drapeau « score perime » est DERIVE a la lecture, donc disponible des L5. L'ALERTE — notification au porteur et a son responsable — releve de L6 (alertes) et de L7 (notifications). Ne pas la faire en L5 evite de creer un mecanisme de notification propre a pilotage qui devrait etre defait ensuite.",
+      "date": "2026-09-17",
+      "revoir_si": "L6 demarre — c'est son perimetre, pas une dette a rembourser hors de lui."
+    },
+    {
+      "objet": "Trois ecouteurs sans effet persistant en L5",
+      "raison": "OuvrirEntreePipeline, EvaluerRdvQualifie et MajCritereSpectre sont ecrits, enregistres et testes mais n'ecrivent rien (ADR-L5-05, ADR-L5-06). Ils sont le point d'accroche des alertes de L6. Le cout assume est un risque de suppression « de code mort » par un relecteur qui ne lirait pas les ADR ; le filet est un test qui verifie explicitement qu'ils ne persistent rien.",
+      "date": "2026-09-17",
+      "revoir_si": "L6 leur donne leur effet, ou la MOA tranche la contradiction documentaire du point 1 des ambiguites."
+    },
+    {
+      "objet": "docs/architecture.md ligne 65 declare `?float` pour FournisseurCouvertureDecisionnelle",
+      "raison": "Contredit la regle 6 de CLAUDE.md et l'interface REELLEMENT LIVREE en L3, qui declare `?string`. Signale par ARCHI-L3 (AMB-L3-06) et TOUJOURS NON CORRIGE au 17/09/2026. Le code est juste, la documentation est fausse — c'est le sens le moins dangereux de l'ecart, mais un developpeur de L5 qui lit la documentation ecrira un float.",
+      "date": "2026-09-17",
+      "revoir_si": "Correction documentaire a passer avec le prochain lot qui touche docs/ — hors perimetre de cette mission."
+    }
+  ],
+
+  "ambiguites_moa_a_trancher": [
+    {
+      "id": "AMB-L5-01",
+      "objet": "CONTRADICTION DOCUMENTAIRE — docs/architecture.md ligne 48 contre docs/schema-donnees.md lignes 554-559 et docs/api.md ligne 117",
+      "constat": "docs/architecture.md annonce que l'ecouteur OuvrirEntreePipeline « cree une entree en attente de barème » (RG-P03). C'est IMPOSSIBLE avec le dictionnaire : pilotage.entree_pipeline exige ligne_offre_id, bareme_id, etape_bareme_id, concurrence_a_entree, probabilite_base, plafond et montant_estime, dont aucun ne peut etre renseigne par un automate — EF-P3.4 et EF-P5.3 les font choisir par le commercial. docs/api.md ligne 117 definit d'ailleurs la file d'attente comme « pistes qualifiees SANS entree_pipeline », c'est-a-dire un ensemble DERIVE.",
+      "decision_prise_pour_ne_pas_bloquer_L5": "L'ecouteur n'insere rien ; la file d'attente est derivee (ADR-L5-05). C'est le choix REVERSIBLE : ajouter des lignes plus tard est facile, retirer des lignes creees a tort est une reprise de donnees.",
+      "a_trancher_par": "MOA / redacteur de docs/architecture.md : soit corriger la ligne 48, soit ajouter au dictionnaire un etat « en attente » — ce qui rendrait sept colonnes nullables et RG-P04 ininterpretable."
+    },
+    {
+      "id": "AMB-L5-02",
+      "objet": "RG-P06 — couverture strictement superieure a 75 % SANS decideur de poids 4 rencontre",
+      "constat": "RG-P06 enumere : < 25 % Aucun, 25-50 % Partiel, 50-75 % Direct, « au-dela de 75 % AVEC un decideur de poids 4 rencontre » Engage. Le cas « au-dela de 75 % SANS decideur de poids 4 » n'est nomme nulle part, ni dans le CDC, ni dans docs/calculs.md § 8.",
+      "decision_prise_pour_ne_pas_bloquer_L5": "Classe en « Direct » — le palier immediatement inferieur. Choix conservateur : il ne surevalue jamais l'acces au spectre. La valeur restant confirmable par le commercial (RG-P06), l'erreur eventuelle est corrigeable a la saisie.",
+      "a_trancher_par": "MOA. Si la reponse est « Engage », le predicat du poids 4 devient inutile et RG-P06 se simplifie."
+    },
+    {
+      "id": "AMB-L5-03",
+      "objet": "Piste passee au statut 'gagnee' sans devis accepte",
+      "constat": "RG-P09 impose 100 % a une piste gagnee. Aucun evenement de core n'annonce ce passage : la liste des six s'arrete a DevisAccepte, PistePerdue et PisteAbandonnee. Une piste marquee gagnee sans devis accepte ne produit donc AUCUNE ligne d'historique, bien que sa probabilite passe a 1,0.",
+      "decision_prise_pour_ne_pas_bloquer_L5": "La probabilite reste JUSTE — RG-P09 s'applique a la lecture du statut (ADR-L5-08) — et l'historique est incomplet sur ce cas precis. Aucun evenement n'est invente : creer PisteGagnee serait modifier core depuis un contrat de pilotage.",
+      "a_trancher_par": "MOA et architecte de core : le cas « gagnee sans devis accepte » existe-t-il dans le processus reel ? Si oui, un septieme evenement de core est a prevoir, et c'est une decision de core, pas de pilotage."
+    },
+    {
+      "id": "AMB-L5-04",
+      "objet": "Delai acceptable entre un fait commercial et sa trace dans probabilite_historique",
+      "constat": "ARCHI-L2 puis ARCHI-L3 ont laisse ce budget non formule, ARCHI-L3 notant qu'il devrait l'etre « en L5, ou il aura un consommateur reel ». Le consommateur existe ; le budget n'a toujours ete formule par personne.",
+      "decision_prise_pour_ne_pas_bloquer_L5": "Aucun budget invente. Le backoff [10, 60, 300, 900] fixe de fait une enveloppe de l'ordre de vingt minutes avant echec definitif. Aucune valeur affichee ne depend de ce delai.",
+      "a_trancher_par": "MOA avec l'ingenieur-devops, avant L6 : la cascade et le suivi de periode, eux, LIRONT l'historique."
+    },
+    {
+      "id": "AMB-L5-05",
+      "objet": "Deux lectures de ma part, nommees comme telles, a valider",
+      "constat": "(a) « Un critere de scoring a au moins deux options » — refuse a l'activation (ADR-L5-04). Le CDC ne l'ecrit pas ; un critere a option unique ne discrimine rien et gonfle mecaniquement le plancher score_min. (b) « Activation differee a une date future non supportee » — date_effet est la date d'activation (ADR-L5-03) ; aucune exigence ne demande la programmation, et la supporter couterait la garantie d'unicite de la version en vigueur.",
+      "decision_prise_pour_ne_pas_bloquer_L5": "Les deux sont appliquees et tracees ici.",
+      "a_trancher_par": "MOA, sans urgence : (a) est un assouplissement possible sans migration ; (b) exigerait une contrainte d'exclusion sur intervalles de dates, donc une migration et une reprise."
+    }
+  ],
+
+  "_verification": {
+    "commandes_executees_le_17_09_2026": [
+      "node ~/.claude/equipe/outils/valider-contrat.mjs ARCHI .claude/orchestration/contrats/ARCHI-L5.json  -> CONFORME (apres chacune des huit etapes d'ecriture)",
+      "node ~/.claude/equipe/outils/auditer-schema.mjs .claude/orchestration/contrats/ARCHI-L5.json         -> CONFORME — 18 entite(s) auditee(s), aucun goulot detecte",
+      "php rgp08.php   -> les SIX valeurs de reference de docs/tests.md § 1 reproduites par l'arithmetique entiere d'ADR-L5-01",
+      "php cmp.php     -> 2 082 divergences entier/flottant sur 918 441 combinaisons, toutes d'un dix-millieme par defaut",
+      "php -r extensions -> PHP 8.5.9, bcmath OUI, pcov OUI, gmp NON, intl NON"
+    ],
+    "ce_qui_n_a_pas_ete_execute": "Aucune migration, aucun test de la suite du projet, aucune commande touchant app/, database/, config/ ou tests/ : un dev-backend travaille en parallele sur la couche HTTP de L3. Les 368 tests verts sont un fait RAPPORTE par la mission, pas une mesure de ce contrat."
+  }
+}

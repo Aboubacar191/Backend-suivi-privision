@@ -1,0 +1,66 @@
+{
+  "id": "L2-CORE-TIERS-PISTES-DEVIS",
+  "objectif_metier": "Permettre a un commercial d'enregistrer un prospect, de le suivre jusqu'a une piste d'affaires, d'en tracer les activites et d'emettre un devis — et de convertir ce prospect en client quand l'affaire est gagnee. C'est le coeur du travail commercial quotidien, et la source des six evenements que les modules suivi et pilotage consomment sans jamais se connaitre.",
+  "profils_concernes": ["commercial", "responsable_commercial", "dg_filiale", "dirigeant_groupe"],
+  "interface_requise": false,
+  "choix_structurant": true,
+  "priorite": "must",
+
+  "user_stories": [
+    {"id": "US-21", "role": "commercial", "action": "enregistrer un tiers et etre averti si une fiche proche existe deja dans ma filiale", "benefice": "le referentiel ne se peuple pas de doublons (RG-21)"},
+    {"id": "US-22", "role": "commercial", "action": "ouvrir une piste d'affaires sur un tiers, avec un porteur et d'eventuels co-commerciaux", "benefice": "l'opportunite est suivie et attribuee (RG-02)"},
+    {"id": "US-23", "role": "commercial", "action": "tracer mes activites sur une piste et corriger une saisie recente", "benefice": "l'historique est fidele sans etre falsifiable (RG-10)"},
+    {"id": "US-24", "role": "commercial", "action": "emettre un devis depuis une piste et enregistrer la reponse du client", "benefice": "le cycle s'acheve sur un fait date et opposable"},
+    {"id": "US-25", "role": "responsable commercial", "action": "valider la conversion d'un prospect en client une fois les informations de facturation completes", "benefice": "aucun client n'existe sans dossier exploitable (RG-25)"},
+    {"id": "US-26", "role": "architecte", "action": "que les six evenements core soient emis de facon fiable", "benefice": "suivi et pilotage s'alimentent sans jamais se referencer"}
+  ],
+
+  "regles_gestion": [
+    {"id": "RG-21", "enonce": "La detection de doublon compare le nom normalise et l'identifiant fiscal au sein de la filiale. Elle ALERTE sans bloquer : la creation reste possible apres confirmation.", "source": "metier"},
+    {"id": "RG-02", "enonce": "Une piste a exactement un porteur actif et zero a n co-commerciaux, tous de la filiale de la piste.", "source": "metier"},
+    {"id": "RG-10", "enonce": "La date d'une activite n'est jamais dans le futur. Modification libre pendant le delai parametre, puis correctif trace uniquement.", "source": "metier"},
+    {"id": "RG-22", "enonce": "Aucune suppression physique de piste, activite ni devis : archivage et historisation.", "source": "metier"},
+    {"id": "RG-25", "enonce": "La conversion prospect vers client est IRREVERSIBLE. Elle exige RCCM, compte contribuable, adresse et contact de facturation, conditions de paiement. Une conversion en attente est une ligne historique_statut_tiers a valide_par NULL.", "source": "metier"},
+    {"id": "RG-13", "enonce": "Le statut offre_emise d'une piste n'est atteint que lorsqu'un de ses devis passe a emis.", "source": "metier"},
+    {"id": "RG-16", "enonce": "Le statut gagnee exige un devis accepte. Perdue et abandonnee exigent un motif.", "source": "metier"},
+    {"id": "RGL2-01", "enonce": "Un ecouteur d'evenement qui echoue ne bloque JAMAIS l'action d'origine : il est rejoue par la file default.", "source": "metier"},
+    {"id": "RGL2-02", "enonce": "Aucune Policy commerciale n'appelle filialesAutorisees(). Chaque branche de role est un OCTROI conditionnel, jamais un refus au nom d'un autre role porte (correctif BUG-L1-14).", "source": "deduite"}
+  ],
+
+  "criteres_acceptation": [
+    {"id": "CA-31", "us": "US-21", "etant_donne": "un tiers existant dans ma filiale", "quand": "j'en cree un au nom tres proche ou au meme RCCM", "alors": "je recois 409 avec le doublon probable, ET la creation reste possible apres confirmation explicite"},
+    {"id": "CA-32", "us": "US-21", "etant_donne": "un tiers homonyme dans une AUTRE filiale", "quand": "je cree le mien", "alors": "aucune alerte : la detection est bornee a ma filiale"},
+    {"id": "CA-33", "us": "US-22", "etant_donne": "une piste", "quand": "on tente de lui affecter deux porteurs actifs", "alors": "la base le refuse (index unique partiel), et un co-commercial d'une autre filiale est refuse"},
+    {"id": "CA-34", "us": "US-23", "etant_donne": "une activite", "quand": "on la date dans le futur", "alors": "422 ; et au-dela du delai parametre, la modification directe est refusee au profit d'un correctif trace"},
+    {"id": "CA-35", "us": "US-24", "etant_donne": "un devis", "quand": "il passe a emis", "alors": "la piste passe a offre_emise et l'evenement DevisEmis est publie avec sa charge utile complete"},
+    {"id": "CA-36", "us": "US-25", "etant_donne": "un prospect dont les informations de facturation sont incompletes", "quand": "on demande la conversion", "alors": "elle reste EN ATTENTE, tracee par une ligne historique_statut_tiers a valide_par NULL ; aucun code client n'est attribue"},
+    {"id": "CA-37", "us": "US-25", "etant_donne": "un tiers devenu client", "quand": "on tente de le ramener au statut prospect", "alors": "l'operation est refusee : la conversion est irreversible"},
+    {"id": "CA-38", "us": "US-26", "etant_donne": "un ecouteur qui leve une exception", "quand": "l'evenement core est publie", "alors": "l'action d'origine ABOUTIT malgre tout, et l'ecouteur est rejoue par la file"},
+    {"id": "CA-39", "us": "US-26", "etant_donne": "le code du lot", "quand": "on cherche une reference de suivi vers pilotage ou l'inverse, et les FK croisant les deux schemas", "alors": "aucune reference executable et zero cle etrangere croisee"},
+    {"id": "CA-40", "us": "US-22", "etant_donne": "une piste, une activite ou un devis", "quand": "on tente une suppression physique", "alors": "elle est refusee : seuls l'archivage et l'historisation existent"},
+    {"id": "CA-41", "us": "US-22", "etant_donne": "un utilisateur de la filiale A", "quand": "il liste ou consulte tiers, pistes, activites et devis", "alors": "aucune ligne de la filiale B n'apparait, listes et recherche comprises"},
+    {"id": "CA-42", "us": "US-26", "etant_donne": "un compte cumulant dg_filiale(A) et dirigeant_groupe supervisant B", "quand": "il consulte une ressource commerciale de B", "alors": "l'acces lui est accorde au titre du second role : ajouter un role ne retire JAMAIS un acces (BUG-L1-14)"},
+    {"id": "CA-43", "us": "US-26", "etant_donne": "le depot apres le lot", "quand": "on execute migrations, tests, pint, phpstan niveau 6 et phpmd", "alors": "tous sortent en code 0"}
+  ],
+
+  "cas_limites": [
+    "tiers sans contact : la conversion doit alors echouer explicitement, pas silencieusement",
+    "piste dont le porteur est desactive entre-temps",
+    "activite rattachee a un tiers sans piste",
+    "devis emis puis pistes archivee : l'evenement reste coherent",
+    "deux conversions simultanees sur le meme tiers",
+    "ecouteur pilotage absent parce que le module est inactif pour la filiale"
+  ],
+
+  "hors_perimetre": [
+    "Lignes de devis, catalogue, circuit de validation, PDF, numerotation : lot L4.",
+    "Portefeuilles, affectations de comptes, spectre de decision, actions a suivre : lot L3.",
+    "Tout le module pilotage : lots L5 et L6.",
+    "Tableaux de bord, consolidation, exports, notifications : lot L7.",
+    "Toute conversion multi-devise : mono-devise XOF en v1 (ADR-L0-06).",
+    "Fusion de fiches en doublon confirme : reserve, non traitee en L2.",
+    "Tracabilite du REFUS de conversion : reserve, non traitee en L2.",
+    "Numerotation des devis en mode Pilocom autonome : reserve, relevant de L4.",
+    "Le 2FA : reporte (reserve R-02)."
+  ]
+}

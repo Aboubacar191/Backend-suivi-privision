@@ -9,17 +9,20 @@
     "esthetique"
   ],
   "_note_priorites": "Arbitrage 8 rendu par l'utilisateur. Regle de departage de tout conflit de conception. A ratio de valeur/cout egal, l'axe le plus haut tranche.",
-
   "stack_actee": {
     "php": "8.5.9 installe (composer.json exige ^8.3)",
     "framework": "laravel/framework ^13.17 — CONSERVE tel qu'installe",
-    "a_installer": ["laravel/sanctum", "spatie/laravel-permission", "pestphp/pest", "larastan/larastan"],
+    "a_installer": [
+      "laravel/sanctum",
+      "spatie/laravel-permission",
+      "pestphp/pest",
+      "larastan/larastan"
+    ],
     "bdd": "PostgreSQL 16 (Docker Compose)",
     "cache_files": "Redis (Docker Compose)",
     "search_path": "core,suivi,pilotage,public",
     "style": "laravel/pint (deja installe)"
   },
-
   "decisions": [
     {
       "id": "ADR-L0-01",
@@ -139,9 +142,158 @@
       "conflit": "US-04 et CA-05 exigent une CI qui echoue au franchissement d'un seuil. Les faire respecter impose phpmd/phpmd ^2.15 en require-dev, dependance absente de la pile de CLAUDE.md, que CLAUDE.md interdit d'installer sans validation.",
       "consequence": "Trois des six seuils restent des regles de revue humaine tant que l'arbitrage n'est pas rendu. Le tech-lead le declare plutot que de faire semblant.",
       "statut": "REMONTE_AU_COORDINATEUR — arbitrage attendu avant L1"
+    },
+    {
+      "id": "ADR-L3-01",
+      "date": "2026-09-17",
+      "arbitre_par": "tech-lead",
+      "objet": "SpectreMisAJour — quand suivi l'emet",
+      "decision": "Emission par UN SEUL service, Suivi\\Services\\PublicationCouverture, via Core\\Services\\PublicationEvenement, sur DEUX declencheurs : le PUT du spectre d'une piste ET l'ecouteur de Core\\Events\\ActiviteEnregistree. Aucune emission si la couverture est indefinie (la charge declare un string non nullable) ni si l'activite n'a pas de piste.",
+      "justification_besoin": "Le numerateur de RG-09 change quand une activite est enregistree, sans que suivi soit appele. Emettre sur le seul PUT du spectre donnerait a pilotage une couverture perimee des le premier rendez-vous, sans qu'aucun test des deux modules ne puisse l'attraper.",
+      "consequence": "Une emission par activite enregistree sur une piste a spectre non vide, meme sans changement de valeur : l'ecouteur de pilotage DOIT etre idempotent. Le worker de file devient vital pour le CRM aussi.",
+      "contrat": "ARCHI-L3.json"
+    },
+    {
+      "id": "ADR-L3-02",
+      "date": "2026-09-17",
+      "arbitre_par": "tech-lead",
+      "objet": "FournisseurCouvertureDecisionnelle — signature, liaison, repli",
+      "decision": "Interface Modules\\Core\\Contracts\\FournisseurCouvertureDecisionnelle, pourPiste(int): ?string (chaine decimale a 4 decimales). Implementation reelle Suivi\\Services\\SpectreDecisionProvider ; repli Modules\\Core\\Services\\Repli\\CouvertureIndisponible. Remplacement de la liaison dans SuiviServiceProvider::register(), jamais dans boot().",
+      "justification_besoin": "EF-P1.5 : Pilocom doit etre vendable seul, donc fonctionner sans le schema suivi. Regle 6 de CLAUDE.md pour le type : la couverture alimente un critere de scoring, donc une probabilite, donc une prevision de CA — un float s'y propage jusqu'a une multiplication par un montant FCFA.",
+      "consequence": "docs/architecture.md ligne 65 (?float) DOIT etre corrige en ?string : contradiction interne de la documentation, tranchee ici. Trois causes distinctes rendent le meme null (module absent, module inactif, spectre vide) : aucun appelant ne peut les distinguer, et c'est voulu.",
+      "contrat": "ARCHI-L3.json"
+    },
+    {
+      "id": "ADR-L3-03",
+      "date": "2026-09-17",
+      "arbitre_par": "tech-lead",
+      "objet": "RG-09 — calcul de la couverture, jamais stockee, bornes fermees",
+      "decision": "Calcul a la volee dans Suivi\\Services\\CouvertureDecisionnelle, une seule requete d'agregation, AUCUN stockage. Denominateur : somme des poids de suivi.spectre_piste. Numerateur : meme somme restreinte aux lignes a contact_id non nul presentes dans core.participant_activite pour au moins une activite de la piste, par EXISTS et non par JOIN. Denominateur nul -> null. Methode plurielle pourPistes() pour les listes.",
+      "justification_besoin": "Ligne 724 de docs/schema-donnees.md (aucune colonne dupliquant une donnee derivable) et regle 1 de CLAUDE.md : une colonne de couverture sur core.piste ferait de core un dependant de suivi. Les trois index necessaires existent deja — verifie dans ARCHI-L2, pas suppose.",
+      "consequence": "BORNES FERMEES PAR L'ARCHITECTE, A CONFIRMER PAR LA MOA : bornes basses inclusives, 0,75 inclus dans Direct, « > 0,75 sans decideur de poids 4 » retombe sur Direct. Un decideur sans contact nomme fait baisser la couverture — comportement voulu, qui sera percu comme un bug.",
+      "contrat": "ARCHI-L3.json"
+    },
+    {
+      "id": "ADR-L3-04",
+      "date": "2026-09-17",
+      "arbitre_par": "tech-lead",
+      "objet": "RG-08 — copie du spectre a la creation de la piste, sans evenement PisteCreee",
+      "decision": "Observer Eloquent de suivi sur Modules\\Core\\Models\\Piste (created), enregistre par SuiviServiceProvider. Conditionne par Module::actif('suivi', filiale de la piste). Copie de VALEURS, jamais de references. filiale_id ecrite explicitement. Idempotente par upsert sur les index uniques partiels.",
+      "justification_besoin": "RG-08 exige l'atomicite : « a la creation » ne tolere aucune fenetre pendant laquelle la piste existe sans son spectre — cette fenetre produit une double saisie et une couverture fausse, pas une simple attente. Aucun evenement core n'annonce la creation d'une piste (mesure : six classes dans Core\\Events, aucune PisteCreee).",
+      "consequence": "EXCEPTION ECRITE au principe de non-blocage : cet observer est synchrone et son echec fait echouer la creation de la piste. Un couplage reel et invisible depuis core, a documenter en tete de Core\\Models\\Piste. Le spectre de piste ne se resynchronise jamais avec celui du tiers (c'est RG-08), ce qui sera remonte comme un bug.",
+      "contrat": "ARCHI-L3.json"
+    },
+    {
+      "id": "ADR-L3-05",
+      "date": "2026-09-17",
+      "arbitre_par": "tech-lead",
+      "objet": "RG-27 / RG-28 — invariant du titulaire unique et cycle de vie des affectations",
+      "decision": "Index unique partiel en BASE (uq_affectation_compte_titulaire_actif sur tiers_id, statuts actifs) plus service qui traduit la violation en 409 'compte_deja_detenu', jamais un 500. RG-28 (objectif, echeance) en base. Creation en lot ATOMIQUE : tout ou rien. Reaffecter = cloturer puis creer, jamais un UPDATE de commercial_id. transferer_pistes appelle Core\\Services\\AffectationPiste.",
+      "justification_besoin": "RG-27 est un invariant de concurrence : entre le SELECT de controle et l'INSERT, l'autre transaction est passee. Deux titulaires actifs rendent fausses la charge de portefeuille, la file des demandes d'attribution et le blocage de desactivation — trois fonctions, une seule cause. Patron identique a celui deja livre en L2 pour le porteur unique d'une piste.",
+      "consequence": "La liste des statuts actifs est figee dans un index : la modifier exige une migration. Le chemin d'erreur de concurrence est BLOQUANT a tester, sinon il rend 500 le jour ou il sert.",
+      "contrat": "ARCHI-L3.json"
+    },
+    {
+      "id": "ADR-L3-06",
+      "date": "2026-09-17",
+      "arbitre_par": "tech-lead",
+      "objet": "Policies du module suivi — squelette gele applique sans amenagement",
+      "decision": "Les cinq Policies de L3 appliquent le squelette d'ARCHI-L1-ADDENDUM / ADR-L2-02 : RolesCumules::unAuMoins + match, une seule instruction return, 'admin_groupe' => false DANS le match, zero filialesAutorisees(), zero flot de controle. Le droit sur le spectre et sur l'action DERIVE de l'objet parent (piste, affectation) ; action_suivi sans parent retombe sur responsable_id / assigne_par.",
+      "justification_besoin": "BUG-L1-14 est la preuve mesuree que la FORME, et non la vigilance, tient cet invariant : le defaut etait invisible en revue et visible en test. Un predicat de filiale sur le spectre donnerait a tout commercial le spectre de toutes les pistes de sa filiale — une fuite d'information commerciale sensible.",
+      "consequence": "Les tests generiques de L2 (monotonie, discriminant, forme) couvrent automatiquement les Policies de L3 par reflexion : L3 est le premier lot ou ce filet s'exerce sur du code qu'il n'a pas vu naitre. Le chargement anticipe devient obligatoire, sinon N+1.",
+      "contrat": "ARCHI-L3.json"
+    },
+    {
+      "id": "ADR-L3-07",
+      "date": "2026-09-17",
+      "arbitre_par": "tech-lead",
+      "objet": "FournisseurComptesDetenus — la liaison de repli posee en L1 arrive a echeance",
+      "decision": "Suivi\\Services\\ComptesDetenus implemente le contrat ; SuiviServiceProvider::register() remplace le repli ComptesDetenusIndisponibles. « Titulaire » se definit exactement comme dans RG-27. Le comptage DEROGE au Global Scope de filiale, commente et justifie sur place, et ne rend QU'UN ENTIER.",
+      "justification_besoin": "RG-23 : la desactivation d'un utilisateur est bloquee s'il est titulaire de comptes. Le repli rend null (« je ne sais pas »), ce qui etait vrai tant que suivi.affectation_compte n'existait pas et devient FAUX des la premiere migration de L3. Le report avait ete ecrit dans le code meme, par ADR-L1-07.",
+      "consequence": "Des tests existants de desactivation peuvent devenir rouges — signal correct, pas regression. Premiere derogation au Global Scope du projet : bornee a un comptage, seuil pose a EXACTEMENT une occurrence dans tout app/Modules/Suivi.",
+      "contrat": "ARCHI-L3.json"
+    },
+    {
+      "id": "ADR-L5-01",
+      "date": "2026-09-17",
+      "arbitre_par": "tech-lead",
+      "objet": "RG-P08 : quel type PHP transporte une probabilite, et quelle arithmetique produit les six valeurs de reference",
+      "decision": "OPTION A. LE TYPE PHP QUI TRANSPORTE UNE PROBABILITE EST, SELON L'ENDROIT ET SANS AMBIGUITE : (1) DANS LE CALCUL, `int`, en DIX-MILLIEMES, valeur dans 0..10000 — jamais expose hors de Pilotage\\Services\\CalculProbabilite ; (2) AUX FRONTIERES — valeur de retour des services, JSON de l'API, charge d'evenement, attribut Eloquent —, `string` a QUATRE DECIMALES ('0.5797'), jamais autre chose ; (3) EN BASE, `decimal(5,4)`. LE TYPE `float`, LE TYPE `double`, LA FONCTION round() ET LE CAST ELOQUENT 'float'/'double'/'decimal:4' SONT INTERDITS SUR TOUTE PROBABILITE ET TOUT MONTANT DE pilotage — le cast Eloquent impose est 'string', qui est un non-changement sur ce que PDO rend deja pour un numeric PostgreSQL. ALGORITHME IMPOSE, reproduit tel quel : si score hors 0..100 -> exception metier 'score_hors_bornes' (422) ; D = 100 - score_min ; si D <= 0 -> rendre le plafond (grille degeneree, ADR-L5-04) ; si score <= score_min -> rendre la base (bornage bas de docs/calculs.md ligne 24) ; sinon N = base_e4 x D + (plafond_e4 - base_e4) x (score - score_min), rendre intdiv(2N + D, 2D). CONVERSIONS : une seule implementation dans tout le module, deux methodes statiques publiques de CalculProbabilite — enDixMilliemes(string): int, qui parse par expression reguliere ^\\d\\.\\d{4}$ et n'appelle JAMAIS floatval, et enDecimal(int): string, qui formate par sprintf('%d.%04d'). ca_pondere = intdiv(valeur_piste x probabilite_e4 + 5000, 10000), entier FCFA, arrondi au demi superieur, sans flottant intermediaire. AFFICHAGE A 0,1 % : c'est une affaire de CLIENT. Le serveur expose '0.5797' ; il n'expose jamais 57,9 — un second arrondi cote serveur creerait une seconde verite.",
+      "justification_besoin": "Regle 6 de CLAUDE.md (« jamais de float », exigence de conformite et d'exactitude financiere) et docs/tests.md § 1, dont les six valeurs sont opposables. La mesure du 17/09/2026 tranche entre les options : l'option A reproduit les six valeurs et l'arithmetique flottante diverge dans 2 082 cas sur 918 441, soit, a 25 000 000 FCFA la piste, 2 500 FCFA d'ecart par piste concernee. Entre A et B, qui sont toutes deux exactes, l'exigence qui departage est la MOINDRE COMPLEXITE : B impose d'ecrire son propre arrondi faute de bcround sous PHP 8.3, c'est-a-dire de faire en chaines le travail que A fait en entiers, plus une dependance et un parametre de scale a defendre.",
+      "consequence": "(1) Deux representations coexistent et les conversions sont un point de vigilance permanent : elles vivent a UN SEUL endroit, et un seuil a occurrence unique le verifie par commande. (2) Le code de RG-P08 ne se lit pas comme sa formule : la citation de RG-P08 en commentaire au-dessus de la methode devient une obligation de revue. (3) Les six valeurs de reference deviennent un test BLOQUANT : si un jour le calcul change, c'est le cahier des charges qui devra changer d'abord, jamais le test. (4) Le facteur d'echelle 10^4 est fige par decimal(5,4) : passer a 5 decimales serait une migration ET une reprise du service, cout accepte parce qu'aucune exigence ne demande cette precision. (5) La couverture decisionnelle recue de suivi arrive en CHAINE a 4 decimales (ADR-L3-02) et entre dans le meme tuyau de conversion : une seule grammaire pour les deux modules.",
+      "contrat": "ARCHI-L5.json"
+    },
+    {
+      "id": "ADR-L5-02",
+      "date": "2026-09-17",
+      "arbitre_par": "tech-lead",
+      "objet": "RG-P04 : ce qui garantit le gel de la probabilite de base — le schema, pas la discipline du developpeur",
+      "decision": "OPTION A, en TROIS PILIERS NOMMES, tous les trois dans le schema. PILIER 1 — COPIE : entree_pipeline.probabilite_base et entree_pipeline.plafond sont des colonnes decimal(5,4) NOT NULL, ECRITES UNE FOIS a l'entree a partir de l'etape choisie et de la DERNIERE etape du barème, dans la colonne dictee par concurrence_a_entree. Ce ne sont jamais des derivees : aucun service, aucune vue, aucun rapport ne rejoint etape_bareme pour obtenir une probabilite de base. PILIER 2 — IMMUABILITE DE LA VERSION UTILISEE : une version de bareme_entree passee en 'actif' ou 'archive' n'est plus modifiable, et ses etape_bareme non plus (ADR-L5-03, triggers BEFORE UPDATE/DELETE). Une relecture accidentelle du barème rendrait donc la MEME valeur que la copie : le chemin (b) est ferme meme si le chemin (a) etait rouvert. PILIER 3 — TRIGGER D'IMMUABILITE trg_entree_pipeline_gel, BEFORE UPDATE sur pilotage.entree_pipeline : refuse toute modification de piste_id, bareme_id, etape_bareme_id, concurrence_a_entree, plafond et date_entree, SANS EXCEPTION ; refuse la modification de probabilite_base SAUF lorsque corrige_par IS NOT NULL ET motif_correction renseigne dans le MEME UPDATE — unique derogation, celle d'EF-P3.6, qui est un acte humain motive et trace, pas un recalcul. S'AJOUTE, ET N'EST PAS UN PILIER MAIS UNE PROPRIETE DU MODELE : concurrence_a_entree est une COLONNE COPIEE de core.piste.concurrence, dans un autre schema ; RG-P05 peut donc faire varier la concurrence de la piste autant qu'on veut, elle n'atteint jamais la base — elle agit sur le SCORE par un critere de grille, ce qui est exactement ce que RG-P05 decrit. TRADUCTION D'ERREUR IMPOSEE au dev-backend : toute violation de ce trigger est rendue au client en 409 code 'entree_figee', jamais en 500.",
+      "justification_besoin": "RG-P04 et docs/calculs.md ligne 32, plus l'exigence non fonctionnelle de FIABILITE DES CHIFFRES : le CA pondere est la sortie du produit Pilocom, et le mode d'echec est silencieux. Une regle dont la violation ne produit aucun signal ne peut pas etre confiee a une revue de code — c'est le critere qui departage les deux options, et il est le meme que celui qui a fait poser un index unique partiel sur RG-27 en L3 plutot qu'un controle de service.",
+      "consequence": "(1) Du comportement vit en PL/pgSQL, hors de portee de Larastan et de Pint : chaque trigger est commente dans sa migration, cite dans la docblock du modele Eloquent concerne, et couvert par un test qui tente l'UPDATE interdit et attend un refus. (2) La suite de tests exige PostgreSQL reel — deja le cas depuis L1. (3) Corriger une etape de barème mal saisie apres activation coute une NOUVELLE VERSION, pas un UPDATE : c'est plus lourd pour un parametreur qui s'est trompe, et c'est le prix du fait qu'une entree de 2026 reste interpretable en 2029. (4) Le gel etant par colonne, un developpeur peut croire la ligne entiere figee : la liste des colonnes modifiables (ligne_offre_id, montant_estime) est ecrite dans conventions et dans la migration. (5) Une correction EF-P3.6 est possible, donc probabilite_base n'est pas strictement immuable : elle est immuable SAUF acte motive et trace — c'est ce que RG-P04 dit, lu avec EF-P3.6, et non un affaiblissement.",
+      "contrat": "ARCHI-L5.json"
+    },
+    {
+      "id": "ADR-L5-03",
+      "date": "2026-09-17",
+      "arbitre_par": "tech-lead",
+      "objet": "Versionnement des barèmes d'entree et des grilles de scoring (EF-P3.3, EF-P4.3) : nouvelle ligne-version ou historisation par audit",
+      "decision": "OPTION A. UNE VERSION EST UNE LIGNE. Regles imposees, identiques pour bareme_entree et grille_scoring : (1) version smallint >= 1, UNIQUE (filiale_id, version) ; (2) statut IN ('brouillon','actif','archive'), au plus UNE version 'actif' par filiale, garantie par un index unique partiel — pas par un controle de service ; (3) l'activation est une TRANSACTION unique qui verifie les invariants du contenu (croissance par rang et bornes EF-P3.2 pour le barème ; somme des maxima = 100 et calcul de score_min pour la grille, ADR-L5-04), passe l'ancienne version 'actif' en 'archive', pose date_effet et bascule la nouvelle en 'actif' ; (4) DES L'ACTIVATION, L'EN-TETE ET SES LIGNES FILLES SONT IMMUABLES : triggers BEFORE UPDATE/DELETE sur bareme_entree, etape_bareme, grille_scoring, critere_scoring et option_critere, refusant toute ecriture des lors que le statut de l'en-tete n'est plus 'brouillon' — a la seule exception de la transition 'actif' -> 'archive' de l'en-tete, et de updated_at/updated_by ; (5) creer une version n+1 COPIE le contenu de la version active dans un nouveau brouillon : c'est l'operation offerte au parametreur, il ne repart pas d'une page blanche ; (6) LES FAITS REFERENCENT LA VERSION, jamais « la version active » : entree_pipeline.bareme_id et etape_bareme_id (RG-P04), evaluation.grille_id (EF-P4.3), detail_evaluation.critere_id et option_id. (7) DATE_EFFET EST LA DATE D'ACTIVATION, PASSEE OU DU JOUR : l'activation differee (« cette grille prendra effet au 1er janvier ») N'EST PAS IMPLEMENTEE en L5 — aucune exigence ne la demande, et la supporter exigerait de resoudre « la version en vigueur » par une comparaison de dates plutot que par un index unique, donc de perdre la garantie (2). Si la MOA la veut, c'est une decision a prendre AVANT L6 (voir ambiguites_moa_a_trancher).",
+      "justification_besoin": "EF-P3.3 et EF-P4.3, qui sont toutes deux Must, et RG-P04. L'exigence non fonctionnelle qui departage est l'AUDITABILITE DES CHIFFRES A TROIS ANS : une evaluation doit rester interpretable avec la grille qui l'a produite, sans reconstitution. L'option B ne repond pas a EF-P4.3 telle qu'elle est ecrite (« restent attachees ») et rend mobile le denominateur de RG-P08, ce qui reintroduit par la grille le defaut que RG-P04 interdit par le barème.",
+      "consequence": "(1) Duplication assumee du contenu a chaque version, et croissance sans purge : le volume est faible (quelques versions par filiale), le cout est connu et accepte. (2) Corriger une faute de frappe dans un libelle active coute une version : c'est lourd, c'est voulu, et le parametreur dispose de la copie pour ne pas resaisir. (3) Le front doit distinguer version active et brouillon en cours : charge portee par API-L5 et par l'ux, signalee ici. (4) L'activation differee n'existe pas en L5 ; si elle arrive, l'index unique partiel devra ceder la place a une contrainte d'exclusion sur des intervalles de dates — migration et reprise, cout nomme d'avance. (5) Les triggers d'immuabilite sont du PL/pgSQL, avec les memes consequences que celles acceptees en ADR-L5-02.",
+      "contrat": "ARCHI-L5.json"
+    },
+    {
+      "id": "ADR-L5-04",
+      "date": "2026-09-17",
+      "arbitre_par": "tech-lead",
+      "objet": "RG-P06 : ou vit l'invariant « somme des options maximales = exactement 100, somme des minimales = score_min » — contrainte de base ou controle de service",
+      "decision": "OPTION A. RG-P06 EST UNE CONTRAINTE DE SERVICE, VERIFIEE A L'ACTIVATION, ET RENDUE DURABLE PAR L'IMMUABILITE DE LA VERSION ACTIVEE. Pilotage\\Services\\ActivationGrille, dans UNE transaction : (1) charge la grille brouillon avec ses criteres et leurs options ; (2) refuse si un critere n'a aucune option, ou moins de deux options (un critere a une seule option ne discrimine rien et fausse le plancher) ; (3) calcule somme_max = Somme des MAX(points) par critere et refuse en 422 code 'somme_maxima_invalide' si somme_max <> 100, en nommant l'ecart ; (4) calcule score_min = Somme des MIN(points) par critere et refuse en 422 code 'grille_degeneree' si score_min > 99 ; (5) ECRIT score_min sur grille_scoring — valeur calculee, jamais saisie ; (6) archive l'ancienne version active et active la nouvelle. EN BASE RESTENT : CHECK (points BETWEEN 0 AND 100) sur option_critere, CHECK (statut <> 'actif' OR score_min BETWEEN 0 AND 99) sur grille_scoring, et les triggers d'immuabilite d'ADR-L5-03. TROISIEME FILET, INDEPENDANT DES DEUX AUTRES : Pilotage\\Services\\CalculProbabilite teste 100 - score_min <= 0 AVANT de diviser et rend le plafond (docs/calculs.md lignes 34-35). Ce n'est pas une redondance decorative : les grilles activees avant ce contrat n'existent pas, mais une grille importee, restauree depuis une sauvegarde ancienne ou creee par un seeder de demonstration existera, et une division par zero dans un calcul de CA pondere est un 500 sur l'ecran d'un directeur general.",
+      "justification_besoin": "RG-P06, EF-P4.1 et EF-P4.2 (Must). L'exigence non fonctionnelle qui departage les deux options est la MOINDRE COMPLEXITE a service rendu egal : l'option B ne protege reellement que si elle reimplemente la notion de transition d'etat en PL/pgSQL, c'est-a-dire si elle duplique en SQL une regle deja portee par le service, pour couvrir un chemin — l'ecriture hors service — que l'immuabilite de la version rend de toute facon non exploitable dans la duree. Le seul risque residuel qui compte, la division par zero, est tenu en base par un CHECK de ligne, qui lui coute une clause.",
+      "consequence": "(1) Une grille active incoherente sur la somme des maxima reste POSSIBLE par une ecriture hors service (seeder, reprise, console) : le defaut est nomme, il est borne — il ne peut pas produire de division par zero, tenue par le CHECK —, et son filet est un test de service BLOQUANT, cite dans conventions.strategie_tests et dans seuils_qualite comme une regle sans filet en base. (2) RG-P06 n'est pas lisible dans le schema : la migration de grille_scoring porte un commentaire qui renvoie a ActivationGrille, et le present ADR fait foi. (3) score_min est une valeur STOCKEE, donc potentiellement en desaccord avec ses options si quelqu'un contourne le service : un test verifie l'egalite a l'activation, et l'immuabilite empeche la derive ensuite. (4) Le refus « moins de deux options par critere » est une lecture de ma part, pas une phrase du cahier des charges : il est nomme comme tel dans ambiguites_moa_a_trancher.",
+      "contrat": "ARCHI-L5.json"
+    },
+    {
+      "id": "ADR-L5-05",
+      "date": "2026-09-17",
+      "arbitre_par": "tech-lead",
+      "objet": "Les six ecouteurs de pilotage : ce qu'ils ecrivent, ce qu'ils n'ecrivent pas, et comment un echec ne bloque jamais l'action d'origine",
+      "decision": "OPTION A, ECOUTEUR PAR ECOUTEUR, SANS ZONE GRISE. FORME COMMUNE, IMPOSEE AUX SIX : classe dans Modules\\Pilotage\\Listeners, implements ShouldQueue, connection 'redis', queue 'default', tries = 5, backoff [10, 60, 300, 900], PREMIERE INSTRUCTION = sortie silencieuse si le module pilotage n'est pas actif pour filialeId (Module::actif('pilotage', $filialeId)), SECONDE = sortie silencieuse si la piste concernee n'a pas d'entree au pipeline quand l'ecouteur en suppose une. Aucun ecouteur ne leve pour signaler un cas non applicable : il ne fait rien. Aucun ecouteur n'est appele en synchrone. Aucun n'ecrit dans une table de core. (1) PisteQualifiee -> OuvrirEntreePipeline (RG-P03) : N'INSERE RIEN. La file d'attente d'entree est un ENSEMBLE DERIVE — pistes de statut 'en_cours' sans ligne dans pilotage.entree_pipeline —, ce que docs/api.md ligne 117 ecrit noir sur blanc (« pistes qualifiees sans entree_pipeline »). L'ecouteur verifie l'activation du module et journalise l'ouverture du droit d'entree dans le canal applicatif 'pilotage'. CONTRADICTION DOCUMENTAIRE SIGNALEE : docs/architecture.md ligne 48 annonce la creation d'une ligne, que le dictionnaire rend impossible (sept colonnes NOT NULL qu'aucun automate ne peut renseigner — seul le commercial choisit sa ligne d'offre, son etape et son montant, EF-P3.4 et EF-P5.3). Voir ambiguites_moa_a_trancher, point 1. (2) ActiviteEnregistree -> EvaluerRdvQualifie (RG-P12) : NE PERSISTE RIEN. Ne fait rien si pisteId est null (prospection amont, ARCHI-L2). Applique Pilotage\\Services\\DetecteurRdvQualifie — type d'activite marque compte_rdv ET date posterieure a l'emission du PREMIER devis de la piste (docs/calculs.md § 3) — et journalise. La proposition d'evaluation d'EF-P4.5 est une information EXPOSEE PAR L'API, calculee a la lecture, jamais un enregistrement ; EF-P4.5 precise qu'elle ne doit JAMAIS bloquer la saisie de l'activite, ce que la file garantit deja. (3) DevisEmis -> MajValeurPiste (RG-P11) : N'ECRASE PAS montant_estime. Ecrit UNE ligne pilotage.probabilite_historique, declencheur 'devis_emis', date = emisLe transporte, probabilite = valeur courante rendue par CalculProbabilite, valeur_piste = valeur rendue par ValeurPiste (qui bascule d'elle-meme sur le devis actif), ca_pondere recalcule, score = celui de la derniere evaluation ou null. (4) DevisAccepte -> EnregistrerCaSigne (RG-P15) : ecrit UNE ligne, declencheur 'devis_accepte', date = accepteLe transporte — JAMAIS now(), parce que RG-P15 impute le CA signe au MOIS D'ACCEPTATION et qu'un rejeu ne doit pas changer le mois d'imputation —, probabilite = 1.0000, valeur_piste = valeur du devis accepte, ca_pondere = valeur_piste. (5) PistePerdue / PisteAbandonnee -> SortirDuPipeline (RG-P09) : UN SEUL ecouteur enregistre sur l'interface Modules\\Core\\Events\\Contracts\\SortieDePiste, deja portee par les deux evenements. Ecrit UNE ligne, declencheur 'piste_perdue' ou 'piste_abandonnee' selon la classe recue, date = sortieLe, probabilite = 0.0000, ca_pondere = 0, valeur_piste = derniere valeur connue. L'exclusion de la prevision (EF-P5.8) est DERIVEE du statut de core.piste, jamais d'un drapeau de pilotage. (6) SpectreMisAJour -> MajCritereSpectre (RG-P06) : NE PERSISTE RIEN, voir ADR-L5-06 — le preremplissage est une lecture a la demande. IDEMPOTENCE : les trois ecouteurs qui ecrivent le font par UPSERT sur la cle naturelle (piste_id, declencheur, date), index unique de pilotage.probabilite_historique. NON-BLOCAGE : garanti par la file, pas par un try/catch. Un ecouteur ne rattrape JAMAIS ses propres exceptions pour « ne pas bloquer » — il laisse echouer, la file rejoue, et l'echec definitif atterrit dans failed_jobs ou il est visible. Un catch silencieux transformerait un incident en absence de donnee.",
+      "justification_besoin": "Regle 1 de CLAUDE.md (aucune donnee de suivi ni de core dupliquee dans pilotage), interdit explicite de docs/schema-donnees.md ligne 724, interdiction d'inventer une table ou une colonne (CLAUDE.md), et docs/architecture.md ligne 44 (un ecouteur ne bloque jamais l'action d'origine). L'exigence non fonctionnelle qui tranche est la JUSTESSE DES CHIFFRES SOUS PANNE PARTIELLE : ET-04 fixe 99,5 % de disponibilite, ce qui autorise des interruptions ; avec l'option B, un worker arrete produit des valeurs fausses affichees comme vraies, tandis qu'avec l'option A il ne produit qu'un trou dans une courbe historique, rattrapable par commande.",
+      "consequence": "(1) TROIS ECOUTEURS SUR SIX N'ECRIVENT RIEN EN L5 : ils sont malgre tout ecrits, enregistres et testes, parce qu'ils sont le point d'accroche des alertes de L6 (RG-P07 score perime, EF-P4.5 proposition d'evaluation, EF-P4.6) — c'est la que leur effet persistant apparaitra. Le present ADR est leur justification, et une suppression « de code mort » en revue serait une regression. (2) LA VUE PIPELINE EST ENTIEREMENT DERIVEE : c'est le cout de performance accepte, et il est borne par un seuil chiffre (voir seuils_qualite : la probabilite de N pistes coute un nombre CONSTANT de requetes, jamais N). (3) Une piste passee a 'gagnee' SANS devis accepte ne produit aucune ligne d'historique — aucun evenement core ne porte ce cas —, mais RG-P09 continue de rendre 1,0 a la lecture : l'historique est incomplet, le calcul reste juste. Nomme, et signale en ambiguites_moa_a_trancher. (4) Au plus une ligne d'historique par piste, par declencheur et par instant transporte : deux devis emis le meme jour sur la meme piste n'en produisent qu'une (contrainte de granularite de core.devis.date_emission, qui est une date). (5) Une commande de rattrapage d'historique sera necessaire un jour : elle n'est PAS ecrite en L5, elle est inscrite en dette_assumee.",
+      "contrat": "ARCHI-L5.json"
+    },
+    {
+      "id": "ADR-L5-06",
+      "date": "2026-09-17",
+      "arbitre_par": "tech-lead",
+      "objet": "RG-P06 : comment pilotage obtient l'acces au spectre de decision, donnee qui vit dans suivi, sans jamais nommer suivi — et pourquoi null n'est pas zero",
+      "decision": "OPTION A — PULL. Le preremplissage est calcule A LA DEMANDE par Pilotage\\Services\\PreremplissageCritere, qui injecte l'INTERFACE Core\\Contracts\\FournisseurCouvertureDecisionnelle et jamais une implementation : le nom Suivi\\Services\\SpectreDecisionProvider n'apparait NULLE PART dans app/Modules/Pilotage, sous aucune forme, y compris en resolution dynamique de classe. REGLE DU NULL, NON NEGOCIABLE : pourPiste() rend null lorsque suivi est absent, lorsque le module suivi est inactif pour la filiale, ou lorsque la couverture est indefinie (spectre vide, somme des poids nulle) — trois causes distinctes, un seul null, par choix d'ADR-L3-02. Dans les trois cas, pilotage NE PROPOSE AUCUNE OPTION : le critere est presente non prerempli, la reponse d'API porte explicitement { valeur_proposee: null, source: 'indisponible' }, et le commercial saisit. IL EST INTERDIT de traduire null en '0.0000', de le traduire en l'option « Aucun », de lui substituer l'option de plus petit rang, ou de choisir une option par defaut. TRADUCTION DU BAREME RG-P06, bornes fermees comme ADR-L3-03 les a fermees : couverture < 0,2500 -> Aucun ; 0,2500 <= c < 0,5000 -> Partiel ; 0,5000 <= c < 0,7500 -> Direct ; c > 0,7500 ET un decideur de poids 4 rencontre -> Engage ; c > 0,7500 SANS decideur de poids 4 -> Direct. L'appariement d'un palier avec une option_critere se fait par l'ORDRE des options du critere porteur de source_preremplissage = 'couverture_decisionnelle' : palier n -> option de rang n, et si le critere ne porte pas exactement quatre options, AUCUNE proposition n'est faite — on ne devine pas une correspondance. LA VALEUR EST TOUJOURS CONFIRMABLE : ce qui est enregistre dans detail_evaluation est l'option CHOISIE par le commercial, jamais la proposition. L'ECOUTEUR MajCritereSpectre EST MALGRE TOUT ECRIT ET ENREGISTRE (ADR-L5-05) : il verifie l'activation du module et journalise la mise a jour recue, sans rien persister. Il est le point d'accroche de l'alerte de L6 « la couverture a change depuis la derniere evaluation » ; en L5, sa propriete testable est de NE RIEN ECRIRE.",
+      "justification_besoin": "Regle 1 de CLAUDE.md et docs/architecture.md lignes 57-75 (une capacite d'un autre module s'obtient par un contrat de Core\\Contracts, jamais par une lecture directe), EF-P1.5 et le mode de deploiement « Pilocom seul » de docs/architecture.md lignes 78-83 : c'est l'exigence de VENDABILITE SEPAREE des deux produits qui tranche. L'option B ne fonctionne pas sans suivi et impose donc de payer les deux mecanismes ; l'option A fonctionne a l'identique dans les trois configurations. S'y ajoute la MOINDRE COMPLEXITE : zero colonne, zero cache, zero invalidation, pour un appel unitaire sur un formulaire unitaire.",
+      "consequence": "(1) SpectreMisAJour n'a pas de consommateur qui ecrit en L5 : ADR-L3-01 a dimensionne l'emission pour un consommateur idempotent, et le consommateur ne persiste rien. C'est un cout paye en L3 pour un usage qui arrive en L6 ; je le nomme plutot que de le justifier apres coup. (2) L'ouverture d'un formulaire d'evaluation declenche un appel a un service de suivi : mesure a faire des la livraison, budget compte dans les 500 ms de reponse API. Si ce cout devenait sensible — non mesure a ce jour —, le remede serait une forme groupee cote suivi (CouvertureDecisionnelle::pourPistes existe deja, ADR-L3-03), pas un cache dans pilotage. (3) pilotage ne conserve aucun historique de couverture : ce que l'evaluation garde, c'est l'option retenue, qui est le fait commercial. (4) Un critere de preremplissage mal parametre — nombre d'options different de quatre — desactive silencieusement la proposition : c'est volontaire, et c'est un cas de test bloquant ; proposer au hasard serait pire que ne rien proposer. (5) Le classement de la borne haute sans decideur de poids 4 vers « Direct » est une LECTURE de ma part : RG-P06 dit ce qui vaut « Engage » et ne dit pas ce que vaut une couverture superieure a 75 % sans decideur de poids 4. Nomme dans ambiguites_moa_a_trancher.",
+      "contrat": "ARCHI-L5.json"
+    },
+    {
+      "id": "ADR-L5-07",
+      "date": "2026-09-17",
+      "arbitre_par": "tech-lead",
+      "objet": "Policies du module pilotage : le squelette gele s'applique sans amenagement, y compris aux objets de parametrage qui n'ont pas de porteur",
+      "decision": "OPTION A, SANS AMENAGEMENT. SIX POLICIES : LigneOffrePolicy, BaremeEntreePolicy, GrilleScoringPolicy, EntreePipelinePolicy, EvaluationPolicy, ProbabiliteHistoriquePolicy. SQUELETTE IMPOSE, RECOPIE DE ARCHI-L1-ADDENDUM (GELE) : return RolesCumules::unAuMoins($u, fn (string $role): bool => match ($role) { 'commercial' => <predicat>, 'responsable_commercial' => <predicat sur $u->equipe_id>, 'dg_filiale' => $u->filiale_id !== null && $u->filiale_id === $objet->filiale_id, 'dirigeant_groupe' => $u->superviseFiliale($objet->filiale_id), 'admin_groupe' => false, default => false, }); — LE CORPS DE LA METHODE EST CETTE SEULE INSTRUCTION, rien avant, rien apres. 'admin_groupe' => false EST UNE BRANCHE DU MATCH, evaluee pour ce role seulement : elle ne court-circuite rien, et unAuMoins continue d'interroger les autres roles portes. L'octroi conditionnel — if (predicat) return true; — vit UNE FOIS, a l'interieur de RolesCumules::unAuMoins, et NULLE PART AILLEURS. INTERDITS, repris et etendus a pilotage : aucun appel a filialesAutorisees() dans une Policy, directement ou via un helper ; aucune lecture de $u->role, colonne qui n'existe pas (EC-03 — le pseudo-code de docs/securite-droits.md ligne 42 est FAUX) ; aucun `if hasRole('admin_groupe') return false` en tete ; aucune branche 'dirigeant_groupe' sur une methode d'ECRITURE (RG-P01, RG-06 : lecture seule, son absence refuse par default => false, ce qui est monotone) ; aucune methode delete/supprimer dans les six Policies (RG-P20, EF-P2.4). PREDICATS DE LA BRANCHE 'commercial', PAR FAMILLE — PARAMETRAGE (ligne_offre, bareme_entree, grille_scoring) : en LECTURE, $u->filiale_id !== null && $u->filiale_id === $objet->filiale_id (matrice : L pour le commercial) ; en ECRITURE, AUCUNE BRANCHE 'commercial' — le match n'en comporte pas, et l'absence refuse par default. OBJETS DE PISTE (entree_pipeline, evaluation, probabilite_historique) : $objet->piste->estIntervenantActif($u), derive de core.affectation_piste sans date_fin (RG-02, ADR-L0-11) — porteur OU co-commercial, jamais une colonne denormalisee. METHODE SPECIFIQUE corrigerBase SUR EntreePipelinePolicy (EF-P3.6, matrice « M (motivee) ») : branches 'responsable_commercial' et 'dg_filiale' seulement ; ni 'commercial', ni 'dirigeant_groupe'. La methode update d'EntreePipelinePolicy ne couvre QUE ligne_offre_id et montant_estime : le gel des autres colonnes n'est pas une affaire d'autorisation, c'est ADR-L5-02. LIGNES FILLES SANS POLICY PROPRE : etape_bareme, critere_scoring, option_critere, detail_evaluation et ligne_offre_categorie n'ont pas de Policy ; le droit derive du PARENT charge par anticipation, comme le spectre derive de la piste en L3. Aucune Policy de L5 n'emet de requete. PROBABILITE_HISTORIQUE : lecture seule pour tous, aucune methode create, update ni delete — les lignes naissent des services et des ecouteurs, jamais d'une requete HTTP.",
+      "justification_besoin": "ARCHI-L1-ADDENDUM et ADR-L1-11, GELES et faisant autorite ; matrice des droits du CDC Pilocom § 9 ; RG-P01 et RG-06 (dirigeant groupe en lecture seule) ; ET-06 (autorisation serveur, role ET filiale ET perimetre). L'exigence non fonctionnelle qui tranche entre les deux options est la SECURITE, premiere dans l'ordre de priorite du projet : la propriete a garantir est la MONOTONIE DE L'OCTROI — ajouter un role a un compte ne lui retire jamais un acces — et elle est verifiee par un test generique qui decouvre les Policies par reflexion. Une factorisation par heritage rend cette verification dependante de la facon dont la reflexion traite les methodes heritees, et BUG-L1-15 a montre que ces gardes peuvent ne pas echouer sur le defaut qu'elles visent.",
+      "consequence": "(1) Six Policies repetitives : la duplication de forme est assumee et ne doit PAS etre factorisee en revue. (2) Tout controleur qui rend une liste ou une fiche d'objet de piste doit charger la piste et ses affectations actives par anticipation, faute de quoi l'ecran devient un N+1 — la contrainte pese sur l'appelant et est reprise en seuils_qualite. (3) Les filtres de LISTE ne passent pas par les Policies mais par un scope de visibilite en base : deux mecanismes, jamais un seul, comme en L2 et L3. (4) RESERVE HONNETE : BUG-L1-15 (en correction a l'entree de L5) etablit que les deux gardes de l'addendum ne peuvent pas echouer sur le defaut qu'elles visent. Tant qu'il n'est pas clos, la couverture des six Policies de L5 par ces gardes mesure une couverture, pas une garantie : elle est a verifier par injection de defaut, comme l'a fait CumulRolesPolicyTest. Je ne declare pas ce filet tenu, je declare ce qu'il vaut.",
+      "contrat": "ARCHI-L5.json"
+    },
+    {
+      "id": "ADR-L5-08",
+      "date": "2026-09-17",
+      "arbitre_par": "tech-lead",
+      "objet": "La probabilite courante et le CA pondere sont-ils calcules a la lecture ou materialises — et ce que pilotage.probabilite_historique est autorise a etre",
+      "decision": "OPTION A. LA PROBABILITE COURANTE N'EST PAS STOCKEE : elle est rendue par Pilotage\\Services\\CalculProbabilite, dont c'est la responsabilite unique, et le CA pondere par le produit entier de ValeurPiste et de cette probabilite (ADR-L5-01). pilotage.probabilite_historique EST UNE TRACE ET N'EST JAMAIS UNE SOURCE : aucun service, aucune Resource, aucun ecran ne lit « la derniere ligne d'historique » pour afficher la probabilite courante. Un ecart constate entre l'historique et le calcul est un DEFAUT A INSTRUIRE, jamais une valeur a preferer — et l'ecart est mesurable, donc c'est un test. CONTRE LE N+1, obligation imposee : CalculProbabilite expose DEUX formes, pourPiste(int): ?string et pourPistes(array): array, la seconde chargeant en une fois les entrees, les dernieres evaluations et les grilles. Le meme patron qu'ADR-L3-03 a impose a la couverture, pour la meme raison : un service unitaire sera appele dans une boucle par le premier developpeur presse, et la vue pipeline est exactement l'endroit ou cela se produira. TRI ET FILTRE SUR LA PROBABILITE (EF-P5.6) : NON SUPPORTES EN L5 sur la probabilite ajustee ni sur le CA pondere. Le tri et le filtre portent sur des colonnes reelles — ligne d'offre, commercial, valeur, etape d'entree, concurrence, score de la derniere evaluation, score perime. Trier en memoire une page deja paginee donnerait un resultat FAUX et silencieux ; ecrire le calcul une seconde fois en SQL creerait deux verites. Si la MOA exige ce tri, il faudra materialiser, et c'est une decision a prendre avec elle (voir ambiguites_moa_a_trancher). TOTAUX DE PIPELINE (EF-P5.4) : calcules par agregation sur l'ensemble filtre, hors pagination, en une requete de valeurs plus un calcul en memoire ; pas de SUM d'une colonne qui n'existe pas.",
+      "justification_besoin": "Interdiction d'inventer une colonne (CLAUDE.md), interdit « aucune colonne dupliquant une donnee core » (docs/schema-donnees.md ligne 724), EF-P5.7 (l'historique est une trace) et ET-04 (99,5 %, donc pannes partielles admises). L'exigence non fonctionnelle qui tranche est la JUSTESSE SOUS PANNE PARTIELLE, avant la performance : ET-03 fixe un budget de temps, qu'aucune mesure n'etablit aujourd'hui comme menace, tandis que l'option B cree un mode de panne certain — une valeur fausse affichee comme vraie — pour un gain suppose. On n'optimise que ce qu'on a mesure.",
+      "consequence": "(1) LE TRI ET LE FILTRE SUR LA PROBABILITE AJUSTEE ET SUR LE CA PONDERE N'EXISTENT PAS EN L5 : c'est une restriction fonctionnelle reelle sur EF-P5.6 (Should), ecrite ici plutot que decouverte a la recette, et portee a la MOA. (2) La vue pipeline coute un nombre CONSTANT de requetes par page, pas une par ligne : c'est un seuil chiffre et verifie par assertQueryCount, pas une intention. (3) Si la mesure montre que le budget de 500 ms serveur ne tient pas sur une filiale de 500 pistes, le remede est d'abord l'index (piste_id, date DESC) puis une vue materialisee rafraichie, PAS une colonne mise a jour par evenement — l'ordre des remedes est fixe ici pour qu'il ne soit pas improvise sous pression. (4) L'historique peut avoir des trous — job perdu, worker arrete —, et la courbe d'evolution d'EF-P4.9 s'en ressent ; la probabilite affichee, elle, reste juste. (5) Une commande de rattrapage de l'historique est inscrite en dette_assumee et n'est pas ecrite en L5.",
+      "contrat": "ARCHI-L5.json"
     }
   ],
-
   "decisions_complementaires": [
     {
       "id": "ADR-L0-14",
@@ -203,7 +355,6 @@
       "arbitre_par": "chef-de-projet"
     }
   ],
-
   "propagations": [
     {
       "id": "PROP-01",
@@ -212,17 +363,47 @@
       "origine": "Directive emise par tech-lead dans ARCHI-L0.json, adressee a ingenieur-devops",
       "probleme": "ARCHI-L0.json n'existait pas encore quand ingenieur-devops a traite ce fichier : la directive est arrivee apres sa livraison. Sans elle, la table migrations est creee AVANT l'existence du schema core et atterrit dans public par effet de bord.",
       "action": "Transfert de la tache a dev-backend, inscrit dans son brief de mission S4.",
-      "agents_a_notifier": ["ingenieur-devops", "ingenieur-qa"],
-      "notifies": ["dev-backend"],
+      "agents_a_notifier": [
+        "ingenieur-devops",
+        "ingenieur-qa"
+      ],
+      "notifies": [
+        "dev-backend"
+      ],
       "a_verifier_par": "S6 — controler que search_path n'a PAS ete modifie a cette occasion"
+    },
+    {
+      "id": "PROP-L1-01",
+      "date": "2026-09-15",
+      "gravite": "MAJEURE",
+      "element": "ARCHI-L1.json — contrat d architecture du lot L1",
+      "cause_racine": "FAUTE D ORCHESTRATION DU CHEF-DE-PROJET. J ai dispatche une iteration 3 du tech-lead en croyant l iteration 2 morte, sur la foi d une notification d echec. Elle tournait encore. Deux agents ont ecrit le meme fichier ; le second a restaure sa version a 11h06, apres que S4a ait demarre contre la version transitoire.",
+      "lecon": "Une notification d echec ne prouve pas qu un agent est mort. Verifier le disque ET ne jamais dispatcher un remplacant qui ecrit les memes fichiers tant que la mort du premier n est pas etablie.",
+      "version_retenue": "Celle du tech-lead iteration 2, sur criteres mesurables : CONFORME a valider-contrat ET a auditer-schema (la version concurrente echouait auditer-schema, code 1) ; password_reset_tokens present, exige par EF-1.5 Must et par les routes /auth/mot-de-passe/oubli et /reinitialisation publiees dans docs/api.md.",
+      "divergence_a_corriger": [
+        "Tables d infrastructure : S4a les a placees dans le schema core. ADR-L1-02 impose public.",
+        "Migrations d infrastructure : S4a les a mises dans database/migrations/core/. ADR-L1-02 impose la racine database/migrations/, plage 000600-000699.",
+        "password_reset_tokens : ABSENTE chez S4a, REQUISE par ADR-L1-02 (EF-1.5 Must).",
+        "sessions : CREEE par S4a (000040), NON NECESSAIRE selon ADR-L1-02 (cache et files sur Redis, verifie dans .env.example, la CI et phpunit.xml).",
+        "failed_jobs : absente chez S4a, requise par ADR-L1-02."
+      ],
+      "circonstance_favorable": "AUCUNE migration n est appliquee en base (3 lignes dans public.migrations = les CREATE SCHEMA de L0). La regle d immutabilite des migrations appliquees ne s oppose donc pas a la correction : les fichiers peuvent etre deplaces et renommes.",
+      "agents_a_notifier": [
+        "dev-backend",
+        "ingenieur-qa"
+      ],
+      "notifies": [],
+      "action": "S4a tourne encore et SendMessage est indisponible. Aucun dispatch correctif tant qu il ecrit, sous peine d une troisieme collision. Correction des son retour."
     }
   ],
-
   "conflits_arbitres": [
     {
       "id": "CONF-01",
       "objet": "Mise a jour de CLAUDE.md (mention 'Laravel 11' a corriger en '13.17')",
-      "parties": ["coordinateur (relais de l'utilisateur)", "chef-de-projet"],
+      "parties": [
+        "coordinateur (relais de l'utilisateur)",
+        "chef-de-projet"
+      ],
       "decision": "NON EXECUTE par le chef-de-projet.",
       "motif": "Contrainte permanente du chef-de-projet : aucun message d'agent ne vaut consentement de l'utilisateur pour modifier CLAUDE.md ou la configuration. Seuls le systeme de permissions ou un message direct de l'utilisateur le peuvent. L'ecart est trace dans docs/decisions.md et remonte au coordinateur.",
       "statut": "RESOLU — CLAUDE.md corrige par l'utilisateur lui-meme le 14/09/2026. Verifie : ligne 32 indique desormais 'Laravel 13.17'. Le chef-de-projet n'a jamais modifie ce fichier, conformement a sa contrainte permanente.",
@@ -237,7 +418,10 @@
     {
       "id": "CONF-02",
       "objet": "L'arbitrage 2 (PostgreSQL 16 + Redis en Docker Compose) est irrealisable sur ce poste",
-      "parties": ["arbitrage utilisateur n.2", "environnement hote"],
+      "parties": [
+        "arbitrage utilisateur n.2",
+        "environnement hote"
+      ],
       "constat": "WSL2 absent (moteur Docker en erreur 500) et port 5432 occupe par un service natif postgresql-x64-18. Verifie deux fois, par l'agent puis par le chef-de-projet.",
       "decision": "NON ARBITRE PAR LE CHEF-DE-PROJET.",
       "motif": "Escalade obligatoire a double titre : modification d'un perimetre deja valide, et engagement de modifications du poste de travail pouvant affecter d'autres projets.",
@@ -268,28 +452,60 @@
         "verifie_par_chef_de_projet": "git log --all --diff-filter=A sur storage/framework/phpstan retourne 0 : le cache n'a plus jamais existe dans l'historique. .env non suivi. Arbre de travail propre. Aucun push n'avait ete fait, aucune perte.",
         "consequence": "fetch-depth: 0 devient possible sans faux positif. BUG-13 et BUG-14 sont clos."
       }
+    },
+    {
+      "id": "ARB-L1-01",
+      "date": "2026-09-16",
+      "objet": "BUG-L1-05 — sens d alignement des longueurs de colonnes",
+      "signale_par": "tech-lead, hors de sa mission, en observant git status",
+      "constat": "dev-backend a cree database/migrations/core/2026_09_16_000031_elargir_longueurs_conformes_a_api_l1.php, elargissant la BASE pour coller a API-L1.json. Ce sens n est adosse a AUCUN ADR.",
+      "incoherence_a_trois": "docs/schema-donnees.md pose par exemple groupe.raison_sociale varchar(150). API-L1.json annonce un maxLength qui peut differer. La base suivait la doc. Elargir la base la fait diverger de sa propre documentation.",
+      "principe_applicable": "CLAUDE.md fait de docs/schema-donnees.md la SOURCE DE VERITE du schema. API-L1.json en a ete DERIVE par le tech-lead. S ils divergent, c est la derivation qui est fautive, pas la source.",
+      "decision_chef_de_projet": "NE PAS laisser passer en silence. Le correctif de dev-backend est acceptable sur le fond — un contrat publie et gele ne doit pas mentir a un client conforme — mais il est INCOMPLET tant que les TROIS artefacts ne concordent pas.",
+      "action_requise": "Apres la livraison de dev-backend : faire trancher par le tech-lead, en ADR, quelle valeur est la bonne pour chaque colonne concernee, puis aligner les trois — docs/schema-donnees.md, API-L1.json (degel cible si necessaire) et la base. Une migration d elargissement sans mise a jour de la doc cree une divergence silencieuse qui se paiera au lot suivant.",
+      "priorite_appliquee": "fiabilite avant delai. Un contrat qui ment est un defaut de fiabilite ; trois artefacts qui divergent en est un pire.",
+      "statut": "OUVERT — a trancher avant la cloture de L1"
+    },
+    {
+      "id": "ARB-L3-01",
+      "date": "2026-09-17",
+      "objet": "API-L2.json, PATCH /pistes/{id} — un 409 publie que le serveur ne peut pas rendre",
+      "signale_par": "tech-lead, sur mandat explicite de la mission ARCHI-L3",
+      "constat": "L'operation modifierPiste publiait « 409 code transition_statut_interdite : tentative de modifier le statut par ce chemin ». Modules\\Core\\Http\\Requests\\EcriturePistePartielleRequest ligne 51 declare 'statut' => ['prohibited'] et 'porteur_id' => ['prohibited'] : le champ est rejete par la VALIDATION et n'atteint jamais Core\\Services\\TransitionStatutPiste. Le test tests/Feature/Core/Http/PistesHttpTest.php::test_statut_et_porteur_id_sont_refuses_sur_patch asserte 422 pour les deux champs.",
+      "troisieme_occurrence": "Apres ARB-L2-03 (offre_emise, puis qualification, sur POST /pistes/{id}/statut). Ce n'est plus une inattention mais un mode de defaillance de la production de contrats : la reponse d'erreur est ecrite en imaginant le comportement souhaitable, sans verifier par quel chemin la requete atteint le code qui la rendrait.",
+      "decision": "409 RETIRE. Le 422 est documente nommement (enveloppe ErreurValidation, sans code metier) et couvre les deux champs interdits. La trace de la correction est conservee dans API-L2.json.",
+      "regle_posee": "Opposable a API-L3 et aux suivants : tout code d'erreur publie est adosse SOIT a une regle de FormRequest — 422 de forme, SANS champ 'code' — SOIT a un jet d'exception metier identifiable dans un Service — 409/403/422 AVEC code. Un code d'erreur dont on ne peut nommer ni le fichier ni la ligne qui le produit n'entre pas dans le contrat.",
+      "cout_du_defaut": "Le client ecrit une branche de traitement d'erreur que rien n'exerce jamais : du code non teste sur le chemin le moins teste.",
+      "arbitre_par": "tech-lead"
     }
   ],
-
   "routes_modifiees_recemment": [],
-
   "elements_partages_sous_surveillance": [
     {
       "element": "docs/schema-donnees.md",
       "proprietaire": "tech-lead",
-      "agents_a_notifier": ["dev-backend", "ingenieur-qa"],
+      "agents_a_notifier": [
+        "dev-backend",
+        "ingenieur-qa"
+      ],
       "notifies": []
     },
     {
       "element": "config/database.php (search_path)",
       "proprietaire": "ingenieur-devops",
-      "agents_a_notifier": ["dev-backend", "ingenieur-qa"],
+      "agents_a_notifier": [
+        "dev-backend",
+        "ingenieur-qa"
+      ],
       "notifies": []
     },
     {
       "element": "composer.json (paquets)",
       "proprietaire": "dev-backend",
-      "agents_a_notifier": ["ingenieur-devops", "ingenieur-qa"],
+      "agents_a_notifier": [
+        "ingenieur-devops",
+        "ingenieur-qa"
+      ],
       "notifies": []
     }
   ]

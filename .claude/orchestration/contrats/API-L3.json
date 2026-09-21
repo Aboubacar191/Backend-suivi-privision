@@ -1,0 +1,792 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "CRM Groupe + Pilocom — API module suivi, lot L3 (portefeuilles, spectre de decision, actions)",
+    "version": "1.0.0",
+    "description": "Contrat de la COUCHE HTTP du lot L3, module suivi. Il complete API-L1 et API-L2 (geles) et ne les remplace pas : conventions, enveloppes, pagination et en-tete de contexte y sont identiques. Ce qui ne figure pas ici ne s'implemente pas ; ce qui y figure s'implemente sans negociation entre dev-backend et dev-frontend.\n\nETAT DU LOT AU 17/09/2026 : la partie basse de L3 EST LIVREE ET VERTE (6 tables du schema suivi, 9 services, 5 Policies, l'evenement SpectreMisAJour, les deux contrats d'interface ; 352 tests verts, couverture metier 86,68 %). IL NE MANQUE QUE LA COUCHE HTTP : controleurs, FormRequests, Resources, routes. Ce contrat ne decrit QUE cela, et chaque operation nomme le SERVICE DEJA LIVRE qu'elle appelle. Un controleur qui reecrirait une regle deja portee par un service est un rejet de revue (ARCHI-L3 conventions : la logique metier vit dans les Services, jamais dans les controleurs).\n\nAUTORITES. docs/api.md section Suivi lignes 83-97 (chemins publies — AUCUN chemin de ce contrat n'en est absent), ARCHI-L3 (ADR-L3-01 a ADR-L3-07, standards, conventions, modele_donnees), ARCHI-L1 et ARCHI-L1-ADDENDUM (autorisation, Global Scope, en-tete de filiale), API-L2 (modele de conventions).\n\nCONVENTIONS REPRISES SANS CHANGEMENT :\n- Base /api/v1, Sanctum (Bearer), JSON, messages en francais, casse snake_case identique aux colonnes (ARCHI-L3 standards.casse_json).\n- Toute liste est paginee : ?page (defaut 1) et ?par_page (defaut 25, MAXIMUM 100). Une valeur superieure a 100 est RAMENEE a 100, jamais honoree, jamais rejetee. Les quatre listes de L3 sont paginees sans exception (ARCHI-L3 standards.pagination) ; les deux lectures de spectre ne le sont PAS, et c'est motive sur place.\n- meta.total est le total APRES Global Scope de filiale et scope de visibilite, jamais le total de la table (CA-19bis).\n- Enveloppe de liste : { data: [...], meta: { page, par_page, total, total_pages } }. Aucun bloc links.\n- 422 : { message, errors } (+ code SI et seulement si le refus vient d'un service metier). 401/403/404/409 : { message, code }.\n- 404 signifie inexistant, hors perimetre, OU module inactif pour la filiale : indistinctement.\n\nMIDDLEWARE module:suivi — LE POINT LE PLUS IMPORTANT DE CE CONTRAT. TOUTES les operations ci-dessous vivent dans un groupe de routes portant le middleware 'module:suivi' (Modules\\Core\\Http\\Middleware\\ModuleActif, livre en L1), place EN PREMIER, avant contexte.filiale et avant toute Policy. Module inactif pour la filiale du contexte, ou ligne core.module_filiale absente : 404, JAMAIS 403. Les deux produits sont vendus separement ; un 403 ferait de la reponse HTTP un ORACLE DE LICENCE — il revelerait qu'un module existe mais n'a pas ete achete par cette filiale (OWASP A01, RGL1-02, CA-18). Aucune operation de ce contrat ne declare 403 pour un motif de module : les 403 publies ici sont TOUS des refus de droit ou de perimetre sur un module ACTIF.\n\nCONSEQUENCE SUR X-Filiale-Id, a lire avant d'implementer : ModuleActif resout la filiale du contexte AVANT contexte.filiale. Pour un role MULTI-FILIALE (dirigeant_groupe, admin_groupe), cette resolution passe par X-Filiale-Id ; sans l'en-tete, aucune filiale unique n'est determinable et le middleware rend 404 (etat le plus sur, RGL1-02). L'en-tete est donc PRATIQUEMENT OBLIGATOIRE pour ces deux roles sur /suivi/*, alors qu'il reste ignore sans erreur pour commercial, responsable_commercial et dg_filiale. Ce n'est pas une regression : c'est le comportement livre, et il est documente ici pour qu'aucun client n'attribue ce 404 a une donnee manquante.\n\nRAPPEL, ARCHI-L3 conventions : les six tables de L3 sont de nature COMMERCIALE. Leur Global Scope lit perimetreCommercial(). Un compte admin_groupe SEUL obtient l'ensemble vide — donc zero ligne sur tous les GET de ce contrat, et 403 sur toutes les ecritures (branche 'admin_groupe' => false dans les cinq Policies). Ce n'est pas un defaut a corriger.\n\nREGLE DU CODE D'ERREUR, IMPOSEE (ARCHI-L3 conventions.regle_du_code_d_erreur, issue de trois occurrences du meme defaut : ARB-L2-03, ARB-L2-04, ARB-L3-01). Tout code publie ici est adosse SOIT a une regle de FormRequest — et c'est alors un 422 DE FORME, SANS champ 'code' — SOIT a un jet d'exception identifiable dans un service, et c'est alors 409 / 403 / 422 AVEC code. Chaque 409 et chaque 403 metier de ce contrat NOMME le fichier et la ligne qui le produisent. Un code dont on ne peut nommer le producteur n'entre pas dans le contrat : il ferait ecrire au client une branche morte dans son chemin d'erreur.\n\nCORRESPONDANCE EXCEPTION -> CODE HTTP (classes livrees en L1/L2, non modifiees) : Modules\\Core\\Exceptions\\ConflitDonnees -> 409 { message, code } ; RefusMetier -> 403 { message, code } ; DonneeInvalideMetier -> 422 { message, code } ; AccesHorsPerimetre -> 403 code RG-06. Elles rendent deja leur reponse HTTP elles-memes : le controleur ne les attrape pas pour les retraduire.\n\nNOMMAGE DES CHAMPS — REGLE D'ARBITRAGE, posee une fois pour tout ce contrat, parce que docs/api.md ecrit des CROQUIS de charge utile et non des schemas : (1) quand un service DEJA LIVRE impose une cle de tableau, c'est LA CLE DU SERVICE qui fait foi — d'ou fonction_decisionnelle_id et non le raccourci 'fonction_id' de docs/api.md ligne 91, Suivi\\Services\\SpectrePiste::remplacer attendant list<array{fonction_decisionnelle_id, contact_id, poids}> ; renommer imposerait de toucher du code vert pour un gain cosmetique ; (2) quand aucun code livre n'impose de cle, c'est docs/api.md qui fait foi — d'ou activite_id sur POST /suivi/actions/{id}/realiser (ligne 97), ecrit dans la colonne action_suivi.activite_realisation_id par le service.\n\nMONTANTS : entiers FCFA sans centimes (CLAUDE.md regle 6). COUVERTURE : ratio dans [0,1] en CHAINE DECIMALE A QUATRE DECIMALES ('0.7100'), JAMAIS un flottant JSON, JAMAIS un nombre — ARCHI-L3 standards.montants, ADR-L3-02, ADR-L3-03. POIDS : smallint 0..4. DATES : ISO 8601, stockage UTC ; echeance et date_acquisition sont des dates nues, cloture_at et decide_at des date-time.\n\nCOUVERTURE INDISPONIBLE — DISTINCTION STRUCTURANTE, verifiee par le rejet : couverture = null signifie INDEFINIE (spectre vide, ou spectre entierement de poids 0 : le denominateur de RG-09 est nul, le ratio n'existe pas). '0.0000' signifie MESUREE A ZERO (le spectre existe, aucun decideur n'a ete rencontre). LES DEUX NE SONT JAMAIS CONFONDUS, ni en base, ni dans le service (Suivi\\Services\\CouvertureDecisionnelle::pourPiste rend ?string), ni dans ce contrat, ni dans le client. Un null affiche comme « 0 % » ferait croire a un commercial qu'il n'a rencontre personne alors qu'il n'a rien a rencontrer, et ferait croire a pilotage qu'un critere RG-P06 est mesurable alors qu'il doit etre SAISI MANUELLEMENT (ADR-L3-02).\n\nAUCUNE OPERATION DELETE N'EXISTE DANS CE CONTRAT, sur aucun chemin (RG-22, ADR-L3-05). Une affectation sort par POST /cloturer ou par une reaffectation (statut 'reaffectee'), une action par statut 'annulee' ou 'realisee', une demande par 'refusee' — jamais effacee. Un spectre se REMPLACE par PUT : le delete des lignes y est interne a la transaction du service, ce n'est pas une operation HTTP.\n\nSUIVI.SOLUTION_EXISTANTE : migree en L3, AUCUNE ROUTE NE L'EXPOSE ICI. docs/api.md ne publie aucun chemin pour elle (verifie : aucune occurrence de « solution » dans le fichier). Decision de calendrier deja rendue : elle attendra le lot qui en aura l'usage. Inventer une route serait inventer un besoin.\n\nHORS PERIMETRE DE CE CONTRAT, publie par docs/api.md mais relevant de L4 : /suivi/articles, /suivi/devis/{id}/lignes, /soumettre, /validation, /pdf, /version. Tout pilotage : L5 et L6.\n\nNOTE DE CONFORMITE DTO : aucun schema de reponse n'expose de mot de passe, de hachage ni de jeton. Les entites brutes ne sont jamais rendues : chaque reponse passe par un DTO nomme.",
+    "contact": { "name": "tech-lead", "url": "https://exemple.invalid/archi-l3" }
+  },
+
+  "servers": [{ "url": "/api/v1", "description": "Base unique. Aucune autre base n'est publiee." }],
+
+  "security": [{ "bearerAuth": [] }],
+
+  "tags": [
+    { "name": "Portefeuilles", "description": "EF-5.6, RG-27, RG-28, RG-29, ADR-L3-05, ADR-L3-07 — affectation des comptes, reaffectation, cloture, charge, demandes d'attribution" },
+    { "name": "Spectre", "description": "RG-07, RG-08, RG-09, ADR-L3-02 a ADR-L3-04 — spectre de decision du tiers, spectre de la piste, couverture decisionnelle" },
+    { "name": "Actions", "description": "EF-5.7, RG-12, RG-22 — actions de suivi : creation, report, realisation, annulation" }
+  ],
+
+  "paths": {
+    "/suivi/affectations": {
+      "parameters": [{ "$ref": "#/components/parameters/FilialeContexteSuivi" }],
+      "get": {
+        "tags": ["Portefeuilles"],
+        "operationId": "listerAffectations",
+        "summary": "Lister les affectations de comptes du perimetre",
+        "description": "docs/api.md ligne 83. Liste PAGINEE sans exception (ARCHI-L3 standards.pagination : suivi.affectation_compte est a volume attendu eleve et ne se purge jamais, RG-22).\n\nAutorisation : AffectationComptePolicy::viewAny pour l'acces, puis le Global Scope de filiale (nature Commerciale, perimetreCommercial) et le scope de visibilite. Un commercial ne voit que SES affectations (commercial_id = lui) ; un responsable, celles de son equipe ; un dg_filiale, celles de sa filiale ; un dirigeant_groupe, celles des filiales qu'il supervise ; un compte admin_groupe SEUL obtient une page VIDE — perimetreCommercial() rend l'ensemble vide pour lui, c'est voulu (ADR-L3-06, branche 'admin_groupe' => false).\n\nPar defaut, TOUS LES STATUTS sont rendus, y compris les terminaux : l'historique du portefeuille est la raison d'etre de cette table (aucun UPDATE de commercial_id n'existe, ADR-L3-05 point 3). Le client qui veut le portefeuille COURANT filtre explicitement sur les trois statuts actifs.",
+        "security": [{ "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale", "dirigeant_groupe"] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/ParPage" },
+          { "name": "commercial_id", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1 }, "description": "docs/api.md ligne 83. Une valeur hors perimetre ne rend PAS 403 : elle rend une page vide, pour ne pas reveler l'existence d'un utilisateur d'une autre filiale (meme regle qu'en L2 sur titulaire_id)." },
+          { "name": "statut", "in": "query", "required": false, "schema": { "type": "string", "enum": ["affectee", "en_prospection", "piste_ouverte", "cloturee_succes", "cloturee_sans_suite", "reaffectee"] }, "description": "docs/api.md ligne 83. Valeur hors enum : 422 de FORME, sans code metier." },
+          { "name": "actives", "in": "query", "required": false, "schema": { "type": "boolean" }, "description": "Raccourci sur la partition ACTIVE de RG-27 (affectee, en_prospection, piste_ouverte), celle-la meme qui definit le titulaire et que contraint l'index unique partiel. true : seulement les actives. false : seulement les terminales. Absent : toutes. Cumule avec statut, il le restreint ; il ne l'elargit jamais." },
+          { "name": "tiers_id", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1 }, "description": "Historique complet des affectations d'un tiers : qui l'a detenu, quand, et pourquoi il a ete rendu. Plusieurs lignes par tiers sont NORMALES — une seule est active a la fois (RG-27)." }
+        ],
+        "responses": {
+          "200": { "description": "Page d'affectations, triee par created_at decroissant.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PageAffectation" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      },
+      "post": {
+        "tags": ["Portefeuilles"],
+        "operationId": "creerAffectations",
+        "summary": "Affecter un LOT de comptes a un commercial",
+        "description": "docs/api.md lignes 84-85, RG-27, RG-28, ADR-L3-05. Appelle Suivi\\Services\\AffectationCompte::affecter(array $tiersIds, ...) — deja livre et teste.\n\nCREATION EN LOT, ATOMIQUE, TOUT OU RIEN (ADR-L3-05 point 1). tiers_id est un TABLEAU. Les N affectations naissent dans UNE transaction ; si l'une viole RG-27, AUCUNE n'est creee et la reponse nomme le tiers en cause dans son message. Un succes partiel obligerait le front a reconstituer ce qui est passe, et un responsable a relancer sa saisie sans savoir ou elle s'est arretee. Le 201 rend donc un TABLEAU de N affectations, jamais une seule.\n\nRG-28 — objectif ET echeance SONT OBLIGATOIRES, sans exception et sans valeur par defaut. La regle est portee DEUX FOIS : par la FormRequest (422 de forme) et par la base (objectif text NOT NULL CHECK btrim <> '', echeance date NOT NULL). Il n'existe aucun chemin legitime de creation d'une affectation sans objectif ni echeance : RG-28 est une regle d'OUVERTURE, pas de reprise de donnees. Les deux valent pour TOUS les tiers du lot — un objectif par lot, pas un par tiers : c'est ce que permet la signature du service livre, et le CDC ne demande rien de plus.\n\nRG-27 — UN SEUL TITULAIRE ACTIF PAR TIERS. Le filet de dernier recours est l'index unique partiel uq_affectation_compte_titulaire_actif ; Suivi\\Services\\AffectationCompte::creerUneLigne attrape la violation 23505 (lignes 142-151) et rend 409 code compte_deja_detenu, JAMAIS un 500 — y compris sur deux creations CONCURRENTES du meme tiers, cas prouve par un test de concurrence.\n\nfiliale_id n'est PAS accepte en entree : il est derive du tiers par le service. Un tiers hors perimetre est invisible (Global Scope) et rend 404 a la resolution, jamais une affectation silencieuse dans une autre filiale.\n\nstatut, cloture_at et motif_cloture ne sont pas acceptes : toute affectation nait au statut 'affectee'.",
+        "security": [{ "bearerAuth": ["responsable_commercial", "dg_filiale"] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureAffectationLot" } } } },
+        "responses": {
+          "201": { "description": "Lot cree. data porte les N affectations, TOUTES au statut 'affectee'. Le nombre d'elements egale toujours le nombre de tiers_id soumis — sinon la transaction aurait ete annulee.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ResultatAffectationLot" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "description": "AffectationComptePolicy::create — reserve a responsable_commercial et dg_filiale. Un commercial ne s'affecte pas un compte : il le DEMANDE (POST /suivi/demandes-attribution, EF-5.7). admin_groupe : false.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "409": { "description": "code = compte_deja_detenu (RG-27) : au moins un tiers du lot a deja un titulaire ACTIF. Le message nomme le tiers en cause. AUCUNE affectation du lot n'a ete creee — le client rejoue le lot entier apres arbitrage, il ne cherche pas ce qui serait passe. Produit par Modules\\Suivi\\Services\\AffectationCompte::creerUneLigne (ConflitDonnees, lignes 142-151).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+          "422": { "description": "Refus de FORME, SANS code metier : tiers_id absent ou vide, objectif absent ou vide (RG-28), echeance absente ou non ISO 8601 (RG-28), commercial_id absent, priorite hors enum, montant_potentiel non entier ou negatif. Enveloppe ErreurValidation.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } } }
+        }
+      }
+    },
+
+    "/suivi/affectations/{id}/reaffecter": {
+      "parameters": [
+        { "$ref": "#/components/parameters/IdChemin" },
+        { "$ref": "#/components/parameters/FilialeContexteSuivi" }
+      ],
+      "post": {
+        "tags": ["Portefeuilles"],
+        "operationId": "reaffecterAffectation",
+        "summary": "Reaffecter un compte a un autre commercial",
+        "description": "docs/api.md ligne 86, ADR-L3-05 points 3 et 4. Appelle Suivi\\Services\\AffectationCompte::reaffecter — deja livre et teste.\n\nREAFFECTER = CLOTURER PUIS CREER, dans UNE transaction. La ligne du chemin passe au statut 'reaffectee' avec cloture_at et motif_cloture ; une NOUVELLE ligne nait pour le commercial entrant, qui reprend objectif, echeance, montant_potentiel, priorite et consignes de la precedente. IL N'Y A AUCUN UPDATE DE commercial_id sur la ligne existante : l'historique du portefeuille est la seule trace de qui detenait quoi et quand, et un UPDATE l'effacerait sans laisser de trace (RG-22).\n\nLE 200 REND LA NOUVELLE LIGNE, pas l'ancienne : son id DIFFERE de l'{id} du chemin. C'est voulu et le client doit le traiter — rafraichir la ligne d'origine ne montrerait qu'une affectation close.\n\ntransferer_pistes = true : les pistes NON ARCHIVEES du tiers changent de porteur, par appel a Modules\\Core\\Services\\AffectationPiste::definirPorteur. suivi n'ecrit JAMAIS en direct dans core.affectation_piste (ARCHI-L3 conventions, interdit 3) : un INSERT direct contournerait RG-02 sans qu'aucun test de core ne le voie. transferer_pistes = false : les pistes restent au porteur sortant, situation legitime — le compte change de main, l'affaire en cours reste a celui qui la mene.\n\nLe commercial entrant doit appartenir a la filiale de l'affectation : sinon 422 (donnee d'entree invalide), jamais 403 — un 403 revelerait l'existence d'un utilisateur d'une autre filiale.",
+        "security": [{ "bearerAuth": ["responsable_commercial", "dg_filiale"] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReaffectationAffectation" } } } },
+        "responses": {
+          "200": { "description": "Reaffectation faite. Le corps est LA NOUVELLE AFFECTATION (nouvel id, statut 'affectee'). L'ancienne est passee a 'reaffectee' et reste consultable.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Affectation" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "description": "AffectationComptePolicy::reaffecter — responsable_commercial (son equipe) ou dg_filiale (sa filiale). PAS de branche 'commercial' : on ne se donne pas un compte a soi-meme, comme PistePolicy::changerPorteur. admin_groupe : false.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "409": { "description": "code = affectation_deja_cloturee : l'affectation est deja dans un statut TERMINAL (cloturee_succes, cloturee_sans_suite, reaffectee) — on ne reaffecte pas un compte deja rendu. Produit par Modules\\Suivi\\Services\\AffectationCompte::garantirNonTerminale (ConflitDonnees, ligne 157). Peut aussi valoir compte_deja_detenu si, entre-temps, un autre titulaire actif a ete pose sur ce tiers (RG-27).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+          "422": { "description": "Refus de FORME : commercial_id absent, inexistant, hors filiale de l'affectation, ou desactive ; transferer_pistes non booleen. SANS code metier.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } } }
+        }
+      }
+    },
+
+    "/suivi/affectations/{id}/cloturer": {
+      "parameters": [
+        { "$ref": "#/components/parameters/IdChemin" },
+        { "$ref": "#/components/parameters/FilialeContexteSuivi" }
+      ],
+      "post": {
+        "tags": ["Portefeuilles"],
+        "operationId": "cloturerAffectation",
+        "summary": "Cloturer une affectation de compte",
+        "description": "docs/api.md ligne 87, RG-22, ADR-L3-05. Appelle Suivi\\Services\\AffectationCompte::cloturer — deja livre et teste.\n\nSEULE SORTIE VOLONTAIRE d'une affectation, avec la reaffectation. IL N'EXISTE AUCUN DELETE : pas de route, pas de SoftDeletes, pas de methode supprimer() dans AffectationComptePolicy. Le compte est LIBERE pour RG-27 des que le statut devient terminal — l'index unique partiel ne contraint que la partition active —, ce qui permet d'affecter aussitot le tiers a un autre commercial.\n\nresultat vaut cloturee_succes ou cloturee_sans_suite, ET RIEN D'AUTRE : 'reaffectee' est un statut terminal qui ne s'atteint QUE par POST /reaffecter, jamais par ce chemin. Une demande de 'reaffectee' ici est hors enum, donc 422 DE FORME, sans code metier — la FormRequest l'arrete avant le service (ARCHI-L3 conventions.regle_du_code_d_erreur ; ne pas repeter ARB-L2-03 en promettant un 409 inatteignable).\n\nLE 200, PAS LE 204 : le client a quelque chose de neuf a afficher — statut, motif_cloture et cloture_at — et le portefeuille se rafraichit a partir du corps rendu.",
+        "security": [{ "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale"] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ClotureAffectation" } } } },
+        "responses": {
+          "200": { "description": "Affectation cloturee. statut terminal, cloture_at renseigne. Le tiers redevient affectable (RG-27).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Affectation" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "description": "AffectationComptePolicy::update — le commercial TITULAIRE peut rendre son compte (commercial_id = lui), le responsable pour son equipe, le dg_filiale pour sa filiale. admin_groupe : false.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "409": { "description": "code = affectation_deja_cloturee : le statut est deja terminal. Produit par Modules\\Suivi\\Services\\AffectationCompte::garantirNonTerminale (ConflitDonnees, ligne 157). Rejouer ne changera rien : c'est un conflit d'ETAT, pas une entree invalide.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+          "422": { "description": "Refus de FORME, SANS code metier : resultat absent, ou hors { cloturee_succes, cloturee_sans_suite } — notamment 'reaffectee', qui n'est atteignable que par POST /suivi/affectations/{id}/reaffecter.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } } }
+        }
+      }
+    },
+
+    "/suivi/portefeuilles/charge": {
+      "parameters": [{ "$ref": "#/components/parameters/FilialeContexteSuivi" }],
+      "get": {
+        "tags": ["Portefeuilles"],
+        "operationId": "listerChargePortefeuilles",
+        "summary": "Charge de portefeuille, par commercial",
+        "description": "docs/api.md ligne 88 : « charge par commercial ». Liste PAGINEE (ARCHI-L3 standards.pagination, liste nommement citee) : une filiale de cinquante commerciaux n'est pas une exception a la regle.\n\nUNE LIGNE PAR COMMERCIAL DU PERIMETRE, y compris ceux dont le portefeuille est VIDE : c'est un ecran de repartition de charge, et un commercial sans compte est precisement l'information que cherche un responsable. Une ligne a zero partout est donc normale et ne doit pas etre filtree.\n\nARBITRAGE ARB-L3-03, INSCRIT ICI PARCE QU'IL ENGAGE DU CODE : docs/api.md n'ENUMERE PAS le contenu de « charge ». Les quatre indicateurs publies sont ceux — et SEULEMENT ceux — qui se derivent des tables livrees en L3 et du parametre de filiale delai_compte_non_travaille_jours (defaut 15, docs/schema-donnees.md ligne 157, RG-28 / EF-5.8). Je n'en invente pas un cinquieme. Tout indicateur supplementaire (taux de transformation, CA signe, pipeline) releve de L7 tableaux de bord, ou de pilotage : le publier ici ferait de suivi un lecteur de pilotage et violerait CLAUDE.md regle 1.\n\nCE CALCUL N'A PAS DE SERVICE LIVRE. Il en exige un NOUVEAU : Modules\\Suivi\\Services\\ChargePortefeuille, methode pourCommerciaux(array $utilisateurIds): array. Le controleur ne calcule rien lui-meme (ARCHI-L3 conventions : la logique metier vit dans les Services). Contrainte imposee, identique a ADR-L3-03 : UNE SEULE requete d'agregation groupee pour N commerciaux, jamais une requete par ligne — une vue de charge qui fait N+1 requetes devient l'ecran le plus lent du produit le jour ou une filiale atteint cinquante commerciaux.\n\nPERIMETRE ET CLOISONNEMENT : les comptages passent SOUS le Global Scope de filiale, sans aucune derogation. La seule derogation autorisee de tout le module est celle de ComptesDetenus (ADR-L3-07, desactivation d'utilisateur, rend un entier nu) ; elle NE DOIT PAS etre reutilisee ici, ou un dg_filiale lirait la charge d'un commercial d'une autre filiale.",
+        "security": [{ "bearerAuth": ["responsable_commercial", "dg_filiale", "dirigeant_groupe"] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/ParPage" },
+          { "name": "commercial_id", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1 }, "description": "Restreint a un commercial. Hors perimetre : page vide, jamais 403." },
+          { "name": "equipe_id", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1 }, "description": "Restreint a une equipe du perimetre." }
+        ],
+        "responses": {
+          "200": { "description": "Page de lignes de charge, une par commercial, triee par comptes_actifs decroissant.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PageChargePortefeuille" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "description": "Vue d'ENCADREMENT : reservee a responsable_commercial (son equipe), dg_filiale (sa filiale) et dirigeant_groupe (ses filiales). Un commercial n'a pas a lire la charge de ses pairs — c'est une donnee d'evaluation, pas de travail ; il lit son propre portefeuille par GET /suivi/affectations?commercial_id=lui. admin_groupe : ensemble vide par perimetreCommercial.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      }
+    },
+
+    "/suivi/demandes-attribution": {
+      "parameters": [{ "$ref": "#/components/parameters/FilialeContexteSuivi" }],
+      "get": {
+        "tags": ["Portefeuilles"],
+        "operationId": "listerDemandesAttribution",
+        "summary": "Lister les demandes d'attribution du perimetre",
+        "description": "ARB-L3-06, EF-5.7, RG-29 — CHEMIN AJOUTE PAR AMENDEMENT, tranche par la MOA. docs/api.md ligne 89 ne publie que le POST de creation ; l'ambiguite AMB-L3-01 signalee par la version 1.0.0 de ce contrat a ete arbitree : EF-5.7 decrit le flux en entier (« la demande est validee ou refusee par le responsable commercial »), la liste et la decision ne sont donc PAS un elargissement de perimetre, ce sont les deux chemins qu'un contrat sous-specifie avait omis. Sans eux, un commercial peut demander l'attribution d'un compte et son responsable ne peut ni voir la demande ni y repondre : la fonction publiee est inutilisable. ARCHI-L3 standards.pagination NOMMAIT DEJA « GET /suivi/demandes-attribution » dans la liste des quatre listes paginees de L3 — l'architecture attendait ce chemin, seul le contrat d'API ne l'avait pas ecrit.\n\nMIDDLEWARE : cette operation vit dans LE MEME groupe de routes 'module:suivi' que tout le reste de ce contrat, middleware place EN PREMIER. Module suivi inactif pour la filiale du contexte : 404, JAMAIS 403 — aucune exception n'est faite pour un chemin ajoute par amendement, sinon ces deux routes deviendraient l'oracle de licence que tout le reste du contrat evite (RGL1-02, CA-18, OWASP A01).\n\nListe PAGINEE sans exception (ARCHI-L3 standards.pagination) : defaut 25, MAXIMUM 100, une valeur superieure etant RAMENEE a 100 et jamais rejetee — memes parametres partages #/components/parameters/Page et ParPage que les trois autres listes de L3.\n\nAutorisation : DemandeAttributionPolicy::viewAny (lignes 20-26) pour l'acces, puis le Global Scope de filiale (nature Commerciale, perimetreCommercial) et la visibilite de DemandeAttributionPolicy::view (lignes 32-42) : un commercial ne voit QUE SES demandes (demandeur_id = lui), un responsable_commercial celles de son equipe (releveDeLequipe, sur l'equipe du DEMANDEUR), un dg_filiale celles de sa filiale, un dirigeant_groupe celles des filiales qu'il supervise — EN LECTURE SEULE, il n'a aucune branche dans decider(). Un compte admin_groupe SEUL obtient une page VIDE : viewAny lui rend true, mais perimetreCommercial() rend l'ensemble vide (ADR-L3-06). Ce n'est pas un defaut.\n\nTRI IMPOSE, une seule definition : les demandes 'en_attente' D'ABORD, puis created_at CROISSANT — ORDER BY (statut = 'en_attente') DESC, created_at ASC. C'est une FILE D'ARBITRAGE, pas un journal : la demande la plus ancienne encore en attente est celle qui immobilise le plus longtemps un commercial devant un compte qu'il ne peut pas travailler. Le tri s'appuie sur ix_demande_attribution_filiale_statut (filiale_id, statut), pose en migration.\n\nPar defaut TOUS LES STATUTS sont rendus, terminaux compris : il n'existe ni 'annulee' ni 'caduque' et aucune ligne n'est jamais effacee (RG-22, docs/schema-donnees.md lignes 485-486), donc la table EST l'historique des arbitrages. Le client qui veut la seule file ouverte filtre statut=en_attente.\n\nAUCUN RACCOURCI BOOLEEN 'en_attente' N'EST PUBLIE, a la difference du parametre 'actives' de GET /suivi/affectations : la partition active de RG-27 couvre TROIS statuts et meritait un raccourci, alors qu'ici 'en_attente' est UNE valeur de l'enum statut. Deux facons d'ecrire le meme filtre produiraient deux implementations a maintenir.",
+        "security": [{ "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale", "dirigeant_groupe"] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/ParPage" },
+          { "name": "statut", "in": "query", "required": false, "schema": { "type": "string", "enum": ["en_attente", "approuvee", "refusee"] }, "description": "File ouverte : statut=en_attente. Valeur hors enum : 422 de FORME, sans code metier. Absent : tous les statuts." },
+          { "name": "type", "in": "query", "required": false, "schema": { "type": "string", "enum": ["attribution_compte", "ouverture_piste"] }, "description": "RG-29 — les deux types n'ouvrent pas le meme arbitrage : 'attribution_compte' demande la TENUE d'un compte non affecte, 'ouverture_piste' demande a entrer sur une affaire a un titre precis (role_demande). Un responsable les traite separement." },
+          { "name": "demandeur_id", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1 }, "description": "« Mes demandes » : demandeur_id = mon identifiant. Une valeur hors perimetre ne rend PAS 403 : elle rend une page VIDE, meme regle que commercial_id sur GET /suivi/affectations et responsable_id sur GET /suivi/actions — un 403 revelerait l'existence d'un utilisateur d'une autre filiale." },
+          { "name": "tiers_id", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1 }, "description": "Toutes les demandes portant sur un tiers : qui l'a reclame, quand, et ce qui a ete decide. Plusieurs lignes par tiers sont NORMALES — l'index unique partiel uq_demande_attribution_en_attente ne borne que les demandes EN ATTENTE d'un meme couple (tiers, demandeur, type)." }
+        ],
+        "responses": {
+          "200": { "description": "Page de demandes, 'en_attente' d'abord puis created_at croissant. meta.total est compte APRES Global Scope et scope de visibilite (CA-19bis). Une page vide est une reponse normale — notamment pour un compte admin_groupe seul.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PageDemandeAttribution" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      },
+      "post": {
+        "tags": ["Portefeuilles"],
+        "operationId": "creerDemandeAttribution",
+        "summary": "Demander l'attribution d'un compte non affecte",
+        "description": "docs/api.md ligne 89, EF-5.7, RG-29. Appelle Suivi\\Services\\DemandeAttribution::demander — deja livre et teste.\n\nC'EST LE CONTRE-POIDS DE RG-27 : un commercial qui ne peut pas s'affecter un compte doit pouvoir le DEMANDER, sinon la regle du titulaire unique devient un mur. La demande n'attribue RIEN : elle ouvre un arbitrage. L'approbation AUTORISE, elle ne cree pas l'affectation — celle-ci passe toujours par POST /suivi/affectations (docs/schema-donnees.md lignes 488-489).\n\nDEUX TYPES (RG-29, CHECK en base) : 'attribution_compte' (role_demande DOIT etre absent) et 'ouverture_piste' (role_demande OBLIGATOIRE, porteur ou co_commercial — RG-29 exige de dire a quel titre on veut entrer). La combinaison inverse est refusee en 422 de forme par la FormRequest, AVANT la base : un CHECK viole rendrait un 500, et un 500 n'est pas une reponse.\n\nAUCUN STATUT 'annulee' NI 'caduque' n'existe (docs/schema-donnees.md lignes 485-486) : une demande sans objet est REFUSEE AVEC MOTIF, jamais effacee. Il n'existe donc aucun DELETE et aucune route d'annulation.\n\nARB-L3-02 — DEFAUT SIGNALE, CORRECTION IMPOSEE AVANT LIVRAISON DE LA COUCHE HTTP. L'index unique partiel uq_demande_attribution_en_attente (tiers_id, demandeur_id, type) WHERE statut = 'en_attente' EXISTE en base, mais Modules\\Suivi\\Services\\DemandeAttribution::demander (lignes 27-40) N'ATTRAPE PAS la violation 23505 : en l'etat, une seconde demande identique rendrait un 500. Le code 'demande_en_attente_existante' annonce par ARCHI-L3 conventions.gestion_erreurs N'A DONC AUCUN PRODUCTEUR AUJOURD'HUI. Il est publie ci-dessous parce que la correction est EXIGEE et nommee : ajouter dans demander() le meme try/catch que Modules\\Suivi\\Services\\AffectationCompte::creerUneLigne lignes 142-151 (QueryException, getCode() === '23505', nom de la contrainte), jetant ConflitDonnees('demande_en_attente_existante'). C'est un ajout au service, pas une modification de signature : aucun test vert n'est casse. Sans cette correction, le 409 ci-dessous est une branche morte et l'operation rend 500 en concurrence — ce serait le quatrieme cas du meme defaut sur ce projet.",
+        "security": [{ "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale"] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureDemandeAttribution" } } } },
+        "responses": {
+          "201": { "description": "Demande enregistree au statut 'en_attente'. AUCUNE affectation n'a ete creee et aucun droit n'a change : le 201 atteste d'une demande, pas d'une attribution.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DemandeAttribution" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "description": "DemandeAttributionPolicy::create — commercial, responsable_commercial, dg_filiale. admin_groupe : false.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "409": { "description": "code = demande_en_attente_existante : ce demandeur a deja une demande EN ATTENTE du meme type sur ce tiers (index unique partiel uq_demande_attribution_en_attente). Relancer n'accelere pas l'arbitrage. PRODUCTEUR A AJOUTER : voir ARB-L3-02 dans la description de l'operation — le catch est exige dans Modules\\Suivi\\Services\\DemandeAttribution::demander avant la livraison de cette route.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+          "422": { "description": "Refus de FORME, SANS code metier : tiers_id absent ou hors perimetre, justification absente ou vide, type hors enum, role_demande present avec type='attribution_compte', role_demande absent avec type='ouverture_piste' (RG-29), role_demande hors { porteur, co_commercial }.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } } }
+        }
+      }
+    },
+
+    "/suivi/demandes-attribution/{id}/decision": {
+      "parameters": [
+        { "$ref": "#/components/parameters/IdChemin" },
+        { "$ref": "#/components/parameters/FilialeContexteSuivi" }
+      ],
+      "post": {
+        "tags": ["Portefeuilles"],
+        "operationId": "deciderDemandeAttribution",
+        "summary": "Approuver ou refuser une demande d'attribution",
+        "description": "ARB-L3-06, EF-5.7, RG-29 — CHEMIN AJOUTE PAR AMENDEMENT, tranche par la MOA, second volet de l'arbitrage AMB-L3-01 avec GET /suivi/demandes-attribution. docs/api.md ligne 89 ne publie que le POST de creation ; EF-5.7 decrit pourtant le flux ENTIER (« la demande est validee ou refusee par le responsable commercial »). Ce chemin n'elargit donc pas le perimetre : il ecrit ce qu'un contrat sous-specifie avait omis. Sans lui, la fonction publiee est inutilisable — un commercial demande, personne ne repond — et trois elements DEJA LIVRES restent sans porte d'entree : Modules\\Suivi\\Services\\DemandeAttribution::approuver et ::refuser (lignes 42-54), DemandeAttributionPolicy::decider (lignes 57-65), et le CHECK chk_demande_attribution_decision pose en migration.\n\nAppelle Suivi\\Services\\DemandeAttribution::approuver ou ::refuser selon le champ 'decision' — services deja livres et testes. Le controleur ne decide rien, ne verifie rien et n'ecrit aucun champ lui-meme : les trois regles (demandeur non decideur, demande encore en attente, pose simultanee de statut/decideur_id/decide_at) vivent dans le service prive decider() lignes 63-79. Un controleur qui les rejouerait serait un rejet de revue (ARCHI-L3 conventions).\n\nMIDDLEWARE : cette operation vit dans LE MEME groupe de routes 'module:suivi' que tout le reste de ce contrat, middleware place EN PREMIER, avant contexte.filiale et avant la Policy. Module suivi inactif pour la filiale du contexte, ou ligne core.module_filiale absente : 404, JAMAIS 403. Aucune exception n'est faite pour un chemin ajoute par amendement : un 403 ici ferait de la reponse un ORACLE DE LICENCE (RGL1-02, CA-18, OWASP A01). Le cloisonnement par filiale s'applique sans derogation — la demande est resolue SOUS le Global Scope de nature Commerciale, donc une demande d'une autre filiale est introuvable, jamais refusee.\n\nL'APPROBATION N'ATTRIBUE RIEN, ELLE AUTORISE. Aucune affectation de compte, aucune piste n'est creee par ce chemin : la creation reste un acte EXPLICITE et trace separement, par POST /suivi/affectations (docs/schema-donnees.md lignes 488-489, docblock de classe du service lignes 14-18). Creer l'affectation dans la foulee rendrait RG-27 dependant d'un chemin cache : le titulaire unique naitrait d'une decision et non d'une affectation, et le 409 compte_deja_detenu surgirait au milieu d'une approbation. Le client doit donc enchainer lui-meme, et le 200 ci-dessous ne porte AUCUN identifiant d'affectation.\n\nPOST SUR UNE SOUS-RESSOURCE /decision, PAS UN PATCH SUR LA DEMANDE. Le CHECK ((statut = 'en_attente') = (decideur_id IS NULL AND decide_at IS NULL)) lie trois colonnes : elles se posent ENSEMBLE ou pas du tout. Un PATCH champ par champ inviterait un client a ecrire statut sans decideur_id — CHECK viole, donc 500, et un 500 n'est pas une reponse. Meme forme que POST /cloturer et POST /realiser : une transition d'etat est un acte nomme, pas l'edition d'une colonne.\n\nAUCUN RETOUR EN ARRIERE, AUCUN DELETE. 'en_attente' n'est pas atteignable par ce chemin (hors enum du corps, 422 de forme) et il n'existe ni statut 'annulee' ni statut 'caduque' : une demande sans objet est REFUSEE AVEC MOTIF, jamais effacee ni rouverte (RG-22, migration suivi.demande_attribution lignes 9-10). Une demande decidee est definitive ; ce qui se rejoue, c'est une NOUVELLE demande — l'index unique partiel uq_demande_attribution_en_attente ne l'en empeche pas, puisqu'il ne borne que les demandes en attente.\n\nL'OPERATION N'EST PAS IDEMPOTENTE ET NE PRETEND PAS L'ETRE : le second appel rend 409 demande_deja_decidee, jamais un 200 poli. Deux responsables qui arbitrent la meme demande a la meme seconde doivent savoir lequel a decide — le perdant recoit 409 et relit la demande pour voir la decision de l'autre.",
+        "security": [{ "bearerAuth": ["responsable_commercial", "dg_filiale"] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DecisionDemandeAttribution" } } } },
+        "responses": {
+          "200": { "description": "Demande decidee. statut vaut 'approuvee' ou 'refusee', decideur et decide_at sont renseignes ensemble (CHECK chk_demande_attribution_decision), motif_decision porte le motif quand il a ete fourni. LE 200, PAS LE 204 : le client a un etat neuf a afficher et la file d'arbitrage se rafraichit a partir du corps rendu. AUCUNE affectation n'a ete creee, meme sur une approbation : le corps ne contient aucun identifiant d'affectation, et le responsable enchaine par POST /suivi/affectations.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DemandeAttribution" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "description": "DEUX CAUSES DISTINCTES, l'une et l'autre sur un module ACTIF — aucun 403 de cette operation ne signale un module inactif, ce cas est un 404.\n\n(1) DROIT OU PERIMETRE, rendu par DemandeAttributionPolicy::decider (lignes 57-65) AVANT tout appel de service : responsable_commercial sur l'equipe DU DEMANDEUR (releveDeLequipe), dg_filiale sur SA filiale. dirigeant_groupe n'a AUCUNE branche dans decider() alors qu'il en a une dans view() ligne 38 : il LIT la file des filiales qu'il supervise, il n'arbitre pas — l'arbitrage d'un portefeuille est un acte de proximite. commercial : false. admin_groupe : false explicitement (ADR-L3-06), et de toute facon perimetreCommercial() lui rend l'ensemble vide.\n\n(2) code = decideur_est_le_demandeur — « un demandeur ne decide jamais de sa propre demande », meme principe que « un valideur ne valide pas son propre devis » (docs/securite-droits.md ligne 119). Produit par Modules\\Suivi\\Services\\DemandeAttribution::decider (RefusMetier, ligne 66). Ce cas vise le responsable_commercial ou le dg_filiale qui a lui-meme depose la demande : la Policy le laisse passer, puisqu'elle juge un ROLE, et le service l'arrete, puisqu'il juge un ETAT (demandeur_id). Cette verification vit dans le SERVICE et pas dans la Policy, par ADR-L3-06 — et c'est pourquoi elle produit un code alors que la cause (1) n'en produit pas.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "409": { "description": "code = demande_deja_decidee : le statut n'est plus 'en_attente' — la demande a deja ete approuvee ou refusee, par ce decideur ou par un autre. Produit par Modules\\Suivi\\Services\\DemandeAttribution::decider (ConflitDonnees, ligne 70). Conflit d'ETAT : rejouer a l'identique ne changera rien, le client relit la demande et affiche la decision en place. Il n'existe aucun chemin de retour a 'en_attente'.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+          "422": { "description": "Refus de FORME, SANS code metier (ARCHI-L3 conventions.regle_du_code_d_erreur) : decision absente, ou hors { approuvee, refusee } — notamment 'en_attente', qui ferait reculer une demande ; motif_decision absent ou vide alors que decision vaut 'refusee' ; motif_decision au-dela de 255 caracteres, borne de la colonne. Enveloppe ErreurValidation.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } } }
+        }
+      }
+    },
+
+    "/suivi/tiers/{id}/spectre": {
+      "parameters": [
+        { "$ref": "#/components/parameters/IdChemin" },
+        { "$ref": "#/components/parameters/FilialeContexteSuivi" }
+      ],
+      "get": {
+        "tags": ["Spectre"],
+        "operationId": "consulterSpectreTiers",
+        "summary": "Consulter le spectre de decision de REFERENCE d'un tiers",
+        "description": "docs/api.md ligne 91. Rend suivi.spectre_decision pour le tiers : la cartographie des decideurs du COMPTE, celle qui sert de modele aux pistes.\n\nNON PAGINE, et c'est motive (ARCHI-L3 standards.pagination) : un spectre est un ensemble BORNE par nature (quelques lignes) et la borne est posee A L'ECRITURE — 50 lignes maximum, refusees en 422 — plutot qu'a la lecture. Le paginer rendrait tout calcul de poids incomprehensible : le client verrait un denominateur partiel sans savoir qu'il l'est.\n\nAutorisation : SpectrePolicy::view sur le tiers (nature Commerciale). admin_groupe : false.",
+        "security": [{ "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale", "dirigeant_groupe"] }],
+        "responses": {
+          "200": { "description": "Spectre COMPLET du tiers. Un tableau data VIDE est une reponse normale et signifie « aucun decideur cartographie » — ce n'est ni une erreur, ni un 404.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EnsembleSpectre" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" }
+        }
+      },
+      "put": {
+        "tags": ["Spectre"],
+        "operationId": "remplacerSpectreTiers",
+        "summary": "Remplacer le spectre de decision de reference d'un tiers",
+        "description": "docs/api.md ligne 91, RG-07. Appelle Suivi\\Services\\SpectreTiers::remplacer — deja livre et teste.\n\nPUT, DONC REMPLACEMENT INTEGRAL : le corps decrit l'ETAT FINAL du spectre. Les lignes absentes du corps disparaissent, les presentes sont (re)creees, le tout dans UNE transaction. Ce n'est pas une fusion : envoyer { lignes: [] } vide le spectre, et c'est une operation legitime.\n\nCE PUT N'EMET AUCUN EVENEMENT ET NE TOUCHE AUCUNE PISTE — RG-08, et c'est la propriete la plus facile a casser du module. Le spectre du tiers est un MODELE copie a la CREATION d'une piste (Modules\\Suivi\\Observers\\CopieSpectreAlaCreationDePiste, ADR-L3-04) ; une fois la copie faite, les deux vivent separement. Modifier le tiers ne recalcule AUCUNE couverture de piste et n'emet PAS SpectreMisAJour : le service SpectreTiers n'appelle pas PublicationCouverture, a la difference de SpectrePiste. Propager ici « pour mettre a jour » ecraserait l'ajustement fait par un commercial sur SA piste, ce que RG-08 interdit explicitement.\n\nCONTACT : contact_id peut etre NULL — une fonction decisionnelle peut etre identifiee sans que la personne le soit (« il y a un directeur financier, on ne sait pas qui »). Un contact d'un AUTRE tiers rend 422 code contact_hors_tiers (Modules\\Suivi\\Services\\SpectreTiers::validerLignes, ligne 60). Un meme contact ne peut figurer qu'une fois (index unique partiel uq_spectre_decision_contact).",
+        "security": [{ "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale"] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureSpectre" } } } },
+        "responses": {
+          "200": { "description": "Spectre remplace. Le corps rend l'ETAT FINAL COMPLET, relu apres commit : le client n'a pas a rejouer un GET pour connaitre les identifiants des nouvelles lignes. AUCUN evenement n'a ete publie (RG-08).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EnsembleSpectre" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "description": "SpectrePolicy::update. admin_groupe : false, dirigeant_groupe : LECTURE SEULE (aucune branche d'ecriture, ADR-L3-06).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "422": { "description": "DEUX FAMILLES, distinguees par la presence du champ code. (1) AVEC code, jete par le SERVICE : poids_hors_bornes (RG-07, poids hors 0..4 — Suivi\\Services\\SpectreTiers::validerLignes ligne 54) ou contact_hors_tiers (le contact n'appartient pas a CE tiers — ligne 60). (2) SANS code, refus de FORME de la FormRequest : lignes absent, plus de 50 lignes, fonction_decisionnelle_id absent ou inexistant, contact_id repete dans le corps, poids non entier.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } } }
+        }
+      }
+    },
+
+    "/suivi/pistes/{id}/spectre": {
+      "parameters": [
+        { "$ref": "#/components/parameters/IdChemin" },
+        { "$ref": "#/components/parameters/FilialeContexteSuivi" }
+      ],
+      "get": {
+        "tags": ["Spectre"],
+        "operationId": "consulterSpectrePiste",
+        "summary": "Consulter le spectre de decision d'une piste",
+        "description": "docs/api.md ligne 92. Rend suivi.spectre_piste pour la piste : la copie AJUSTABLE, prise sur le tiers a la creation de la piste (RG-08, ADR-L3-04) puis vivant sa vie propre. AUCUNE cle etrangere ne relie une ligne a la ligne du tiers dont elle est issue : la copie ne sait pas d'ou elle vient, et n'a pas a le savoir.\n\nNON PAGINE, meme motif que pour le tiers : c'est aussi le denominateur de RG-09, et un denominateur partiel n'a pas de sens.\n\nUn tableau VIDE est normal : piste creee alors que le tiers n'avait aucun spectre, ou spectre vide par PUT. Il implique que GET /suivi/pistes/{id}/couverture rendra couverture = null.",
+        "security": [{ "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale", "dirigeant_groupe"] }],
+        "responses": {
+          "200": { "description": "Spectre COMPLET de la piste.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EnsembleSpectre" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" }
+        }
+      },
+      "put": {
+        "tags": ["Spectre"],
+        "operationId": "remplacerSpectrePiste",
+        "summary": "Remplacer le spectre de decision d'une piste, et recalculer sa couverture",
+        "description": "docs/api.md ligne 92, RG-07, RG-08, RG-09. Appelle Suivi\\Services\\SpectrePiste::remplacer — deja livre et teste.\n\nREMPLACEMENT INTEGRAL, comme pour le tiers : le corps decrit l'etat final, la transaction supprime puis recree.\n\nSEUL CHEMIN HTTP QUI EMET Modules\\Core\\Events\\SpectreMisAJour (ADR-L3-01). Quatre regles d'emission, toutes opposables :\n1. APRES COMMIT, jamais dedans. L'emission passe par Suivi\\Services\\PublicationCouverture, SEUL emetteur de cet evenement dans tout le projet, lui-meme passant par Core\\Services\\PublicationEvenement : aucun appel direct a event() n'existe ni ne doit apparaitre (seuil cable a zero occurrence).\n2. AUCUNE EMISSION SI LA COUVERTURE EST INDEFINIE (spectre vide ou entierement de poids 0). La charge utile declare string $couverture NON NULLABLE : « indefini » n'y est pas transportable. Le silence est donc la reponse juste, et cote pilotage le critere RG-P06 reste SAISI MANUELLEMENT (ADR-L3-02).\n3. LA COUVERTURE VOYAGE EN CHAINE A QUATRE DECIMALES ('0.7100'), jamais en flottant (CLAUDE.md regle 6).\n4. UN ECHEC D'ECOUTEUR NE REMET JAMAIS LE SPECTRE DANS SON ETAT ANTERIEUR : l'evenement est rejoue par la file, le PUT reste reussi.\n\nRG-08 — L'AJUSTEMENT NE REMONTE PAS SUR LE TIERS. Ce PUT n'ecrit RIEN dans suivi.spectre_decision. Un commercial qui affine le spectre de SA piste ne modifie pas la cartographie du compte, et rien dans ce contrat ne permet de le faire. La reciproque est vraie (voir PUT du tiers) : les deux tables n'ont aucune cle etrangere entre elles, exactement pour cela.\n\nContact d'un autre tiers que celui de la piste : 422 code contact_hors_tiers (Suivi\\Services\\SpectrePiste::validerLignes, ligne 68).",
+        "security": [{ "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale"] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureSpectre" } } } },
+        "responses": {
+          "200": { "description": "Spectre de la piste remplace. SpectreMisAJour a ete publie apres commit SI la couverture est definie, et n'a PAS ete publie sinon. Le tiers est inchange (RG-08).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EnsembleSpectre" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "description": "SpectrePolicy::update sur la piste : commercial porteur ou co-commercial, responsable de l'equipe derivee des intervenants actifs, dg_filiale de la filiale. dirigeant_groupe : lecture seule. admin_groupe : false.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "422": { "description": "Identique au PUT du tiers. AVEC code (service) : poids_hors_bornes (RG-07, ligne 62), contact_hors_tiers (contact n'appartenant pas au tiers DE LA PISTE, ligne 68). SANS code (FormRequest) : lignes absent, plus de 50 lignes, fonction_decisionnelle_id absent, contact_id repete, poids non entier.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } } }
+        }
+      }
+    },
+
+    "/suivi/pistes/{id}/couverture": {
+      "parameters": [
+        { "$ref": "#/components/parameters/IdChemin" },
+        { "$ref": "#/components/parameters/FilialeContexteSuivi" }
+      ],
+      "get": {
+        "tags": ["Spectre"],
+        "operationId": "consulterCouverturePiste",
+        "summary": "Couverture decisionnelle d'une piste (RG-09)",
+        "description": "docs/api.md ligne 93, RG-09, docs/calculs.md § 8, ADR-L3-03. Appelle Suivi\\Services\\CouvertureDecisionnelle — deja livre et teste, nom impose.\n\nFORMULE : somme des poids des decideurs du spectre de la piste ayant participe a AU MOINS UNE activite de cette piste, divisee par la somme des poids de TOUS les decideurs du spectre. Une ligne SANS contact_id compte au denominateur mais JAMAIS au numerateur : on ne rencontre pas une fonction, on rencontre une personne — c'est ce qui fait baisser la couverture quand le spectre est mal renseigne, et c'est voulu. Un decideur vu dans cinq rendez-vous compte UNE FOIS (EXISTS correle, jamais un JOIN : un JOIN produirait des couvertures superieures a 1).\n\nLA COUVERTURE PEUT ETRE INDISPONIBLE, ET « INDISPONIBLE » N'EST PAS « ZERO ». C'est le point de ce contrat sur lequel une confusion coute le plus cher :\n- couverture = null : le ratio N'EXISTE PAS. Denominateur nul — spectre vide, ou spectre entierement de poids 0. Il n'y a rien a mesurer. L'invariant a tester est simple et exact : couverture est null SI ET SEULEMENT SI poids_total vaut 0.\n- couverture = '0.0000' : le ratio EXISTE et vaut zero. Le spectre est renseigne, des poids non nuls existent, et AUCUN decideur n'a encore ete rencontre. C'est une mesure, et c'est meme l'alerte commerciale la plus utile du module.\nLe service livre rend ?string precisement pour porter cette difference (CouvertureDecisionnelle::pourPiste, ligne 28 ; les pistes a denominateur nul sont ABSENTES du tableau rendu par pourPistes, l'appelant traduisant une cle absente en null). Un client qui afficherait null comme « 0 % » ferait croire a un commercial qu'il n'a rencontre personne alors qu'il n'a personne a rencontrer, et ferait croire a pilotage qu'un critere RG-P06 est mesure alors qu'il doit etre SAISI MANUELLEMENT (ADR-L3-02). Le libelle d'interface attendu est « non calculable — spectre a renseigner », jamais un pourcentage.\n\nLE RATIO EST UNE CHAINE DECIMALE A QUATRE DECIMALES ('0.7100'), JAMAIS UN NOMBRE JSON. CLAUDE.md regle 6, ARCHI-L3 standards.montants : un flottant JSON rendrait 0.71 puis 0.7100000000000001 selon les implementations, et un seuil de RG-P06 (0.2500 / 0.5000 / 0.7500) compare a un flottant bascule du mauvais cote au quatrieme chiffre. Ce contrat est REJETE si un dev-backend publie un number ici.\n\nAUCUN STOCKAGE : la couverture n'est ecrite dans aucune colonne, ni de suivi ni de core (docs/schema-donnees.md ligne 724 ; aucune colonne 'couverture' n'est ajoutee a core.piste). Elle est recalculee a chaque lecture, sous le Global Scope de filiale.\n\nARB-L3-04, EXTENSION EXIGEE DU SERVICE. docs/api.md ligne 93 publie trois champs : couverture, decideurs_vus, poids_total. Le service livre ne rend que le ratio. La couche HTTP NE RECALCULE PAS le numerateur et le denominateur de son cote — deux implementations de RG-09 divergeraient au premier correctif. dev-backend AJOUTE a Modules\\Suivi\\Services\\CouvertureDecisionnelle une methode detailPourPiste(int $pisteId): array{couverture: ?string, decideurs_vus: int, poids_total: int}, alimentee par LA MEME requete d'agregation privee que les deux methodes existantes (SUM(poids) et SUM(poids) FILTER (... EXISTS ...)). Contraintes : pourPiste() et pourPistes() gardent leur signature — aucun test vert n'est casse ; la requete d'agregation reste ECRITE UNE SEULE FOIS dans la classe ; UNE requete, pas deux (seuils_qualite.requetes_max_calcul_couverture_pour_N_pistes = 1).",
+        "security": [{ "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale", "dirigeant_groupe"] }],
+        "responses": {
+          "200": { "description": "Couverture de la piste. couverture peut valoir null (INDEFINIE : poids_total = 0) ou une chaine a 4 decimales, y compris '0.0000' (MESUREE A ZERO). Les deux cas sont des succes : une couverture indefinie n'est NI un 404, NI un 409, NI un corps vide.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CouverturePiste" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "description": "Piste inexistante, hors perimetre, OU module suivi inactif pour la filiale. Ce 404 ne se confond pas avec une couverture indefinie : quand la piste existe et que le module est actif, la reponse est 200 avec couverture = null.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } }
+        }
+      }
+    },
+
+    "/suivi/actions": {
+      "parameters": [{ "$ref": "#/components/parameters/FilialeContexteSuivi" }],
+      "get": {
+        "tags": ["Actions"],
+        "operationId": "listerActions",
+        "summary": "Lister les actions de suivi du perimetre",
+        "description": "docs/api.md ligne 95. LISTE LA PLUS EXPOSEE DU MODULE (ARCHI-L3 standards.pagination) : elle filtre sur responsable, statut et retard, sur une table a volume ELEVE qui ne se purge jamais (RG-22). La pagination n'y est pas negociable — une liste non paginee chargerait tout l'historique d'actions d'une filiale en memoire.\n\nDEFINITION UNIQUE DU RETARD, opposable : en_retard = statut dans { a_faire, en_cours } ET echeance < date du jour. Une action 'realisee' ou 'annulee' n'est JAMAIS en retard, meme si son echeance est passee : elle est terminee. Cette definition est la MEME que celle de actions_en_retard dans GET /suivi/portefeuilles/charge — deux definitions du retard dans un meme module produiraient deux chiffres differents sur deux ecrans, et c'est le responsable qui arbitrerait entre eux.\n\nVisibilite (ActionSuiviPolicy) : un commercial voit les actions dont il est responsable ou qui relevent de ses pistes (accessibleParCommercial), un responsable celles de son equipe, un dg_filiale celles de sa filiale, un dirigeant_groupe celles des filiales supervisees, un admin_groupe SEUL une page vide.",
+        "security": [{ "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale", "dirigeant_groupe"] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/ParPage" },
+          { "name": "responsable_id", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1 }, "description": "docs/api.md ligne 95. « Mes actions » : responsable_id = mon identifiant. Hors perimetre : page vide, jamais 403." },
+          { "name": "statut", "in": "query", "required": false, "schema": { "type": "string", "enum": ["a_faire", "en_cours", "realisee", "annulee"] }, "description": "docs/api.md ligne 95. Absent : TOUS les statuts, terminaux compris — l'historique fait partie de la table. Hors enum : 422 de forme." },
+          { "name": "en_retard", "in": "query", "required": false, "schema": { "type": "boolean" }, "description": "true : uniquement statut dans { a_faire, en_cours } ET echeance < aujourd'hui. false : tout le reste. Absent : aucun filtre. Cumule avec statut=realisee, en_retard=true rend une page VIDE par construction — ce n'est pas une erreur." },
+          { "name": "piste_id", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1 }, "description": "Actions rattachees a une piste." },
+          { "name": "affectation_id", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1 }, "description": "Actions rattachees a une affectation de compte (prospection amont, sans piste)." },
+          { "name": "du", "in": "query", "required": false, "schema": { "type": "string", "format": "date" }, "description": "Borne basse INCLUSE sur echeance." },
+          { "name": "au", "in": "query", "required": false, "schema": { "type": "string", "format": "date" }, "description": "Borne haute INCLUSE sur echeance. 422 si au < du." }
+        ],
+        "responses": {
+          "200": { "description": "Page d'actions, triee par echeance croissante — les plus urgentes d'abord, y compris celles deja en retard.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PageAction" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      },
+      "post": {
+        "tags": ["Actions"],
+        "operationId": "creerAction",
+        "summary": "Creer une action de suivi",
+        "description": "docs/api.md ligne 96, EF-5.7. Appelle Suivi\\Services\\ActionSuivi::creer — deja livre et teste.\n\nRATTACHEMENT OBLIGATOIRE A L'UN DES DEUX : piste_id OU affectation_id. Aucun des deux : 422 code action_sans_rattachement, jete par le SERVICE (Modules\\Suivi\\Services\\ActionSuivi::creer, lignes 31-36 ; DonneeInvalideMetier, donc 422 AVEC code). Une action qui ne se rattache a rien n'est rappelee sur aucun ecran : elle n'existe pas, elle encombre. Les deux peuvent etre fournis (action d'une piste ouverte sur un compte affecte).\n\nfiliale_id EST DERIVEE DU PARENT par le service — de la piste si piste_id, de l'affectation sinon — et n'est JAMAIS acceptee en entree : la deduire de l'utilisateur authentifie serait faux pour un compte groupe (filiale_id null) et hors contexte HTTP.\n\nECHEANCE OBLIGATOIRE (echeance date NOT NULL, docs/schema-donnees.md ligne 503) : une action sans echeance ne peut jamais etre en retard, donc n'est jamais rappelee, donc n'existe pas. Une echeance dans le passe n'est PAS refusee — enregistrer une action deja due est legitime.\n\nL'action nait au statut 'a_faire' avec nb_reports = 0. statut, nb_reports, activite_realisation_id et motif ne sont pas acceptes en entree.",
+        "security": [{ "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale"] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureAction" } } } },
+        "responses": {
+          "201": { "description": "Action creee au statut 'a_faire', nb_reports = 0.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Action" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "description": "ActionSuiviPolicy::create — commercial, responsable_commercial, dg_filiale. admin_groupe : false.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "422": { "description": "DEUX FAMILLES. (1) AVEC code, jete par le service : action_sans_rattachement (ni piste_id ni affectation_id). (2) SANS code, refus de forme : libelle absent, echeance absente ou non ISO 8601, responsable_id absent / inexistant / hors filiale du parent / desactive, priorite hors enum, piste ou affectation hors perimetre.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } } }
+        }
+      }
+    },
+
+    "/suivi/actions/{id}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/IdChemin" },
+        { "$ref": "#/components/parameters/FilialeContexteSuivi" }
+      ],
+      "patch": {
+        "tags": ["Actions"],
+        "operationId": "modifierAction",
+        "summary": "Modifier, reporter ou annuler une action",
+        "description": "docs/api.md ligne 96. SEUL chemin publie pour faire evoluer une action hors realisation : docs/api.md n'ouvre ni /reporter ni /annuler, et je n'en invente pas. Ce PATCH orchestre donc TROIS operations de service distinctes, sans jamais porter de regle lui-meme.\n\nCARTE D'AIGUILLAGE, imposee au controleur, dans cet ordre :\n1. echeance presente -> Suivi\\Services\\ActionSuivi::reporter. EFFET DE BORD VOULU ET NON NEGOCIABLE (RG-12) : nb_reports est INCREMENTE et le statut passe a 'en_cours'. CHANGER L'ECHEANCE D'UNE ACTION EST UN REPORT, il n'existe pas de correction d'echeance « discrete » — le compteur de reports est precisement ce qui rend visible une action qu'on repousse indefiniment, et une porte de sortie le rendrait faux. Le client doit l'afficher avant de confirmer.\n2. statut = 'annulee' -> Suivi\\Services\\ActionSuivi::annuler. motif REQUIS dans ce cas (422 de forme sinon) : le service ecrit motif et le CDC ne connait pas d'annulation muette. 'annulee' est TERMINAL. Il doit etre envoye SEUL (avec motif) : toute autre modification dans le meme appel est refusee en 422 de forme, car reporter puis annuler dans une seule requete laisse un nb_reports incremente sur une action annulee.\n3. libelle, priorite, ou statut = 'en_cours' -> ARB-L3-05, METHODE A AJOUTER : Modules\\Suivi\\Services\\ActionSuivi::modifier(ActionSuivi $action, array $champs, Utilisateur $auteur), qui appelle garantirNonTerminale() puis ecrit ces seuls champs. Le service livre n'expose que creer/reporter/realiser/annuler ; un controleur qui ecrirait ces champs lui-meme mettrait de la logique metier dans la couche HTTP (ARCHI-L3 conventions). Ajout PUREMENT ADDITIF : aucune signature existante ne change, aucun test vert n'est casse.\n\nCHAMPS INTERDITS, tous en 'prohibited' dans la FormRequest, donc 422 DE FORME SANS CODE (ARCHI-L3 conventions.regle_du_code_d_erreur — ne pas promettre ici un 409 que la requete n'atteindra jamais, defaut deja survenu trois fois sur ce projet) : statut = 'realisee' (passer par POST /suivi/actions/{id}/realiser, seul chemin qui rattache l'activite de realisation), statut = 'a_faire' (on ne revient pas en arriere : reporter rend 'en_cours'), nb_reports (compteur serveur), activite_realisation_id, filiale_id, piste_id, affectation_id (changer le rattachement changerait la filiale), responsable_id (reaffecter une action a quelqu'un d'autre n'est publie nulle part dans docs/api.md : la creer a son nom est le chemin existant).\n\nIL N'EXISTE AUCUN DELETE /suivi/actions/{id} (RG-22) : une action se termine ('realisee') ou s'annule avec motif ('annulee'), elle ne s'efface pas.",
+        "security": [{ "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale"] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureActionPartielle" } } } },
+        "responses": {
+          "200": { "description": "Action modifiee. Si echeance a change : nb_reports incremente et statut = 'en_cours' (RG-12). Si statut = 'annulee' : motif ecrit, action terminale.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Action" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "description": "ActionSuiviPolicy::update — commercial responsable ou intervenant de la piste, responsable pour son equipe, dg_filiale pour sa filiale. admin_groupe : false.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "409": { "description": "code = action_deja_realisee : l'action est deja TERMINEE ('realisee' ou 'annulee') — on ne reporte pas, on n'annule pas et on ne modifie pas une action terminee. Produit par Modules\\Suivi\\Services\\ActionSuivi::garantirNonTerminale (ConflitDonnees, ligne 99), atteint par les trois branches de l'aiguillage. Le nom du code parle de realisation mais couvre aussi l'annulation : il est repris TEL QUEL du code livre et teste, car renommer un code implemente casserait des tests verts sans rien gagner.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+          "422": { "description": "Refus de FORME, SANS code metier : corps vide, champ prohibited (statut='realisee' ou 'a_faire', nb_reports, responsable_id, piste_id, affectation_id, activite_realisation_id, filiale_id), statut hors enum, motif absent avec statut='annulee', annulation cumulee avec d'autres champs, echeance non ISO 8601.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } } }
+        }
+      }
+    },
+
+    "/suivi/actions/{id}/realiser": {
+      "parameters": [
+        { "$ref": "#/components/parameters/IdChemin" },
+        { "$ref": "#/components/parameters/FilialeContexteSuivi" }
+      ],
+      "post": {
+        "tags": ["Actions"],
+        "operationId": "realiserAction",
+        "summary": "Marquer une action comme realisee",
+        "description": "docs/api.md ligne 97. Appelle Suivi\\Services\\ActionSuivi::realiser — deja livre et teste. Statut 'realisee', TERMINAL.\n\nactive_id FACULTATIF, et c'est un choix du schema assume : AUCUN CHECK n'impose activite_realisation_id quand statut = 'realisee' (ARCHI-L3, modele_donnees de suivi.action_suivi), parce que docs/api.md ligne 97 rend le champ optionnel. Une action peut donc etre close sans trace d'activite — appeler quelqu'un sans rien enregistrer reste une realisation. Le rattachement est une FACILITE de tracabilite, pas une condition : en faire une obligation ici creerait un ecart avec le document de reference et bloquerait la cloture d'actions administratives.\n\nLe champ s'appelle activite_id dans le corps (nom de docs/api.md ligne 97) et est ecrit dans la colonne action_suivi.activite_realisation_id par le service — regle d'arbitrage de nommage enoncee dans info : sans contrainte du code livre, c'est docs/api.md qui fait foi.\n\nL'activite designee doit exister, appartenir a la meme filiale et, si l'action porte une piste, a CETTE piste : sinon 422 de forme. Rattacher la realisation a l'activite d'une autre affaire fausserait l'historique sans que rien ne le signale.",
+        "security": [{ "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale"] }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RealisationAction" } } } },
+        "responses": {
+          "200": { "description": "Action realisee. statut = 'realisee', activite_realisation_id renseigne si activite_id a ete fourni. nb_reports est INCHANGE : realiser n'est pas reporter.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Action" } } } },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "description": "ActionSuiviPolicy::update — meme regle que le PATCH. admin_groupe : false.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "409": { "description": "code = action_deja_realisee : l'action est deja 'realisee' ou 'annulee'. Produit par Modules\\Suivi\\Services\\ActionSuivi::garantirNonTerminale (ConflitDonnees, ligne 99). Rejouer ne changera rien : c'est un conflit d'ETAT.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+          "422": { "description": "Refus de FORME, SANS code metier : activite_id inexistante, hors perimetre, ou rattachee a une autre piste que celle de l'action.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } } }
+        }
+      }
+    }
+  },
+
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Jeton personnel Sanctum, en-tete Authorization: Bearer <jeton>. Expiration absolue de 480 minutes evaluee cote serveur a chaque requete (ADR-L1-08). Les listes de roles portees par security sont INDICATIVES et documentent l'intention : l'autorisation reelle est rendue par les cinq Policies de suivi (ADR-L3-06), jamais par le client. La branche 'admin_groupe' vaut false sur toute ecriture de L3 : un compte d'administration ne travaille pas un portefeuille."
+      }
+    },
+
+    "parameters": {
+      "Page": { "name": "page", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "default": 1 }, "description": "Numero de page." },
+      "ParPage": { "name": "par_page", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25 }, "description": "Taille de page. Defaut 25. MAXIMUM 100 : une valeur superieure est RAMENEE a 100, jamais rejetee (ARCHI-L3 standards.pagination). Le plafond est applique cote serveur, pas negocie par le client." },
+      "IdChemin": { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 }, "description": "Identifiant bigserial (ARCHI-L3 standards.identifiants)." },
+      "FilialeContexteSuivi": {
+        "name": "X-Filiale-Id",
+        "in": "header",
+        "required": false,
+        "schema": { "type": "integer", "minimum": 1 },
+        "description": "RGL1-03, CA-16, CA-17 — meme en-tete qu'en L1 et L2, MAIS avec une consequence propre au module suivi. Pour commercial, responsable_commercial et dg_filiale : IGNORE sans erreur. Pour dirigeant_groupe et admin_groupe : retrecit le contexte a cette seule filiale, sans jamais elargir au-dela du perimetre ; hors perimetre ou filiale inexistante, 403 code RG-06, journalise avec l'IP.\n\nPARTICULARITE /suivi/* : le middleware module:suivi s'execute AVANT contexte.filiale et doit determiner UNE filiale pour interroger core.module_filiale. Pour un role multi-filiale, il n'y parvient que par cet en-tete ; en son absence il rend 404 (Modules\\Core\\Http\\Middleware\\ModuleActif, resoudreFilialeDuContexte). Un dirigeant_groupe qui appelle /suivi/actions sans X-Filiale-Id recoit donc 404 et non une liste vide. Documente ici pour que le client envoie l'en-tete au lieu d'imputer le 404 aux donnees."
+      }
+    },
+
+    "responses": {
+      "Err401": { "description": "Non authentifie, jeton expire, ou compte desactive.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+      "Err403": { "description": "Authentifie, MODULE ACTIF, mais hors droits ou hors perimetre. Un refus de perimetre porte le code RG-06 et est journalise avec l'IP. Le filtrage cote client n'est jamais une protection (CLAUDE.md regle 3). Aucun 403 de ce contrat ne signale un module inactif : ce cas est un 404.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+      "Err404": { "description": "Trois causes INDISTINGUABLES A DESSEIN : ressource inexistante, ressource hors perimetre, OU MODULE suivi INACTIF pour la filiale du contexte (RGL1-02, CA-18). Un 403 sur le troisieme cas ferait de la reponse un oracle de licence : il revelerait a une filiale qui n'a pas achete le CRM que le module existe. Egalement rendu a un role multi-filiale qui omet X-Filiale-Id (voir ce parametre).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+      "Err409": { "description": "Conflit d'ETAT : l'objet ne peut pas faire cette operation maintenant. Le champ code porte le code metier jete par un service (Modules\\Core\\Exceptions\\ConflitDonnees). A distinguer d'un 422, qui signale une entree invalide : le client rejoue apres correction sur un 422, il propose un arbitrage sur un 409.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } } },
+      "Err422": { "description": "Validation d'entree. Le champ code n'est present QUE si le refus vient d'un service (DonneeInvalideMetier) ; il est ABSENT sur un refus de forme rendu par une FormRequest.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } } }
+    },
+
+    "schemas": {
+      "Meta": {
+        "type": "object",
+        "description": "Bloc de pagination unique de toute l'API, identique a celui d'API-L2. total est compte APRES le Global Scope de filiale et le scope de visibilite, jamais sur la table entiere (CA-19bis) : un total non filtre est un canal de fuite inter-filiales aussi surement que les elements.",
+        "required": ["page", "par_page", "total", "total_pages"],
+        "properties": {
+          "page": { "type": "integer", "minimum": 1 },
+          "par_page": { "type": "integer", "minimum": 1, "maximum": 100 },
+          "total": { "type": "integer", "minimum": 0 },
+          "total_pages": { "type": "integer", "minimum": 0 }
+        }
+      },
+
+      "ErreurValidation": {
+        "type": "object",
+        "required": ["message", "errors"],
+        "properties": {
+          "message": { "type": "string", "examples": ["Les donnees sont invalides."] },
+          "errors": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
+          "code": { "type": "string", "description": "PRESENT uniquement quand le refus vient d'un SERVICE (Modules\\Core\\Exceptions\\DonneeInvalideMetier) : poids_hors_bornes (RG-07), contact_hors_tiers (RG-25, repris de L2), action_sans_rattachement. ABSENT sur tout refus de FORME rendu par une FormRequest (champ manquant, valeur hors enum, champ prohibited, par_page non entier). C'est ce qui distingue les deux familles, et le client DOIT traiter le cas absent." }
+        }
+      },
+
+      "ErreurMetier": {
+        "type": "object",
+        "required": ["message", "code"],
+        "properties": {
+          "message": { "type": "string", "examples": ["Le tiers #42 a deja un titulaire actif (RG-27)."] },
+          "code": { "type": "string", "description": "Code metier ferme de L3 (ARCHI-L3 conventions.gestion_erreurs) ou identifiant de regle du CDC. Jamais un code technique, jamais un SQLSTATE.", "examples": ["compte_deja_detenu"] }
+        }
+      },
+
+      "UtilisateurResume": {
+        "type": "object",
+        "description": "Projection minimale d'un utilisateur, identique a API-L2. N'expose ni e-mail de connexion, ni role, ni perimetre : ce DTO sert a AFFICHER un nom, pas a deduire des droits.",
+        "required": ["id", "nom", "prenom"],
+        "properties": {
+          "id": { "type": "integer" },
+          "nom": { "type": "string", "maxLength": 100 },
+          "prenom": { "type": "string", "maxLength": 100 }
+        }
+      },
+
+      "TiersResume": {
+        "type": "object",
+        "description": "Projection courte d'un tiers, identique a API-L2.",
+        "required": ["id", "raison_sociale", "statut"],
+        "properties": {
+          "id": { "type": "integer" },
+          "raison_sociale": { "type": "string", "maxLength": 200 },
+          "code_client": { "type": ["string", "null"], "maxLength": 20 },
+          "statut": { "type": "string", "enum": ["prospect", "client", "ancien_client", "archive"] }
+        }
+      },
+
+      "ContactResume": {
+        "type": "object",
+        "description": "Projection courte d'un contact, identique a API-L2.",
+        "required": ["id", "nom"],
+        "properties": {
+          "id": { "type": "integer" },
+          "nom": { "type": "string", "maxLength": 100 },
+          "prenom": { "type": ["string", "null"], "maxLength": 100 },
+          "fonction": { "type": ["string", "null"], "maxLength": 120 }
+        }
+      },
+
+      "ReferentielResume": {
+        "type": "object",
+        "description": "Element de referentiel de filiale. En L3 : core.fonction_decisionnelle.",
+        "required": ["id", "libelle"],
+        "properties": {
+          "id": { "type": "integer" },
+          "libelle": { "type": "string", "maxLength": 120 }
+        }
+      },
+
+      "PisteResume": {
+        "type": "object",
+        "description": "Projection courte d'une piste, pour rattacher une action ou un spectre sans rendre la fiche complete de core.",
+        "required": ["id", "intitule", "statut"],
+        "properties": {
+          "id": { "type": "integer" },
+          "intitule": { "type": "string", "maxLength": 200 },
+          "statut": { "type": "string", "enum": ["qualification", "en_cours", "offre_emise", "negociation", "gagnee", "perdue", "abandonnee", "veille"] },
+          "tiers": { "$ref": "#/components/schemas/TiersResume" }
+        }
+      },
+
+      "Affectation": {
+        "type": "object",
+        "description": "Ligne de suivi.affectation_compte. RG-27 : une seule ligne ACTIVE par tiers (statut dans affectee, en_prospection, piste_ouverte). RG-28 : objectif et echeance sont NOT NULL EN BASE, pas seulement dans la FormRequest. RG-22 : aucune ligne n'est jamais supprimee, la sortie se fait par statut.",
+        "required": ["id", "filiale_id", "tiers", "commercial", "objectif", "echeance", "priorite", "statut", "created_at", "updated_at"],
+        "properties": {
+          "id": { "type": "integer" },
+          "filiale_id": { "type": "integer", "description": "Celle du TIERS, ecrite explicitement par le service, jamais celle de l'utilisateur authentifie. Rendue pour tracabilite, jamais acceptee en entree." },
+          "tiers": { "$ref": "#/components/schemas/TiersResume" },
+          "commercial": { "$ref": "#/components/schemas/UtilisateurResume" },
+          "affecte_par": { "oneOf": [{ "$ref": "#/components/schemas/UtilisateurResume" }, { "type": "null" }], "description": "Auteur de l'affectation. Conserve meme apres cloture." },
+          "objectif": { "type": "string", "description": "RG-28 — obligatoire, non vide (CHECK btrim(objectif) <> '' en base)." },
+          "montant_potentiel": { "type": ["integer", "null"], "minimum": 0, "description": "ENTIER FCFA sans centimes (CLAUDE.md regle 6). Facultatif : RG-28 n'exige que objectif et echeance." },
+          "echeance": { "type": "string", "format": "date", "description": "RG-28 — obligatoire. Date NUE, sans heure ni fuseau." },
+          "priorite": { "type": "string", "enum": ["basse", "normale", "haute"] },
+          "consignes": { "type": ["string", "null"] },
+          "statut": { "type": "string", "enum": ["affectee", "en_prospection", "piste_ouverte", "cloturee_succes", "cloturee_sans_suite", "reaffectee"], "description": "Les trois premiers sont la partition ACTIVE (AffectationCompte::STATUTS_ACTIFS) : c'est elle que l'index unique partiel uq_affectation_compte_titulaire_actif contraint, et elle seule qui definit le mot « titulaire » (RG-27, ADR-L3-07). Les trois derniers sont TERMINAUX." },
+          "motif_cloture": { "type": ["string", "null"] },
+          "cloture_at": { "type": ["string", "null"], "format": "date-time", "description": "Moment systeme, timestamptz. Renseigne par cloturer() et par reaffecter()." },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+
+      "PageAffectation": {
+        "type": "object",
+        "required": ["data", "meta"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/Affectation" } },
+          "meta": { "$ref": "#/components/schemas/Meta" }
+        }
+      },
+
+      "EcritureAffectationLot": {
+        "type": "object",
+        "description": "docs/api.md lignes 84-85. CREATION EN LOT : tiers_id est un TABLEAU (ADR-L3-05 point 1). objectif, echeance et priorite valent pour TOUT le lot — un objectif par lot, pas un par tiers : c'est la signature du service livre et le CDC n'en demande pas davantage. filiale_id, statut, cloture_at et motif_cloture NE SONT PAS ACCEPTES : filiale_id est derive du tiers, le statut initial est toujours 'affectee'.",
+        "required": ["tiers_id", "commercial_id", "objectif", "echeance"],
+        "properties": {
+          "tiers_id": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": { "type": "integer", "minimum": 1 },
+            "description": "Tiers du perimetre, un a N. Un tableau VIDE est refuse (422) : une affectation de rien n'est pas une affectation. Plafond de 100 par appel, aligne sur le plafond de pagination : au-dela, la transaction unique tiendrait trop longtemps un verrou sur l'index unique partiel de RG-27, et un lot que personne ne peut relire n'est pas verifiable. Les doublons dans le tableau sont refuses en 422 de forme (distinct) : ils produiraient un compte_deja_detenu contre soi-meme."
+          },
+          "commercial_id": { "type": "integer", "minimum": 1, "description": "Commercial ENTRANT, de la filiale des tiers, actif. Hors filiale ou desactive : 422, jamais 403." },
+          "objectif": { "type": "string", "minLength": 1, "maxLength": 2000, "description": "RG-28 — OBLIGATOIRE, non vide apres trim. Regle portee par la FormRequest ET par la base (CHECK btrim(objectif) <> '')." },
+          "montant_potentiel": { "type": ["integer", "null"], "minimum": 0, "description": "ENTIER FCFA sans centimes (CLAUDE.md regle 6). Facultatif." },
+          "echeance": { "type": "string", "format": "date", "description": "RG-28 — OBLIGATOIRE. Date nue ISO 8601. Une echeance dans le passe n'est PAS refusee : reprendre un portefeuille en retard est un cas legitime, et le CDC ne l'interdit nulle part. Ne pas ajouter cette regle sans demande MOA." },
+          "priorite": { "type": "string", "enum": ["basse", "normale", "haute"], "default": "normale" },
+          "consignes": { "type": ["string", "null"], "maxLength": 2000 }
+        }
+      },
+
+      "ResultatAffectationLot": {
+        "type": "object",
+        "description": "Reponse du 201 de POST /suivi/affectations. Enveloppe { data } SANS meta : ce n'est pas une page, c'est le resultat complet et atomique d'un lot. Le nombre d'elements egale toujours le nombre de tiers_id soumis.",
+        "required": ["data"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/Affectation" } }
+        }
+      },
+
+      "ReaffectationAffectation": {
+        "type": "object",
+        "description": "docs/api.md ligne 86. objectif, echeance, montant_potentiel, priorite et consignes NE SONT PAS acceptes : le service les RECOPIE de l'affectation sortante (ADR-L3-05 point 3). Les changer au passage ferait de la reaffectation une reecriture d'objectif deguisee, et l'historique ne dirait plus quel engagement avait ete pris.",
+        "required": ["commercial_id", "transferer_pistes"],
+        "properties": {
+          "commercial_id": { "type": "integer", "minimum": 1, "description": "Commercial ENTRANT, de la filiale de l'affectation, actif." },
+          "transferer_pistes": { "type": "boolean", "description": "true : les pistes NON ARCHIVEES du tiers changent de porteur via Modules\\Core\\Services\\AffectationPiste::definirPorteur (RG-02 reste porte par core). false : elles restent au porteur sortant. EXPLICITE ET REQUIS — aucun defaut n'est pose : le sens du silence differe selon le responsable, et un transfert de pistes non voulu se repare a la main, piste par piste." },
+          "motif": { "type": ["string", "null"], "maxLength": 2000, "description": "Ecrit dans motif_cloture de la ligne SORTANTE, et transmis a definirPorteur pour l'historique des pistes transferees." }
+        }
+      },
+
+      "ClotureAffectation": {
+        "type": "object",
+        "description": "docs/api.md ligne 87. RG-22 : sortie par STATUT, jamais par suppression.",
+        "required": ["resultat"],
+        "properties": {
+          "resultat": { "type": "string", "enum": ["cloturee_succes", "cloturee_sans_suite"], "description": "DEUX VALEURS, pas trois : 'reaffectee' est terminal mais ne s'atteint que par POST /reaffecter. Hors enum : 422 de forme, sans code." },
+          "motif": { "type": ["string", "null"], "maxLength": 2000, "description": "Facultatif meme sur cloturee_sans_suite : aucune regle du CDC n'exige de motif ici, a la difference de RG-16 pour les pistes perdues. Ne pas en inventer une." }
+        }
+      },
+
+      "LigneChargePortefeuille": {
+        "type": "object",
+        "description": "Charge d'UN commercial. Quatre indicateurs, tous derives des tables de L3 et du parametre de filiale delai_compte_non_travaille_jours ; aucun n'emprunte au module pilotage (CLAUDE.md regle 1). Une ligne entierement a zero est LEGITIME et doit etre rendue : un commercial sans portefeuille est l'information cherchee.",
+        "required": ["commercial", "comptes_actifs", "montant_potentiel_total", "comptes_non_travailles", "actions_en_retard"],
+        "properties": {
+          "commercial": { "$ref": "#/components/schemas/UtilisateurResume" },
+          "equipe_id": { "type": ["integer", "null"], "description": "Equipe du commercial, pour le regroupement cote client. Rendu, jamais accepte en entree." },
+          "comptes_actifs": { "type": "integer", "minimum": 0, "description": "Nombre de lignes suivi.affectation_compte dans la partition ACTIVE (AffectationCompte::STATUTS_ACTIFS, scope actives()). MEME DEFINITION DU MOT « TITULAIRE » que RG-27 et qu'ADR-L3-07 : une seule regle, trois lecteurs. Un zero ici est une MESURE (le commercial n'a aucun compte), jamais une indisponibilite." },
+          "montant_potentiel_total": { "type": "integer", "minimum": 0, "description": "Somme des montant_potentiel des affectations ACTIVES. ENTIER FCFA sans centimes (CLAUDE.md regle 6). Les affectations a montant_potentiel NULL comptent pour 0 dans la somme mais restent comptees dans comptes_actifs : la somme n'est donc PAS une mesure de la valeur reelle du portefeuille et le client ne doit pas l'afficher comme telle." },
+          "comptes_non_travailles": { "type": "integer", "minimum": 0, "description": "RG-28 / EF-5.8. Affectations ACTIVES dont le tiers n'a enregistre AUCUNE core.activite depuis delai_compte_non_travaille_jours (parametre de filiale, defaut 15 — docs/schema-donnees.md ligne 157). Le delai est LU DANS LE PARAMETRE DE LA FILIALE, jamais code en dur : une filiale qui l'a porte a 30 doit voir 30." },
+          "actions_en_retard": { "type": "integer", "minimum": 0, "description": "Lignes suivi.action_suivi dont responsable_id est ce commercial, statut dans { a_faire, en_cours } ET echeance < aujourd'hui. Meme definition EXACTE que le filtre en_retard de GET /suivi/actions : deux definitions du retard dans un meme module produiraient deux chiffres differents sur deux ecrans." }
+        }
+      },
+
+      "PageChargePortefeuille": {
+        "type": "object",
+        "required": ["data", "meta"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/LigneChargePortefeuille" } },
+          "meta": { "$ref": "#/components/schemas/Meta" }
+        }
+      },
+
+      "DemandeAttribution": {
+        "type": "object",
+        "description": "Ligne de suivi.demande_attribution. EF-5.7, RG-29. Une demande N'ATTRIBUE RIEN : elle ouvre un arbitrage. Aucun statut 'annulee' ni 'caduque' n'existe — une demande sans objet est refusee avec motif, jamais effacee (docs/schema-donnees.md lignes 485-486).",
+        "required": ["id", "filiale_id", "tiers", "demandeur", "type", "justification", "statut", "created_at", "updated_at"],
+        "properties": {
+          "id": { "type": "integer" },
+          "filiale_id": { "type": "integer", "description": "Celle du tiers, derivee par le service." },
+          "tiers": { "$ref": "#/components/schemas/TiersResume" },
+          "demandeur": { "$ref": "#/components/schemas/UtilisateurResume" },
+          "type": { "type": "string", "enum": ["attribution_compte", "ouverture_piste"] },
+          "role_demande": { "type": ["string", "null"], "enum": ["porteur", "co_commercial", null], "description": "RG-29 — NON NUL si et seulement si type vaut 'ouverture_piste'. Les deux CHECK correspondants sont en base." },
+          "justification": { "type": "string" },
+          "statut": { "type": "string", "enum": ["en_attente", "approuvee", "refusee"], "description": "Toujours 'en_attente' a la creation. Les deux valeurs terminales s'atteignent par POST /suivi/demandes-attribution/{id}/decision et par AUCUN autre chemin : aucun PATCH n'expose cette colonne, et le CHECK chk_demande_attribution_decision interdit de l'ecrire sans decideur_id ni decide_at. Aucun retour a 'en_attente' n'existe ; il n'existe ni 'annulee' ni 'caduque' (RG-22)." },
+          "motif_decision": { "type": ["string", "null"] },
+          "decideur": { "oneOf": [{ "$ref": "#/components/schemas/UtilisateurResume" }, { "type": "null" }], "description": "AMB-L3-01, SIGNALEE A LA MOA PAR LA VERSION PRECEDENTE DE CE CONTRAT, DESORMAIS TRANCHEE — ARB-L3-06 : les deux chemins manquants sont ouverts (GET /suivi/demandes-attribution, POST /suivi/demandes-attribution/{id}/decision). Les codes decideur_est_le_demandeur (403) et demande_deja_decidee (409) ont donc enfin un PRODUCTEUR NOMME dans le code livre — Modules\\Suivi\\Services\\DemandeAttribution::decider, lignes 66 et 70 — ET une route qui les rend atteignables : aucun des deux n'est une branche morte dans le chemin d'erreur du client.\n\nNul tant que statut vaut 'en_attente' ; renseigne EN MEME TEMPS que statut et decide_at au moment de la decision, le CHECK ((statut='en_attente') = (decideur_id IS NULL AND decide_at IS NULL)) liant les trois colonnes. Le decideur est TOUJOURS l'utilisateur authentifie de POST /decision, jamais une valeur du corps — DecisionDemandeAttribution n'accepte pas decideur_id. Ce n'est JAMAIS le demandeur (RefusMetier ligne 66)." },
+          "decide_at": { "type": ["string", "null"], "format": "date-time", "description": "Moment systeme, timestamptz. Toujours nul tant que statut vaut 'en_attente' (CHECK en base)." },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+
+      "PageDemandeAttribution": {
+        "type": "object",
+        "required": ["data", "meta"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/DemandeAttribution" } },
+          "meta": { "$ref": "#/components/schemas/Meta" }
+        }
+      },
+
+      "EcritureDemandeAttribution": {
+        "type": "object",
+        "description": "docs/api.md ligne 89. statut, decideur_id, decide_at, motif_decision et filiale_id NE SONT PAS ACCEPTES : une demande nait toujours 'en_attente' et sa filiale est celle du tiers.",
+        "required": ["tiers_id", "justification"],
+        "properties": {
+          "tiers_id": { "type": "integer", "minimum": 1, "description": "Tiers du perimetre. Hors perimetre : 404 (le Global Scope le rend invisible), jamais 403." },
+          "type": { "type": "string", "enum": ["attribution_compte", "ouverture_piste"], "default": "attribution_compte", "description": "Defaut aligne sur celui de la colonne (DEFAULT 'attribution_compte')." },
+          "role_demande": { "type": ["string", "null"], "enum": ["porteur", "co_commercial", null], "description": "RG-29 — OBLIGATOIRE si type vaut 'ouverture_piste' (« a quel titre »), INTERDIT si type vaut 'attribution_compte'. Les deux cas sont arretes par la FormRequest en 422 de FORME, avant la base : laisser un CHECK produire l'erreur donnerait un 500." },
+          "justification": { "type": "string", "minLength": 1, "maxLength": 2000, "description": "Obligatoire et non vide : une demande sans justification n'est pas arbitrable." }
+        }
+      },
+
+      "DecisionDemandeAttribution": {
+        "type": "object",
+        "description": "ARB-L3-06, EF-5.7 — corps de POST /suivi/demandes-attribution/{id}/decision. Le controleur n'ecrit RIEN lui-meme : il appelle Modules\\Suivi\\Services\\DemandeAttribution::approuver ou ::refuser selon 'decision', deja livres et testes (lignes 42-54). statut, decideur_id et decide_at NE SONT PAS ACCEPTES en entree : le decideur est l'utilisateur authentifie, decide_at est un moment systeme, et le CHECK chk_demande_attribution_decision impose deja leur coherence en base.",
+        "required": ["decision"],
+        "properties": {
+          "decision": { "type": "string", "enum": ["approuvee", "refusee"], "description": "VOCABULAIRE UNIQUE, volontairement identique aux deux valeurs terminales de l'enum statut : le client n'apprend pas un second jeu de mots ('valider'/'rejeter') pour designer les memes etats. 'approuvee' appelle approuver(), 'refusee' appelle refuser(). Toute autre valeur — notamment 'en_attente', qui ferait reculer une demande decidee — est hors enum : 422 de FORME, sans code metier, arretee par la FormRequest avant le service." },
+          "motif_decision": { "type": ["string", "null"], "maxLength": 255, "description": "OBLIGATOIRE ET NON VIDE si decision vaut 'refusee', FACULTATIF si elle vaut 'approuvee' : aucun statut 'annulee' ni 'caduque' n'existe, donc une demande sans objet est REFUSEE AVEC MOTIF et jamais effacee (migration suivi.demande_attribution lignes 9-10, RG-22). Un refus muet laisserait un commercial devant un compte qu'il ne peut ni travailler ni comprendre. maxLength 255 est la borne de la colonne motif_decision varchar(255) : la depasser rendrait un 500, la FormRequest l'arrete en 422 de forme. Le service accepte ?string $motif = null (signature inchangee) — l'obligation sur le refus est une regle de FORME, donc sans code metier." }
+        }
+      },
+
+      "LigneSpectre": {
+        "type": "object",
+        "description": "Une ligne de spectre, forme COMMUNE a suivi.spectre_decision (tiers) et suivi.spectre_piste (piste) : les deux tables portent les memes colonnes utiles et se lisent avec le meme DTO cote client. Elles n'ont AUCUNE cle etrangere entre elles (RG-08) — l'identite de forme n'est pas une identite de donnees.",
+        "required": ["id", "fonction_decisionnelle", "poids"],
+        "properties": {
+          "id": { "type": "integer", "description": "Identifiant de la ligne. Change a chaque PUT : le remplacement supprime puis recree. Le client ne doit donc pas s'en servir comme cle stable entre deux enregistrements." },
+          "fonction_decisionnelle": { "$ref": "#/components/schemas/ReferentielResume" },
+          "contact": { "oneOf": [{ "$ref": "#/components/schemas/ContactResume" }, { "type": "null" }], "description": "NULL AUTORISE, et ce n'est pas un defaut de saisie : une fonction decisionnelle peut etre identifiee sans que la personne le soit. CONSEQUENCE RG-09 : une ligne sans contact compte au DENOMINATEUR de la couverture, jamais au numerateur." },
+          "poids": { "type": "integer", "minimum": 0, "maximum": 4, "description": "RG-07 — smallint 0..4, CHECK en base. Entier, jamais un flottant." }
+        }
+      },
+
+      "EnsembleSpectre": {
+        "type": "object",
+        "description": "Spectre COMPLET, non pagine : pas de bloc meta, a la difference de toutes les listes de ce contrat. Motif inscrit dans ARCHI-L3 standards.pagination : un spectre est borne par nature, la borne est posee a l'ECRITURE (50 lignes maximum, 422), et un denominateur partiel rendrait RG-09 incomprehensible. data VIDE est une reponse normale.",
+        "required": ["data"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/LigneSpectre" } }
+        }
+      },
+
+      "EcritureSpectre": {
+        "type": "object",
+        "description": "Corps des deux PUT de spectre. ETAT FINAL, pas une fusion : ce qui n'est pas dans lignes est supprime. { lignes: [] } vide le spectre et c'est legitime.\n\nENVELOPPE OBJET ET NON TABLEAU NU — divergence ASSUMEE avec le croquis de docs/api.md ligne 91, qui ecrit [{ fonction_id, contact_id, poids }] : (1) un corps JSON objet se valide par une FormRequest Laravel sans enrobage artificiel ; (2) il laisse la place d'un champ futur sans rupture de compatibilite ; (3) le croquis est une esquisse de la FORME D'UNE LIGNE, pas de l'enveloppe.\n\nLA CLE EST fonction_decisionnelle_id, PAS 'fonction_id' : Suivi\\Services\\SpectrePiste::remplacer et SpectreTiers::remplacer attendent list<array{fonction_decisionnelle_id, contact_id, poids}> (code livre et vert), et ARCHI-L3 standards.casse_json impose la casse des colonnes sans transformation. Renommer imposerait de toucher du code teste pour un gain cosmetique.",
+        "required": ["lignes"],
+        "properties": {
+          "lignes": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 50,
+            "items": { "$ref": "#/components/schemas/EcritureLigneSpectre" },
+            "description": "0 a 50 lignes. LE PLAFOND EST POSE A L'ECRITURE, refus en 422 de FORME (sans code) : c'est ce qui autorise les deux GET a ne pas paginer. Un spectre de plus de 50 decideurs n'est pas une cartographie, c'est un annuaire — et RG-09 n'y aurait plus de sens."
+          }
+        }
+      },
+
+      "EcritureLigneSpectre": {
+        "type": "object",
+        "required": ["fonction_decisionnelle_id", "poids"],
+        "properties": {
+          "fonction_decisionnelle_id": { "type": "integer", "minimum": 1, "description": "core.fonction_decisionnelle de la filiale du contexte. Inexistante ou d'une autre filiale : 422 de forme." },
+          "contact_id": { "type": ["integer", "null"], "minimum": 1, "description": "Contact DU TIERS concerne (le tiers lui-meme, ou le tiers de la piste). Un contact d'un autre tiers rend 422 code contact_hors_tiers, jete par le service — jamais un 403 muet, qui revelerait l'existence du contact. NULL autorise : fonction connue, personne inconnue. Un meme contact_id ne peut apparaitre qu'UNE fois dans lignes : les index uniques partiels uq_spectre_decision_contact et uq_spectre_piste_contact le garantissent en base, la FormRequest le refuse avant (distinct)." },
+          "poids": { "type": "integer", "minimum": 0, "maximum": 4, "description": "RG-07 — 0 a 4. Hors bornes : 422 code poids_hors_bornes, jete par le service (validerLignes). Un poids 0 est LEGITIME (decideur identifie, influence nulle) : il compte au denominateur de RG-09 comme au numerateur, donc ne change pas le ratio — mais un spectre ENTIEREMENT a 0 rend la couverture INDEFINIE (null), jamais 0." }
+        }
+      },
+
+      "CouverturePiste": {
+        "type": "object",
+        "description": "RG-09, docs/api.md ligne 93. INVARIANT OPPOSABLE, a tester : couverture est null SI ET SEULEMENT SI poids_total vaut 0. Toute autre combinaison est un defaut d'implementation — notamment un poids_total > 0 avec couverture null, ou un poids_total a 0 avec couverture '0.0000'.",
+        "required": ["couverture", "decideurs_vus", "poids_total"],
+        "properties": {
+          "couverture": {
+            "type": ["string", "null"],
+            "pattern": "^[01]\\.[0-9]{4}$",
+            "examples": ["0.7100", "0.0000", "1.0000"],
+            "description": "RATIO dans [0,1], CHAINE DECIMALE A QUATRE DECIMALES, jamais un nombre JSON (CLAUDE.md regle 6, ARCHI-L3 standards.montants). NULL = INDISPONIBLE : le ratio n'existe pas (denominateur nul — spectre vide ou entierement de poids 0). '0.0000' = MESURE A ZERO : le spectre existe, aucun decideur n'a ete rencontre. LES DEUX NE SE CONFONDENT JAMAIS. Un null s'affiche « non calculable — spectre a renseigner », jamais « 0 % » ; cote pilotage, il impose la saisie manuelle du critere RG-P06 (ADR-L3-02)."
+          },
+          "decideurs_vus": { "type": "integer", "minimum": 0, "description": "Nombre de lignes du spectre dont contact_id est NON NUL et qui apparaissent dans core.participant_activite pour au moins une activite de CETTE piste. Compte les PERSONNES DISTINCTES, pas les rencontres : un decideur vu cinq fois compte une fois. Vaut 0 quand la couverture est indefinie — c'est couverture = null, et lui seul, qui porte l'indisponibilite." },
+          "poids_total": { "type": "integer", "minimum": 0, "description": "DENOMINATEUR de RG-09 : somme des poids de TOUTES les lignes du spectre de la piste, y compris celles sans contact_id. C'est le TEMOIN D'INDISPONIBILITE : poids_total = 0 equivaut exactement a couverture = null. Le client peut donc distinguer les deux cas sans interpreter la chaine." }
+        }
+      },
+
+      "Action": {
+        "type": "object",
+        "description": "Ligne de suivi.action_suivi. RG-22 : aucune suppression, sortie par statut 'realisee' ou 'annulee'. RG-12 : nb_reports compte les reports et n'est jamais remis a zero.",
+        "required": ["id", "filiale_id", "libelle", "echeance", "priorite", "statut", "nb_reports", "responsable", "created_at", "updated_at"],
+        "properties": {
+          "id": { "type": "integer" },
+          "filiale_id": { "type": "integer", "description": "DERIVEE du parent (piste ou affectation) par le service, jamais de l'utilisateur authentifie — qui peut etre un compte groupe a filiale_id nulle. Rendue pour tracabilite, jamais acceptee en entree." },
+          "piste": { "oneOf": [{ "$ref": "#/components/schemas/PisteResume" }, { "type": "null" }], "description": "Rattachement a une piste. NULL quand l'action releve d'une affectation de compte (prospection amont, sans piste ouverte)." },
+          "affectation_id": { "type": ["integer", "null"], "description": "Rattachement a suivi.affectation_compte. SEULE cle etrangere de L3 pointant vers une table de suivi — toutes les autres visent core (ARCHI-L3 conventions)." },
+          "libelle": { "type": "string", "maxLength": 255 },
+          "echeance": { "type": "string", "format": "date", "description": "OBLIGATOIRE (NOT NULL en base). Date nue : une action sans echeance ne serait jamais rappelee." },
+          "priorite": { "type": "string", "enum": ["basse", "normale", "haute"], "description": "MEME vocabulaire que suivi.affectation_compte.priorite, deliberement : deux echelles de priorite dans un meme module seraient illisibles. Choix DERIVE inscrit dans ARCHI-L3 (le CDC ecrit 'priorite' sans enumerer) ; si la MOA en veut une autre, c'est une ligne de CHECK a corriger AVANT migration, pas apres." },
+          "statut": { "type": "string", "enum": ["a_faire", "en_cours", "realisee", "annulee"], "description": "'realisee' et 'annulee' sont TERMINAUX : toute operation ulterieure rend 409 action_deja_realisee. 'en_cours' est pose par un report (RG-12) ou par une prise en charge explicite." },
+          "nb_reports": { "type": "integer", "minimum": 0, "description": "RG-12 — incremente a CHAQUE changement d'echeance par PATCH. Jamais decremente, jamais remis a zero, jamais accepte en entree. C'est l'indicateur qui rend visible une action repoussee indefiniment : un client qui le masque prive le responsable de la seule alerte existante." },
+          "motif": { "type": ["string", "null"], "description": "Motif d'annulation. Renseigne par l'annulation, requis a ce moment-la." },
+          "responsable": { "$ref": "#/components/schemas/UtilisateurResume" },
+          "assigne_par": { "oneOf": [{ "$ref": "#/components/schemas/UtilisateurResume" }, { "type": "null" }] },
+          "activite_origine_id": { "type": ["integer", "null"], "description": "core.activite d'ou l'action est nee (« a l'issue de ce rendez-vous, rappeler dans 15 jours »)." },
+          "activite_realisation_id": { "type": ["integer", "null"], "description": "core.activite qui atteste la realisation. Reste NULL si l'action a ete realisee sans activite : aucun CHECK ne l'impose (docs/api.md ligne 97 rend le champ facultatif). NULL ne signifie donc PAS « non realisee » — c'est statut qui porte cette information, jamais ce champ." },
+          "en_retard": { "type": "boolean", "description": "CALCULE a la lecture, jamais stocke : statut dans { a_faire, en_cours } ET echeance < aujourd'hui. Definition unique, partagee avec le filtre en_retard de GET /suivi/actions et avec actions_en_retard de GET /suivi/portefeuilles/charge. Une action terminee n'est jamais en retard." },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+
+      "PageAction": {
+        "type": "object",
+        "required": ["data", "meta"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/Action" } },
+          "meta": { "$ref": "#/components/schemas/Meta" }
+        }
+      },
+
+      "EcritureAction": {
+        "type": "object",
+        "description": "docs/api.md ligne 96. filiale_id, statut, nb_reports, motif et activite_realisation_id NE SONT PAS ACCEPTES : la filiale est derivee du parent, l'action nait 'a_faire' avec nb_reports = 0.",
+        "required": ["libelle", "echeance", "responsable_id"],
+        "properties": {
+          "piste_id": { "type": ["integer", "null"], "minimum": 1, "description": "Piste du perimetre. piste_id OU affectation_id — au moins un des deux, sinon 422 code action_sans_rattachement (jete par le service)." },
+          "affectation_id": { "type": ["integer", "null"], "minimum": 1, "description": "Affectation de compte du perimetre. Les deux rattachements peuvent coexister." },
+          "libelle": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "echeance": { "type": "string", "format": "date", "description": "OBLIGATOIRE. Une echeance passee est ACCEPTEE : enregistrer une action deja due est legitime, et aucune regle du CDC ne l'interdit. Ne pas ajouter ce refus sans demande MOA." },
+          "responsable_id": { "type": "integer", "minimum": 1, "description": "Utilisateur ACTIF de la filiale du parent. Hors filiale ou desactive : 422, jamais 403 — un 403 revelerait son existence." },
+          "assigne_par": { "type": ["integer", "null"], "minimum": 1, "description": "Defaut : l'auteur de la requete. Renseigne explicitement quand un responsable assigne une action a un membre de son equipe." },
+          "activite_origine_id": { "type": ["integer", "null"], "minimum": 1, "description": "core.activite d'ou l'action est nee. Doit relever de la meme piste quand piste_id est fourni." },
+          "priorite": { "type": "string", "enum": ["basse", "normale", "haute"], "default": "normale" }
+        }
+      },
+
+      "EcritureActionPartielle": {
+        "type": "object",
+        "description": "Corps du PATCH. AU MOINS UN champ requis : un corps vide rend 422. L'aiguillage vers les services (reporter / annuler / modifier) est decrit dans l'operation et n'est PAS un choix du client : il decoule des champs envoyes.\n\nCHAMPS PROHIBITED, refuses en 422 DE FORME sans code : nb_reports, activite_realisation_id, filiale_id, piste_id, affectation_id, responsable_id. Aucun d'eux ne produit de 409 — la FormRequest les arrete avant tout service, et publier un 409 ici serait la quatrieme occurrence du defaut ARB-L2-03.",
+        "minProperties": 1,
+        "properties": {
+          "libelle": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "priorite": { "type": "string", "enum": ["basse", "normale", "haute"] },
+          "echeance": { "type": "string", "format": "date", "description": "RG-12 — TOUTE modification de ce champ EST UN REPORT : nb_reports est incremente et le statut passe a 'en_cours'. Il n'existe aucune correction d'echeance sans report ; le client doit l'annoncer avant de confirmer." },
+          "statut": { "type": "string", "enum": ["en_cours", "annulee"], "description": "DEUX VALEURS SEULEMENT. 'realisee' est hors enum : passer par POST /suivi/actions/{id}/realiser, seul chemin qui rattache l'activite de realisation. 'a_faire' est hors enum : on ne revient pas en arriere. Les deux rendent 422 DE FORME (valeur hors enum), jamais 409 — elles n'atteignent aucun service." },
+          "motif": { "type": ["string", "null"], "maxLength": 2000, "description": "REQUIS quand statut vaut 'annulee' (422 de forme sinon). Une annulation muette ne se relit pas : six mois plus tard, personne ne sait si l'action etait devenue sans objet ou avait ete oubliee." }
+        }
+      },
+
+      "RealisationAction": {
+        "type": "object",
+        "description": "docs/api.md ligne 97. Corps FACULTATIF : POST sans corps est valide et realise l'action sans trace d'activite.",
+        "properties": {
+          "activite_id": { "type": ["integer", "null"], "minimum": 1, "description": "core.activite attestant la realisation. FACULTATIF (aucun CHECK ne l'impose). Nom du champ conforme a docs/api.md ligne 97 ; il est ecrit dans la colonne action_suivi.activite_realisation_id. L'activite doit appartenir a la meme filiale et, si l'action porte une piste, a CETTE piste — sinon 422 de forme." }
+        }
+      }
+    }
+  },
+
+  "x-ruptures-de-compatibilite": []
+}

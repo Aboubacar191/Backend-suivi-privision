@@ -1,0 +1,1433 @@
+{
+  "id": "ARCHI-L1",
+  "cible": "L1-CORE-AUTH-PERIMETRES",
+  "date": "2026-09-15",
+  "auteur": "tech-lead",
+  "iteration": 2,
+  "_exigences_non_fonctionnelles_lues": "ET-05 (mots de passe haches, politique de complexite, verrouillage apres echecs, expiration de session), ET-06 (controle d'acces cote serveur sur chaque requete : role + filiale + perimetre, y compris API et exports), ET-03 (ecran courant < 2 s pour 200 utilisateurs simultanes), ET-10 (ajout d'une filiale sans developpement, API exploitable par une future application mobile), ET-P06 / modele de vente (un produit non vendu ne laisse aucune trace en base), plus les regles RGL1-01 a RGL1-07, RG-06, RG-18 et RG-23 de SPEC-L1.",
+  "_ce_que_cette_decision_engage": "Elle fixe le modele utilisateur de tout le projet (aucune Policy, aucun Service, aucun test de L2 a L8 ne pourra en changer), l'emplacement physique des tables d'infrastructure, la forme des trois filtres d'autorisation, et le contrat que L2 et L3 devront implementer pour RG-23 et EF-1.7. Tout ce qui ne figure pas dans ce contrat n'existe pas pour dev-backend.",
+  "_portee": "Prolonge ARCHI-L0 sans le rouvrir. Les decisions ADR-L0-08 a ADR-L0-12 restent en vigueur telles quelles. Ce contrat ajoute ce que L1 exige et rien d'autre : hors perimetre L2-L8, 2FA (EF-1.6) reporte par decision MOA du 15/09/2026 (reserve R-02), EF-1.8 non realise.",
+  "stack": {
+    "langage": "PHP 8.5.9 (contrainte composer.json : ^8.3) — MESURE le 15/09/2026 sur ce poste : php -v => 8.5.9 NTS VC22 x64",
+    "framework": "laravel/framework 13.31.0 (contrainte ^13.17) — ADR-L0-01, conserve",
+    "bdd": "PostgreSQL 16, trois schemas nommes core, suivi, pilotage (ADR-L0-02, ADR-L0-08) + public pour l'infrastructure (ADR-L1-02)",
+    "cache_files": "Redis (cache, file default, et desormais sessions — ADR-L1-09)",
+    "auth_api": "laravel/sanctum ^4.0 — jetons personnels, garde 'sanctum', cable en L1",
+    "droits": "spatie/laravel-permission ^6.0 — ROLES SEULS en L1, aucune permission granulaire attribuee (ADR-L1-06 consequences)",
+    "hachage": "Argon2id — MESURE le 15/09/2026 : php -r 'var_dump(defined(\"PASSWORD_ARGON2ID\"));' => bool(true). PHP 8.5.9 de ce poste supporte Argon2id nativement (l'extension sodium est absente, elle n'est pas requise : l'implementation argon2 est compilee dans PHP). La decision est donc implementable, ce n'est pas une supposition.",
+    "tests": "pestphp/pest ^4.7.8 + pest-plugin-laravel ^4.1 (ADR-L0-12)",
+    "analyse_statique": "larastan/larastan ^3.12, niveau 6 (CLAUDE.md)",
+    "style": "laravel/pint 1.32.1",
+    "complexite": "phpmd/phpmd ^2.15 — DEJA INSTALLE en require-dev et cable en CI depuis L0. La dette 'trois seuils declaratifs' d'ARCHI-L0 est donc LEVEE : les seuils de complexite, longueur et imbrication sont verifies par une commande.",
+    "hebergement": "monolithe modulaire, un seul deploiement (HP-13)",
+    "_aucune_dependance_ajoutee_en_L1": "Aucune. Tout ce qu'exige L1 — jetons, roles, hachage Argon2id, limitation de debit — est fourni par la pile deja installee. Une brique de plus serait une brique a auditer, a mettre a jour et a retirer un jour : aucune exigence de SPEC-L1 ne la porte."
+  },
+  "standards": {
+    "_prolonge": "Tous les standards d'ARCHI-L0 restent en vigueur. Ce qui suit les complete pour L1 ; en cas de doute, ARCHI-L0 fait foi.",
+    "style_api": "REST (ARCHI-L0, justifie par ET-10)",
+    "format_contrat": "OpenAPI 3.1 JSON, base /api/v1. Contrat L1 : .claude/orchestration/contrats/API-L1.json. Ce qui n'y figure pas ne s'implemente pas.",
+    "identifiants": "bigserial auto-incremente (ARCHI-L0). Aucun UUID en L1, y compris sur utilisateur : aucune fusion de bases, aucun identifiant public au programme.",
+    "format_date": "ISO 8601 en transit, timestamptz UTC en base",
+    "casse_json": "snake_case, identique aux colonnes SQL",
+    "pagination": "Obligatoire sur toute liste, sans exception, y compris les referentiels. ?page (>=1, defaut 1) + ?par_page (defaut 25, maximum 100). Un par_page > 100 est RAMENE a 100, jamais honore, jamais rejete par un 422.",
+    "enveloppe_liste": "{ \"data\": [...], \"meta\": { \"page\", \"par_page\", \"total\", \"total_pages\" } }. UNE seule forme pour toute l'API. Pas de bloc \"links\" : un client SPA ou mobile reconstruit les URL a partir des numeros de page, et une URL absolue construite par le serveur derriere un reverse proxy est une source d'erreur de plus.",
+    "enveloppe_erreur": {
+      "422": {
+        "message": "string",
+        "errors": "object"
+      },
+      "401_403_404_409_429": {
+        "message": "string",
+        "code": "identifiant de regle du CDC (RG-06, RG-23, RGL1-04, EF-1.1, EF-1.3), jamais un code technique"
+      }
+    },
+    "codes_http": "200 succes · 201 creation · 204 succes sans corps (deconnexion, reordonnancement) · 401 non authentifie, compte inactif ou jeton expire · 403 hors droits ou hors perimetre · 404 inexistant OU module inactif pour la filiale · 409 conflit metier (RG-23) · 422 validation · 429 verrouillage apres 5 echecs (RGL1-04)",
+    "_ajout_du_429": "docs/api.md ne liste pas 429. Je l'ajoute et je l'impose : RGL1-04 et CA-11 exigent un verrouillage de 15 minutes, qui est un ETAT distinct de l'echec d'identification. Repondre 401 a un compte verrouille dirait au client que rien n'a change et le laisserait continuer a frapper ; le client doit pouvoir afficher « reessayez dans 15 minutes ». L'en-tete Retry-After accompagne le 429.",
+    "identification_negative": "Un echec d'identification renvoie TOUJOURS le meme 401 et le meme message, que l'e-mail existe ou non, que le compte soit actif ou non. Le compteur d'echecs s'incremente sur la CHAINE e-mail saisie, existante ou non : le 429 ne dit donc pas qu'un compte existe. POST /auth/mot-de-passe/oubli renvoie toujours 202 avec le meme corps, e-mail connu ou non (OWASP A07, enumeration de comptes).",
+    "en_tete_contexte": "X-Filiale-Id : entier. Accepte pour les roles multi-filiales (dirigeant_groupe, admin_groupe), VERIFIE contre le perimetre, IGNORE pour les roles mono-filiale (commercial, responsable_commercial, dg_filiale). Valeur hors perimetre => 403 + journalisation (RGL1-03, CA-17). Valeur non entiere => 422.",
+    "suppression": "AUCUNE route DELETE n'est exposee en L1, sur aucune ressource. La desactivation passe par actif=false (utilisateur : POST /utilisateurs/{id}/desactiver ; referentiels : PATCH avec actif=false). RG-18 et CA-24 sont tenus par une interdiction totale, plus forte que la regle demandee.",
+    "montants": "bigint FCFA entier (RGL0-06). taux_remise_max est un pourcentage, numeric(5,2), jamais un montant.",
+    "mot_de_passe": "Argon2id (ET-05). Politique de complexite imposee une seule fois par Password::defaults() dans CoreServiceProvider : minimum 12 caracteres, majuscules et minuscules, chiffres, symboles. PAS de regle uncompromised() : elle appelle l'API HaveIBeenPwned a chaque connexion ou reinitialisation, soit une dependance reseau sortante sur un chemin critique — incompatible avec ET-04 (disponibilite 99,5 %) et invisible en CI hors ligne.",
+    "isolation_modules": "Inchangee (RGL0-04). L1 ne cree aucune table dans suivi ni dans pilotage."
+  },
+  "seuils_qualite": {
+    "_activation": "Les portes de couverture, vacantes en L0 faute de couche metier, sont ACTIVES a partir de ce lot. CA-21 exige que migrate, pint, phpstan niveau 6, phpmd et pest sortent tous en code 0.",
+    "couverture_couche_metier": 85,
+    "_perimetre_couche_metier": "app/Modules/*/Services et app/Modules/*/Policies. Commande : php artisan test --coverage --min=85 sur ce perimetre.",
+    "couverture_services_calcul": 100,
+    "_perimetre_services_calcul": "Les 11 services de docs/calculs.md. AUCUN n'existe en L1 : cette porte reste vacante jusqu'a L4/L5, et je le dis plutot que de la declarer tenue.",
+    "couverture_globale_plancher": 60,
+    "complexite_cyclomatique_max": 10,
+    "longueur_fonction_max": 50,
+    "profondeur_imbrication_max": 3,
+    "_verification_complexite": "./vendor/bin/phpmd app text phpmd.xml — cable en CI depuis L0, donc reellement verifie et non plus declaratif.",
+    "niveau_analyse_statique": 6,
+    "style_bloquant": true,
+    "requetes_max_ecran_liste": 12,
+    "requetes_max_resolution_perimetre": 1,
+    "_requetes_max_resolution_perimetre": "NOUVEAU SEUIL L1, et c'est le garde-fou de CA-15. La resolution du perimetre doit couter EXACTEMENT une requete par requete HTTP, quel que soit le nombre de modeles interroges et quelle que soit la taille de la page. Verifie par assertQueryCount sur GET /utilisateurs et GET /referentiels/origines-contact avec par_page=100 : le nombre de requetes doit etre identique a celui mesure avec par_page=1, a une requete de comptage pres. C'est ce seuil qui interdit a la fois le N+1 et la tentation de mettre le perimetre en cache.",
+    "vulnerabilites_tolerees": {
+      "critique": 0,
+      "haute": 0,
+      "moyenne": "a arbitrer, consignee dans dette_assumee avec sa date",
+      "_commande": "composer audit --abandoned=report + node ~/.claude/equipe/outils/scanner-secrets.mjs ."
+    },
+    "_commandes_de_verification": [
+      "./vendor/bin/pint --test",
+      "./vendor/bin/phpstan analyse --level=6",
+      "./vendor/bin/phpmd app text phpmd.xml",
+      "php artisan migrate --force  (base vierge, CA-21)",
+      "php artisan test",
+      "php artisan test --coverage --min=85",
+      "composer audit"
+    ]
+  },
+  "modele_donnees": [
+    {
+      "entite": "core.groupe",
+      "_statut": "A CREER en L1 — decrite dans docs/schema-donnees.md, aucune colonne ajoutee.",
+      "_sert": "EF-1.1, US-12",
+      "volume_attendu": "faible",
+      "attributs": [
+        "id",
+        "raison_sociale",
+        "devise_consolidation",
+        "logo_path",
+        "actif",
+        "created_at",
+        "updated_at"
+      ],
+      "cles_etrangeres": [],
+      "index": [
+        "actif"
+      ],
+      "unicite": [],
+      "contraintes": [
+        "raison_sociale varchar(150) NOT NULL",
+        "devise_consolidation char(3) NOT NULL DEFAULT 'XOF' CHECK (~ '^[A-Z]{3}$')",
+        "actif boolean NOT NULL DEFAULT true",
+        "DEROGATION MOTIVEE : pas de filiale_id (le groupe est au-dessus de la filiale), pas de created_by/updated_by (cree a l'installation, avant qu'aucun utilisateur n'existe — une FK vers core.utilisateur y serait impossible a honorer au premier INSERT). Le trait AppartientAFiliale ne s'y applique pas.",
+        "Aucune suppression physique exposee : actif=false"
+      ]
+    },
+    {
+      "entite": "core.filiale",
+      "_statut": "A CREER en L1 — decrite dans docs/schema-donnees.md.",
+      "_sert": "EF-1.1, US-12, RG-01",
+      "volume_attendu": "faible",
+      "attributs": [
+        "id",
+        "code",
+        "raison_sociale",
+        "pays",
+        "devise",
+        "rccm",
+        "compte_contribuable",
+        "adresse",
+        "telephone",
+        "email",
+        "logo_path",
+        "actif",
+        "created_at",
+        "updated_at"
+      ],
+      "cles_etrangeres": [
+        {
+          "colonne": "groupe_id",
+          "reference": "core.groupe"
+        }
+      ],
+      "index": [
+        "groupe_id",
+        "actif",
+        "code"
+      ],
+      "unicite": [
+        "code"
+      ],
+      "contraintes": [
+        "code varchar(10) NOT NULL UNIQUE, IMMUABLE des qu'un devis est numerote (RG-32) — controle porte par le service, pas par la base : aucun devis n'existe en L1",
+        "pays char(2) NOT NULL, devise char(3) NOT NULL DEFAULT 'XOF'",
+        "actif boolean NOT NULL DEFAULT true",
+        "DEROGATION MOTIVEE : pas de filiale_id (elle EST la filiale, son id fait office), pas de created_by/updated_by pour la meme raison que core.groupe — la premiere filiale precede le premier utilisateur. Le trait AppartientAFiliale ne s'y applique pas ; la restriction de lecture est portee par FilialePolicy et par le scope explicite Filiale::visiblesPar().",
+        "Cas limite SPEC-L1 « derniere filiale d'un groupe desactivee » : autorise en base, refuse par le service si elle porte encore des utilisateurs actifs — 409, code EF-1.1"
+      ]
+    },
+    {
+      "entite": "core.equipe",
+      "_statut": "A CREER en L1 — decrite dans docs/schema-donnees.md.",
+      "_sert": "EF-1.2, US-12, et la derivation d'equipe de PistePolicy en L2 (ADR-L0-11)",
+      "volume_attendu": "faible",
+      "attributs": [
+        "id",
+        "libelle",
+        "actif",
+        "created_at",
+        "updated_at"
+      ],
+      "cles_etrangeres": [
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        },
+        {
+          "colonne": "responsable_id",
+          "reference": "core.utilisateur"
+        },
+        {
+          "colonne": "created_by",
+          "reference": "core.utilisateur"
+        },
+        {
+          "colonne": "updated_by",
+          "reference": "core.utilisateur"
+        }
+      ],
+      "index": [
+        "filiale_id",
+        "responsable_id",
+        "created_by",
+        "updated_by",
+        "actif"
+      ],
+      "unicite": [],
+      "contraintes": [
+        "libelle varchar(120) NOT NULL",
+        "UNIQUE INDEX (filiale_id, lower(libelle)) — deux equipes homonymes dans une filiale rendent l'affectation ambigue",
+        "actif boolean NOT NULL DEFAULT true",
+        "responsable_id NULL a la creation : une equipe peut exister avant que son responsable ne soit nomme (EF-1.2 les cite comme deux operations)",
+        "Le service verifie que responsable_id designe un utilisateur DE LA MEME filiale — regle exists() filtree sur filiale_id dans le FormRequest, plus un test dedie. FK composite ecartee (elle imposerait un UNIQUE (id, filiale_id) redondant sur core.utilisateur).",
+        "Utilise le trait AppartientAFiliale (filiale_id NOT NULL)",
+        "CYCLE DE CLES ETRANGERES avec core.utilisateur : voir conventions.ordre_des_migrations_L1"
+      ]
+    },
+    {
+      "entite": "core.utilisateur",
+      "_statut": "A CREER en L1 — decrite dans docs/schema-donnees.md. REMPLACE la table 'users' du squelette Laravel, qui n'est pas creee (ADR-L1-01).",
+      "_sert": "EF-1.3, EF-1.5, US-11, US-12, RG-23",
+      "volume_attendu": "faible",
+      "attributs": [
+        "id",
+        "nom",
+        "prenom",
+        "email",
+        "telephone",
+        "fonction",
+        "password",
+        "deux_facteurs",
+        "taux_remise_max",
+        "actif",
+        "derniere_connexion_at",
+        "created_at",
+        "updated_at"
+      ],
+      "cles_etrangeres": [
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        },
+        {
+          "colonne": "equipe_id",
+          "reference": "core.equipe"
+        },
+        {
+          "colonne": "created_by",
+          "reference": "core.utilisateur"
+        },
+        {
+          "colonne": "updated_by",
+          "reference": "core.utilisateur"
+        }
+      ],
+      "index": [
+        "filiale_id",
+        "equipe_id",
+        "created_by",
+        "updated_by",
+        "actif",
+        "email"
+      ],
+      "unicite": [
+        "email"
+      ],
+      "contraintes": [
+        "filiale_id NULL — compte groupe (admin_groupe, dirigeant_groupe). C'est le cas limite n.1 de SPEC-L1 : le Global Scope ne doit JAMAIS filtrer cette table sur filiale_id (ADR-L1-04).",
+        "equipe_id NULL — un commercial sans equipe existe. Indexe : c'est la colonne de la derivation d'equipe (ADR-L0-11).",
+        "CHECK (equipe_id IS NULL OR filiale_id IS NOT NULL) — une equipe appartient a une filiale, un membre d'equipe en a donc une",
+        "email varchar(180) NOT NULL, normalise en minuscules par le FormRequest. UNIQUE INDEX sur lower(email) — sans quoi 'A@x.ci' et 'a@x.ci' seraient deux comptes, et l'un des deux serait un compte fantome jamais atteint par la connexion.",
+        "password varchar(255) NOT NULL — hachage Argon2id (ET-05). Ne figure dans AUCUNE Resource, AUCUN log, AUCUN schema OpenAPI (CA-13).",
+        "deux_facteurs boolean NOT NULL DEFAULT false — MIGRE ET INEXPLOITE, decision MOA du 15/09/2026, reserve R-02. Aucune colonne de secret TOTP n'est creee.",
+        "taux_remise_max numeric(5,2) NULL CHECK (taux_remise_max IS NULL OR taux_remise_max BETWEEN 0 AND 100) — pourcentage, lu par ControleRemise en L4",
+        "actif boolean NOT NULL DEFAULT true — la desactivation passe par le service (RG-23), jamais par un UPDATE direct",
+        "derniere_connexion_at timestamptz NULL — ecrit a chaque connexion reussie",
+        "AUCUNE colonne remember_token : non documentee, et inutile a une API par jetons. Le modele declare protected $rememberTokenName = '' pour que Illuminate\\Auth\\Authenticatable ne la cherche jamais (sans quoi le garde web leverait une erreur de colonne inconnue au premier 'se souvenir de moi').",
+        "AUCUNE colonne email_verified_at : non documentee. Le modele n'implemente pas MustVerifyEmail.",
+        "AUCUNE colonne echecs_connexion ni verrouille_jusqu_a : non documentees, donc interdites par RGL1-05. Le verrouillage vit dans Redis (ADR-L1-05).",
+        "AUCUNE colonne role : les roles vivent dans les tables spatie. Toute Policy qui lirait $u->role lirait null — voir conventions.correction_du_pseudo_code_des_policies.",
+        "N'utilise PAS le trait AppartientAFiliale (ADR-L1-04)"
+      ]
+    },
+    {
+      "entite": "core.perimetre_supervision",
+      "_statut": "A CREER en L1 — decrite dans docs/schema-donnees.md.",
+      "_sert": "EF-1.4, RG-06, US-13, CA-14, CA-15",
+      "volume_attendu": "faible",
+      "attributs": [
+        "id",
+        "attribue_at"
+      ],
+      "cles_etrangeres": [
+        {
+          "colonne": "utilisateur_id",
+          "reference": "core.utilisateur"
+        },
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        },
+        {
+          "colonne": "attribue_par",
+          "reference": "core.utilisateur"
+        }
+      ],
+      "index": [
+        "utilisateur_id",
+        "filiale_id",
+        "attribue_par"
+      ],
+      "unicite": [],
+      "contraintes": [
+        "UNIQUE (utilisateur_id, filiale_id) — utilisateur_id en tete, l'index unique sert donc aussi la lecture du perimetre, qui est la requete la plus chaude du projet (une par requete HTTP)",
+        "attribue_at timestamptz NOT NULL DEFAULT now(), attribue_par NOT NULL",
+        "DEROGATION MOTIVEE : $timestamps = false. attribue_par et attribue_at, documentes, tiennent lieu de created_by/created_at ; il n'y a pas d'updated_by parce qu'une ligne de perimetre ne se modifie pas — elle est creee ou supprimee.",
+        "DEROGATION MOTIVEE : filiale_id est ici la filiale SUPERVISEE, pas la filiale de rattachement. Le trait AppartientAFiliale ne s'y applique surtout PAS : filialesAutorisees() lit cette table, et un Global Scope qui appellerait filialesAutorisees() sur elle boucle a l'infini. C'est une recursion, pas une subtilite : elle est ecrite ici pour qu'elle ne soit pas decouverte en production.",
+        "SUPPRESSION PHYSIQUE AUTORISEE ET VOULUE : PUT /utilisateurs/{id}/perimetre remplace l'ensemble (DELETE des lignes retirees + INSERT des ajoutees, dans une transaction). RG-22 ne couvre pas cette table. C'est ce qui rend CA-15 vrai : la ligne n'existe plus, donc la requete suivante ne peut pas la lire. La trace du retrait vit dans journal_audit (avant/apres), pas dans un drapeau.",
+        "Un perimetre VIDE est un etat legitime : le dirigeant ne voit rien. Il ne voit pas tout (cas limite n.2 de SPEC-L1)."
+      ]
+    },
+    {
+      "entite": "core.module_filiale",
+      "_statut": "A CREER en L1 — decrite dans docs/schema-donnees.md et docs/architecture.md.",
+      "_sert": "US-14, RGL1-02, CA-18, ET-P06",
+      "volume_attendu": "faible",
+      "attributs": [
+        "id",
+        "module",
+        "actif",
+        "created_at",
+        "updated_at"
+      ],
+      "cles_etrangeres": [
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        },
+        {
+          "colonne": "created_by",
+          "reference": "core.utilisateur"
+        },
+        {
+          "colonne": "updated_by",
+          "reference": "core.utilisateur"
+        }
+      ],
+      "index": [
+        "filiale_id",
+        "created_by",
+        "updated_by"
+      ],
+      "unicite": [],
+      "contraintes": [
+        "UNIQUE (filiale_id, module) — filiale_id en tete, sert la lecture du middleware module:",
+        "module varchar(20) NOT NULL CHECK (module IN ('suivi','pilotage')) — 'core' n'y figure PAS : core n'est pas activable, il est toujours la (CLAUDE.md)",
+        "actif boolean NOT NULL DEFAULT false — un module non achete est inactif par defaut. Une ligne absente vaut inactive : le middleware ne distingue pas les deux, et c'est voulu.",
+        "N'utilise PAS le trait AppartientAFiliale : le middleware module: doit pouvoir lire l'activation d'une filiale AVANT que le contexte de filiale ne soit resolu. La lecture est faite par un service systeme, l'ecriture est reservee a admin_groupe par la Policy."
+      ]
+    },
+    {
+      "entite": "core.origine_contact",
+      "_statut": "A CREER en L1 — referentiel de filiale, decrit dans docs/schema-donnees.md (section referentiels). Cible d'une FK de core.piste en L2.",
+      "_sert": "EF-2.3, US-17, RG-18, CA-23, CA-24",
+      "volume_attendu": "faible",
+      "attributs": [
+        "id",
+        "libelle",
+        "ordre",
+        "actif",
+        "created_at",
+        "updated_at"
+      ],
+      "cles_etrangeres": [
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        },
+        {
+          "colonne": "created_by",
+          "reference": "core.utilisateur"
+        },
+        {
+          "colonne": "updated_by",
+          "reference": "core.utilisateur"
+        }
+      ],
+      "index": [
+        "filiale_id",
+        "created_by",
+        "updated_by",
+        "actif"
+      ],
+      "unicite": [],
+      "contraintes": [
+        "libelle varchar(120) NOT NULL, ordre smallint NOT NULL DEFAULT 0, actif boolean NOT NULL DEFAULT true",
+        "UNIQUE INDEX (filiale_id, lower(libelle)) — deux origines homonymes dans une filiale rendent tout comptage par origine faux",
+        "INDEX (filiale_id, ordre) — c'est le tri d'affichage de toute liste deroulante",
+        "AUCUNE suppression physique, jamais (RG-18, CA-24) : aucune route DELETE, et un observer de modele leve SuppressionReferentielInterdite sur deleting()",
+        "Utilise le trait AppartientAFiliale"
+      ]
+    },
+    {
+      "entite": "core.fonction_decisionnelle",
+      "_statut": "A CREER en L1 — referentiel de filiale (docs/schema-donnees.md, section referentiels).",
+      "_sert": "EF-2.2, US-17, RG-18. Liste par defaut du CDC a semer : PCA, DG, DF, DSI, DT, DCM, DAL, DRH.",
+      "volume_attendu": "faible",
+      "attributs": [
+        "id",
+        "libelle",
+        "ordre",
+        "actif",
+        "created_at",
+        "updated_at"
+      ],
+      "cles_etrangeres": [
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        },
+        {
+          "colonne": "created_by",
+          "reference": "core.utilisateur"
+        },
+        {
+          "colonne": "updated_by",
+          "reference": "core.utilisateur"
+        }
+      ],
+      "index": [
+        "filiale_id",
+        "created_by",
+        "updated_by",
+        "actif"
+      ],
+      "unicite": [],
+      "contraintes": [
+        "Memes contraintes que core.origine_contact : UNIQUE (filiale_id, lower(libelle)), INDEX (filiale_id, ordre), aucune suppression physique, trait AppartientAFiliale"
+      ]
+    },
+    {
+      "entite": "core.categorie_solution",
+      "_statut": "A CREER en L1 — referentiel de filiale (docs/schema-donnees.md). Cible de core.piste_categorie_solution (specifiee en L0, migree plus tard).",
+      "_sert": "EF-2.4, US-17, RG-18",
+      "volume_attendu": "faible",
+      "attributs": [
+        "id",
+        "libelle",
+        "ordre",
+        "actif",
+        "created_at",
+        "updated_at"
+      ],
+      "cles_etrangeres": [
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        },
+        {
+          "colonne": "created_by",
+          "reference": "core.utilisateur"
+        },
+        {
+          "colonne": "updated_by",
+          "reference": "core.utilisateur"
+        }
+      ],
+      "index": [
+        "filiale_id",
+        "created_by",
+        "updated_by",
+        "actif"
+      ],
+      "unicite": [],
+      "contraintes": [
+        "Memes contraintes que core.origine_contact",
+        "Lue par pilotage en L5 (EF-P2.3) : elle vit dans core et n'y bougera pas (RGL0-04)"
+      ]
+    },
+    {
+      "entite": "core.motif_perte",
+      "_statut": "A CREER en L1 — referentiel de filiale (docs/schema-donnees.md). Cible d'une FK de core.piste en L2.",
+      "_sert": "EF-2.5, US-17, RG-18",
+      "volume_attendu": "faible",
+      "attributs": [
+        "id",
+        "libelle",
+        "ordre",
+        "actif",
+        "created_at",
+        "updated_at"
+      ],
+      "cles_etrangeres": [
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        },
+        {
+          "colonne": "created_by",
+          "reference": "core.utilisateur"
+        },
+        {
+          "colonne": "updated_by",
+          "reference": "core.utilisateur"
+        }
+      ],
+      "index": [
+        "filiale_id",
+        "created_by",
+        "updated_by",
+        "actif"
+      ],
+      "unicite": [],
+      "contraintes": [
+        "Memes contraintes que core.origine_contact",
+        "Couvre la perte ET l'abandon (EF-2.5 : « motifs de perte et d'abandon »). Aucune colonne de discrimination n'est creee : le CDC n'en demande pas, et docs/schema-donnees.md n'en decrit pas."
+      ]
+    },
+    {
+      "entite": "core.type_activite",
+      "_statut": "A CREER en L1 — referentiel de filiale, section dediee de docs/schema-donnees.md. Le seul des cinq qui ne soit pas structurellement identique aux autres.",
+      "_sert": "EF-2.1, US-17, RG-18, RG-P12 (compte_rdv)",
+      "volume_attendu": "faible",
+      "attributs": [
+        "id",
+        "libelle",
+        "ordre",
+        "compte_rdv",
+        "actif",
+        "created_at",
+        "updated_at"
+      ],
+      "cles_etrangeres": [
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        },
+        {
+          "colonne": "created_by",
+          "reference": "core.utilisateur"
+        },
+        {
+          "colonne": "updated_by",
+          "reference": "core.utilisateur"
+        }
+      ],
+      "index": [
+        "filiale_id",
+        "created_by",
+        "updated_by",
+        "actif"
+      ],
+      "unicite": [],
+      "contraintes": [
+        "compte_rdv boolean NOT NULL DEFAULT false — ce type compte comme rendez-vous qualifie (RG-P12). Lu par pilotage en L5 via DetecteurRdvQualifie.",
+        "Memes contraintes communes que core.origine_contact : UNIQUE (filiale_id, lower(libelle)), INDEX (filiale_id, ordre), aucune suppression physique, trait AppartientAFiliale",
+        "ECART CONSTATE, NON COMBLE : EF-2.1 du CDC CRM cite « libelle, ICONE et statut actif/inactif ». docs/schema-donnees.md ne decrit aucune colonne icone. Je n'en cree pas (RGL1-05). Voir ecarts_constates.EC-01."
+      ]
+    },
+    {
+      "entite": "core.journal_audit",
+      "_statut": "A CREER en L1 — decrite dans docs/schema-donnees.md. CA-14 et CA-17 l'exigent des ce lot : sans elle, « le refus est journalise » n'est pas verifiable.",
+      "_sert": "ET-06, RG-06, CA-14, CA-17, CA-20, et l'observer d'audit de L2 (docs/securite-droits.md § 4)",
+      "volume_attendu": "eleve",
+      "attributs": [
+        "id",
+        "action",
+        "objet_type",
+        "objet_id",
+        "avant",
+        "apres",
+        "ip",
+        "date"
+      ],
+      "cles_etrangeres": [
+        {
+          "colonne": "utilisateur_id",
+          "reference": "core.utilisateur"
+        }
+      ],
+      "index": [
+        "utilisateur_id",
+        "action",
+        "objet_type",
+        "objet_id",
+        "date"
+      ],
+      "unicite": [],
+      "contraintes": [
+        "action varchar(60) NOT NULL — valeurs L1 : refus_perimetre, connexion, echec_connexion, deconnexion, desactivation_utilisateur, modification_perimetre, activation_module",
+        "objet_type varchar(60) NULL, objet_id bigint NULL, CHECK ((objet_type IS NULL) = (objet_id IS NULL))",
+        "avant jsonb NULL, apres jsonb NULL — jamais de mot de passe, jamais de jeton dans ces deux colonnes : la liste des cles ecrites est fixee par le service, elle n'est pas une serialisation aveugle du modele",
+        "ip inet NULL — type natif PostgreSQL, pas varchar : il valide la valeur et supporte IPv4 comme IPv6 (CA-14 exige l'IP)",
+        "date timestamptz NOT NULL DEFAULT now()",
+        "INDEX composite (objet_type, objet_id) et INDEX (date DESC) — table en croissance permanente",
+        "INDEX partiel (utilisateur_id, date DESC) WHERE action = 'refus_perimetre' — c'est la lecture d'audit de securite, elle ne doit pas balayer toute la table",
+        "TABLE EN AJOUT SEUL : aucun UPDATE, aucun DELETE, jamais. Aucune route ne l'expose en L1.",
+        "DEROGATION MOTIVEE, la plus importante de ce contrat : PAS de filiale_id et PAS du trait AppartientAFiliale. Un refus de perimetre concerne par definition une filiale que l'utilisateur n'a PAS le droit de voir ; cloisonner le journal par filiale masquerait exactement les lignes qu'il est fait pour conserver. La filiale visee est ecrite dans apres.filiale_visee. La lecture du journal sera reservee a un role d'audit quand une route l'exposera (pas en L1).",
+        "DEROGATION MOTIVEE : pas de created_by/updated_by (utilisateur_id et date les portent), pas de created_at/updated_at ($timestamps = false)",
+        "utilisateur_id NULL autorise : un echec de connexion sur un e-mail inconnu n'a pas d'auteur identifie"
+      ]
+    }
+  ],
+  "tables_infrastructure": {
+    "_principe": "Ces tables ne sont pas des tables metier : elles ne portent pas filiale_id, ni created_by/updated_by, ne sont ni en francais ni au singulier, et leur schema appartient a un paquet tiers qui peut le faire evoluer a la prochaine montee de version. Elles n'entrent donc pas dans modele_donnees : les y mettre reviendrait a declarer que le dictionnaire metier possede des objets qu'il ne controle pas.",
+    "schema_d_accueil": "public (ADR-L1-02)",
+    "emplacement_des_migrations": "database/migrations/ (racine), chargee par defaut par Laravel — et non dans l'un des trois sous-dossiers de module, qu'aucune d'elles ne concerne. Plage de numerotation reservee : 2026_09_15_000600 a 000699, apres les trois plages de module (core 000001-000199, suivi 000200-000399, pilotage 000400-000599).",
+    "regle_de_creation": "Toute migration d'infrastructure qualifie explicitement le schema : Schema::create('public.personal_access_tokens', ...). VERIFIE dans le framework installe : Illuminate\\Database\\Schema\\Builder::parseSchemaAndTable() existe (ligne 752), la qualification est donc de premiere classe. SANS cette qualification, la table serait creee dans core, premier schema du search_path — silencieusement et au mauvais endroit.",
+    "regle_de_lecture": "A l'execution, les paquets tiers interrogent ces tables SANS qualification. Le search_path core,suivi,pilotage,public les resout dans public, puisque aucun homonyme n'existe dans les trois schemas metier (les tables metier sont en francais et au singulier : la collision est structurellement impossible). Consequence pratique : AUCUNE configuration de Sanctum ni de spatie n'a besoin d'etre modifiee.",
+    "filet_automatise": "Test Pest tests/Feature/Core/PlacementTablesInfrastructureTest.php : pour chaque table listee ci-dessous, SELECT schemaname FROM pg_tables WHERE tablename = ? doit rendre exactement une ligne, et 'public'. Un standard qu'aucune commande ne verifie n'est pas un standard.",
+    "tables": [
+      {
+        "table": "personal_access_tokens",
+        "fournisseur": "laravel/sanctum",
+        "schema": "public",
+        "requise_en_L1": true,
+        "motif": "US-11, CA-11 : sans elle, aucun jeton Bearer. La migration du paquet (2019_12_14_000001) n'est PAS chargee automatiquement : elle est seulement publiable (verifie dans le paquet installe : publishesMigrations, pas loadMigrationsFrom). Elle est donc reecrite dans la plage 000600 avec le schema qualifie.",
+        "fk_vers_core": "aucune — tokenable est polymorphe (tokenable_type/tokenable_id)"
+      },
+      {
+        "table": "password_reset_tokens",
+        "fournisseur": "laravel/framework (auth.passwords.users.table)",
+        "schema": "public",
+        "requise_en_L1": true,
+        "motif": "EF-1.5 et les routes POST /auth/mot-de-passe/oubli et /reinitialisation, toutes deux publiees par docs/api.md et portees par US-11. Cle primaire email, expiration 60 min (config/auth.php, valeur par defaut conservee). Elle n'est pas reportable : sans elle, deux routes du contrat L1 ne fonctionnent pas.",
+        "fk_vers_core": "aucune — la cle est l'e-mail, pas l'identifiant utilisateur"
+      },
+      {
+        "table": "roles",
+        "fournisseur": "spatie/laravel-permission",
+        "schema": "public",
+        "requise_en_L1": true,
+        "motif": "RGL1-01 et la matrice des droits du CDC § 6 : les cinq roles admin_groupe, dirigeant_groupe, dg_filiale, responsable_commercial, commercial.",
+        "fk_vers_core": "aucune"
+      },
+      {
+        "table": "model_has_roles",
+        "fournisseur": "spatie/laravel-permission",
+        "schema": "public",
+        "requise_en_L1": true,
+        "motif": "Rattachement d'un role a un utilisateur. Polymorphe (model_type/model_id) : aucune FK vers core.utilisateur, donc aucune dependance inter-schema.",
+        "fk_vers_core": "aucune"
+      },
+      {
+        "table": "permissions",
+        "fournisseur": "spatie/laravel-permission",
+        "schema": "public",
+        "requise_en_L1": true,
+        "motif": "Creee mais VOLONTAIREMENT VIDE en L1. Le stub de migration du paquet cree les cinq tables d'un bloc et PermissionRegistrar les interroge au demarrage : en omettre une casserait le paquet pour une economie de trois tables vides. Aucune permission granulaire n'est attribuee (ADR-L1-06 consequences).",
+        "fk_vers_core": "aucune"
+      },
+      {
+        "table": "model_has_permissions",
+        "fournisseur": "spatie/laravel-permission",
+        "schema": "public",
+        "requise_en_L1": true,
+        "motif": "Idem — creee, vide.",
+        "fk_vers_core": "aucune"
+      },
+      {
+        "table": "role_has_permissions",
+        "fournisseur": "spatie/laravel-permission",
+        "schema": "public",
+        "requise_en_L1": true,
+        "motif": "Idem — creee, vide.",
+        "fk_vers_core": "aucune"
+      },
+      {
+        "table": "failed_jobs",
+        "fournisseur": "laravel/framework (queue.failed)",
+        "schema": "public",
+        "requise_en_L1": true,
+        "motif": "ANTICIPEE, et je le dis : aucun job n'est mis en file en L1. Mais config/queue.php pose QUEUE_FAILED_DRIVER=database-uuids par defaut ; le jour ou un ecouteur de L2 echoue, l'absence de table produirait une SECONDE exception qui masquerait la premiere. Une table sur un chemin d'erreur doit exister avant l'erreur. Cout : une migration de cinq colonnes, zero maintenance.",
+        "fk_vers_core": "aucune"
+      },
+      {
+        "table": "migrations",
+        "fournisseur": "laravel/framework",
+        "schema": "public",
+        "requise_en_L1": true,
+        "motif": "DEJA DECIDEE ET DEJA CABLEE en L0 : config/database.php pose 'migrations' => ['table' => 'public.migrations'] (ADR-L0-08). Rappelee ici pour que la liste soit complete.",
+        "fk_vers_core": "aucune"
+      },
+      {
+        "table": "sessions",
+        "fournisseur": "laravel/framework",
+        "schema": "—",
+        "requise_en_L1": false,
+        "motif": "NON CREEE. Le magasin de sessions passe a Redis (ADR-L1-09). MESURE : .env.example pose SESSION_DRIVER=database et config/session.php a 'database' pour defaut — un clone sans .env chercherait donc une table inexistante des que routes/web.php sert '/'. La correction porte sur le defaut de config/session.php, pas sur une table de plus.",
+        "fk_vers_core": "sans objet"
+      },
+      {
+        "table": "cache / cache_locks",
+        "fournisseur": "laravel/framework",
+        "schema": "—",
+        "requise_en_L1": false,
+        "motif": "NON CREEES. VERIFIE plutot que suppose : .env.example pose CACHE_STORE=redis, le workflow CI pose CACHE_STORE=redis, phpunit.xml pose CACHE_STORE=array. Aucun environnement n'utilise le pilote database. Le defaut de config/cache.php ('database') doit neanmoins passer a 'redis' pour la meme raison que les sessions (BUG-16).",
+        "fk_vers_core": "sans objet"
+      },
+      {
+        "table": "jobs",
+        "fournisseur": "laravel/framework",
+        "schema": "—",
+        "requise_en_L1": false,
+        "motif": "NON CREEE. VERIFIE : .env.example et la CI posent QUEUE_CONNECTION=redis, phpunit.xml pose sync. Le defaut de config/queue.php ('database') passe a 'redis'.",
+        "fk_vers_core": "sans objet"
+      },
+      {
+        "table": "job_batches",
+        "fournisseur": "laravel/framework",
+        "schema": "—",
+        "requise_en_L1": false,
+        "motif": "NON CREEE, et pas anticipee non plus : aucun Bus::batch() n'est prevu avant L7 (notifications en masse). A creer dans le lot qui en introduira un — pas avant, une table jamais lue est une table que personne ne saura expliquer.",
+        "fk_vers_core": "sans objet"
+      },
+      {
+        "table": "users",
+        "fournisseur": "laravel/framework (squelette)",
+        "schema": "—",
+        "requise_en_L1": false,
+        "motif": "N'existe pas et ne sera pas creee (ADR-L1-01). CONSTAT : les migrations du squelette (0001_01_01_000000_create_users_table, _000001_create_cache_table, _000002_create_jobs_table) ont deja ete retirees du depot en L0 — database/migrations ne contient que les trois sous-dossiers de module. Il n'y a donc rien a supprimer, seulement a ne pas recreer.",
+        "fk_vers_core": "sans objet"
+      }
+    ],
+    "actions_de_configuration": [
+      "config/hashing.php — A CREER (absent du depot) : 'driver' => env('HASH_DRIVER', 'argon2id'). Le DEFAUT du fichier committe vaut argon2id, pas bcrypt : une exigence de securite (ET-05) ne doit pas dependre d'un .env non committe (ADR-L1-10).",
+      "config/sanctum.php — A PUBLIER (absent du depot) : 'expiration' => env('SANCTUM_EXPIRATION', 480) minutes (ADR-L1-08).",
+      "config/permission.php — A PUBLIER : teams => false, table_names laisses NON qualifies (resolution par search_path).",
+      "config/session.php — 'driver' defaut 'redis' au lieu de 'database'. config/cache.php — 'default' defaut 'redis'. config/queue.php — 'default' defaut 'redis'.",
+      "config/auth.php — providers.users.model => Modules\\Core\\Models\\Utilisateur::class (ADR-L1-01). La CLE du provider reste 'users' : c'est un identifiant de configuration du framework, reference par defaults.passwords et par le garde sanctum, pas un nom metier. La renommer coute trois points de synchronisation pour un gain purement cosmetique — la regle de moindre complexite tranche.",
+      "bootstrap/app.php — ajouter api: __DIR__.'/../routes/api.php' avec apiPrefix 'api/v1', et enregistrer les alias de middleware module:, contexte.filiale.",
+      "Ces six fichiers relevent de dev-backend et d'ingenieur-devops. Le tech-lead les specifie, il ne les edite pas."
+    ]
+  },
+  "conventions": {
+    "_prolonge": "Les conventions d'ARCHI-L0 restent en vigueur (structure de dossiers, plages de migrations, declaration explicite du schema dans les modeles, indexation, gestion d'erreurs, logique dans les Services, tracabilite des regles).",
+    "espace_de_noms": "Modules\\Core\\... et NON App\\Modules\\Core\\... — composer.json mappe 'Modules\\\\' => 'app/Modules/'. Constate dans le code de L0, a ne pas contredire.",
+    "ordre_des_migrations_L1": "core.equipe.responsable_id et core.utilisateur.equipe_id forment un CYCLE de cles etrangeres : aucune des deux tables ne peut etre creee complete avant l'autre. Ordre impose, dans la plage core : 000010 groupe · 000011 filiale · 000012 equipe SANS responsable_id · 000013 utilisateur (avec filiale_id et equipe_id) · 000014 ALTER equipe ADD responsable_id + FK · 000015 ajout des FK created_by/updated_by la ou elles s'appliquent · 000016 perimetre_supervision · 000017 module_filiale · 000020 a 000024 les cinq referentiels · 000030 journal_audit. Une seule migration qui creerait tout d'un bloc echouerait sur le cycle : ce n'est pas un detail d'implementation, c'est la raison d'etre de l'ordre.",
+    "ordre_de_realisation": "Impose par RGL1-06 et docs/lots.md : migrations, modeles, services, policies, requests, controleurs, resources, tests — et les tests de service sont ecrits AVANT les controleurs. Le decoupage S4p-a/b/c de etat.json suit cet ordre.",
+    "application_du_trait_de_cloisonnement": "AppartientAFiliale s'applique a : core.equipe et les cinq referentiels. Il NE s'applique PAS a : core.groupe et core.filiale (pas de colonne filiale_id), core.utilisateur (filiale_id nullable — ADR-L1-04), core.perimetre_supervision (recursion), core.module_filiale (lu avant la resolution du contexte), core.journal_audit (il doit conserver ce que l'utilisateur n'a pas le droit de voir). Chacune de ces exceptions est motivee dans les contraintes de l'entite. Une exception non motivee est un defaut de revue.",
+    "correction_du_pseudo_code_des_policies": "Le pseudo-code de docs/securite-droits.md § 3 ecrit match ($u->role). core.utilisateur N'A PAS de colonne role : les roles vivent dans les tables spatie. En Eloquent, $u->role rendrait null, match(null) tomberait sur default => false, et TOUTE Policy refuserait tout. C'est la meme famille de defaut qu'ADR-L0-11, de signe oppose : celui-ci echoue en se fermant, il sera donc vu par les tests — mais il sera vu apres avoir ete ecrit cinq fois. Regle imposee : aucune Policy ne lit $u->role. Elle evalue l'UNION des roles cumules via Modules\\Core\\Policies\\Concerns\\RolesCumules::unAuMoins($u, fn (string $role) => ...), qui renvoie true des qu'un role accorde le droit.",
+    "roles_cumules": "Un compte peut porter plusieurs roles (cas limite n.7 de SPEC-L1 : admin_groupe + dirigeant_groupe, prevu par le CDC § 6). Regle imposee : les droits s'UNISSENT, ils ne s'intersectent pas. Dans la matrice du CDC, le tiret d'admin_groupe sur les objets commerciaux est une ABSENCE d'octroi, pas une INTERDICTION : un compte cumulant admin_groupe et dirigeant_groupe lit donc le contenu commercial de son perimetre, en lecture seule, au titre de dirigeant_groupe. Toute implementation qui ecrirait 'if hasRole(admin_groupe) return false' transformerait une absence en interdiction et casserait ce cas — c'est interdit.",
+    "securite": "Trois filtres cumules, dans cet ordre, sur chaque requete : module actif (404) -> perimetre de filiale (contexte + Global Scope) -> role (Policy). Aucun n'est optionnel. Detail complet dans filtres_cumules. withoutGlobalScope reste interdit hors commande systeme, et alors commente et justifie.",
+    "strategie_tests": "Les tests de perimetre de docs/tests.md § 3 sont BLOQUANTS. Les doublures Mockery de tests/Support ne prouvent plus le cloisonnement a partir de ce lot : voir procedure_test_L1.remplacement_des_doublures (BUG-10). Tout ecran de liste porte un assertQueryCount.",
+    "seeders": "Un seeder de demarrage cree : le groupe, une filiale, les cinq roles spatie, un compte admin_groupe, et les cinq referentiels de la filiale avec les listes par defaut du CDC (EF-2.2 : PCA, DG, DF, DSI, DT, DCM, DAL, DRH). Aucun mot de passe en clair dans le code : le seeder lit une variable d'environnement et echoue bruyamment si elle est absente, il n'invente pas de mot de passe par defaut."
+  },
+  "matrice_droits_L1": {
+    "_source": "Cahier des charges CRM Groupe v1.1, § 6 « Matrice des droits », extrait le 15/09/2026 du document source. Legende : C creer, L lire, M modifier, A archiver, — aucun acces. Cette matrice n'est pas une interpretation : elle est recopiee. Elle prevaut sur toute deduction.",
+    "groupe_filiales_equipes": {
+      "commercial": "L (sa filiale)",
+      "responsable_commercial": "L",
+      "dg_filiale": "L",
+      "dirigeant_groupe": "L (perimetre)",
+      "admin_groupe": "C L M A"
+    },
+    "utilisateurs_et_roles": {
+      "commercial": "—",
+      "responsable_commercial": "L (son equipe)",
+      "dg_filiale": "L (sa filiale)",
+      "dirigeant_groupe": "—",
+      "admin_groupe": "C L M A"
+    },
+    "perimetres_de_supervision": {
+      "commercial": "—",
+      "responsable_commercial": "—",
+      "dg_filiale": "—",
+      "dirigeant_groupe": "L (le sien uniquement)",
+      "admin_groupe": "C L M A"
+    },
+    "parametrage_filiale_les_cinq_referentiels": {
+      "commercial": "L",
+      "responsable_commercial": "C L M",
+      "dg_filiale": "C L M",
+      "dirigeant_groupe": "L (perimetre)",
+      "admin_groupe": "C L M"
+    },
+    "_consequences_a_ne_pas_deviner": [
+      "dg_filiale NE CREE PAS d'equipe ni d'utilisateur : lecture seule. Seul admin_groupe cree, modifie et archive la structure et les comptes. C'est contre-intuitif et c'est ce que dit le CDC.",
+      "dirigeant_groupe n'a AUCUN acces aux utilisateurs, meme dans son perimetre. GET /utilisateurs lui renvoie 403.",
+      "dirigeant_groupe lit SON perimetre et seulement le sien : GET /utilisateurs/{id}/perimetre est autorise si {id} est lui-meme, 403 sinon.",
+      "admin_groupe a bien C L M sur les cinq referentiels : le parametrage de filiale n'est pas du contenu commercial. Il n'y a pas de A : un referentiel ne s'archive pas, il se desactive.",
+      "commercial lit les referentiels (il les consomme dans les listes deroulantes) mais n'en cree aucun.",
+      "La ligne « aucun acces » d'admin_groupe sur tiers, pistes, activites, devis fonde CA-19. Elle sera portee en L2 par les Policies commerciales, pas par le Global Scope."
+    ]
+  },
+  "filtres_cumules": {
+    "_ordre": "module actif -> perimetre -> role. L'ordre n'est pas une preference : un 403 rendu avant le 404 du module revelerait qu'un module existe mais n'est pas vendu a cette filiale.",
+    "filtre_1_module_actif": {
+      "forme": "Middleware d'alias 'module:suivi' / 'module:pilotage', applique au GROUPE de routes du module. AUCUNE route de L1 ne le porte (core n'est pas activable) : il est neanmoins livre et teste en L1, parce que CA-18 l'exige et que L5 ne doit pas l'inventer.",
+      "constat": "docs/lots.md annoncait ce middleware en L0. Il n'a pas ete livre : app/Http ne contient que Controller.php. L1 le cree.",
+      "comportement": "Lit core.module_filiale pour la filiale du contexte et abandonne la requete par un 404 si le module est inactif ou si la ligne est absente.",
+      "pourquoi_404_et_jamais_403": [
+        "Parce que deux produits sont VENDUS SEPAREMENT. Une installation « Pilocom seul » n'a physiquement pas le schema suivi : ses routes n'existent pas, et le framework y repond 404. Si la meme route repondait 403 sur une installation « les deux modules, suivi inactif pour cette filiale », le client pourrait distinguer « non installe » de « installe mais pas vendu a moi » : la reponse HTTP deviendrait un oracle de licence commerciale.",
+        "Parce que docs/architecture.md le pose comme une propriete d'architecture, pas comme un choix d'ergonomie : « les schemas absents n'existent tout simplement pas en base », « le module n'existe pas pour cette filiale ».",
+        "Parce qu'un 403 designe un droit refuse a une ressource qui existe. Ici la ressource n'existe pas dans le contexte de la requete. Le 403 serait une information exacte sur un fait que le client n'a pas a connaitre (OWASP A01, divulgation par le code de statut)."
+      ],
+      "cache": "Module::actif() est mis en cache 5 minutes, comme le pose docs/architecture.md — decision anterieure, non rouverte. DEUX PRECISIONS IMPOSEES : (1) ce cache porte sur l'ACTIVATION D'UN MODULE, jamais sur le perimetre — ne pas confondre les deux, la seconde est interdite de cache par CA-15 ; (2) toute ecriture sur core.module_filiale invalide explicitement la cle (Cache::forget) dans la meme transaction de service, de sorte que l'effet est immediat et que les 5 minutes ne sont qu'un filet en cas de modification hors application. Cle : \"module:{filiale_id}:{module}\".",
+      "test": "CA-18 — un utilisateur d'une filiale dont pilotage est inactif appelle une route /pilotage/... et recoit 404. En L1 aucune route /pilotage n'existe : le test s'ecrit sur une route de test enregistree dans le groupe protege, et il sera rejoue tel quel sur les vraies routes en L5."
+    },
+    "filtre_2_perimetre": {
+      "forme": "Middleware 'contexte.filiale' place juste apres auth:sanctum sur tout le groupe /api/v1, plus le Global Scope FiltragePerimetreFiliale deja livre en L0.",
+      "resolution_de_X_Filiale_Id": [
+        "1. Role mono-filiale (commercial, responsable_commercial, dg_filiale) : l'en-tete est IGNORE, purement et simplement. Pas de 403, pas de 422, pas de log d'alerte — CA-16 dit « l'en-tete est ignore et la reponse reste limitee a sa propre filiale ». Le contexte vaut [utilisateur.filiale_id].",
+        "2. Role multi-filiale (dirigeant_groupe, admin_groupe), en-tete ABSENT : le contexte vaut l'integralite de filialesAutorisees(). Aucun retrecissement.",
+        "3. Role multi-filiale, en-tete PRESENT et non entier : 422, errors.X-Filiale-Id.",
+        "4. Role multi-filiale, en-tete PRESENT et hors de filialesAutorisees() : 403, corps { message, code: \"RG-06\" }, ET journalisation dans journal_audit (action refus_perimetre, ip, apres.filiale_visee). Une filiale INEXISTANTE tombe dans ce meme cas et recoit le meme 403 : distinguer 404 et 403 ici donnerait au client un moyen d'enumerer les filiales du groupe.",
+        "5. Role multi-filiale, en-tete PRESENT et dans le perimetre : le contexte se REDUIT a cette seule filiale. C'est un retrecissement volontaire, jamais un elargissement — l'en-tete ne peut rien ouvrir que le perimetre ne contienne deja."
+      ],
+      "filialesAutorisees": {
+        "commercial": "[utilisateur.filiale_id]",
+        "responsable_commercial": "[utilisateur.filiale_id]",
+        "dg_filiale": "[utilisateur.filiale_id]",
+        "dirigeant_groupe": "SELECT filiale_id FROM core.perimetre_supervision WHERE utilisateur_id = ? — peut etre VIDE : il ne voit alors rien, et surtout pas tout",
+        "admin_groupe": "SELECT id FROM core.filiale — toutes",
+        "cumul": "Union des ensembles de chaque role porte. admin_groupe absorbe les autres.",
+        "compte_groupe_sans_filiale": "filiale_id NULL ne produit JAMAIS whereIn('filiale_id', [null]) : la liste est construite a partir des roles, pas de la colonne. Un dirigeant_groupe a filiale_id NULL et un perimetre de trois filiales rend ces trois identifiants, pas null."
+      },
+      "coexistence_admin_groupe": {
+        "question": "Comment admin_groupe peut-il voir toutes les filiales au scope tout en se voyant refuser le contenu commercial ?",
+        "reponse": "Parce que les deux filtres ne repondent pas a la meme question, et qu'aucun ne peut repondre a celle de l'autre. Le filtre 2 repond a « QUELLES LIGNES existent dans le contexte de cette requete » — restriction HORIZONTALE, par filiale, appliquee a toute requete sur le modele. Le filtre 3 repond a « CET UTILISATEUR a-t-il le droit sur CE TYPE d'objet et sur CETTE instance » — restriction VERTICALE, par role et par objet. admin_groupe est multi-filiale ET non commercial : deux proprietes independantes, portees par deux filtres independants.",
+        "pourquoi_on_ne_peut_pas_faire_autrement": [
+          "Si le scope rendait [] pour admin_groupe, il ne pourrait plus creer une equipe dans une filiale, ni un utilisateur, ni lire la liste des filiales — c'est-a-dire plus rien de ce que US-12 lui demande. La ligne « C L M A sur groupe, filiales, equipes » du CDC § 6 deviendrait infaisable.",
+          "Si l'on s'en remettait au seul scope pour le contenu commercial, admin_groupe verrait toutes les pistes de tout le groupe : CA-19 tomberait.",
+          "Les deux exigences ne se contredisent donc que si l'on tente de les tenir avec UN seul mecanisme. Avec deux, elles sont orthogonales."
+        ],
+        "implementation_imposee": "Les Policies des modeles commerciaux (L2 et au-dela) n'accordent RIEN a admin_groupe : dans RolesCumules::unAuMoins, la branche 'admin_groupe' rend false pour tiers, contact, piste, activite, devis, evaluation. Ce n'est PAS un 'if hasRole(admin_groupe) return false' en tete de methode : ce serait transformer une absence d'octroi en interdiction, et casser le cas de cumul admin_groupe + dirigeant_groupe (conventions.roles_cumules).",
+        "ce_qui_est_testable_en_L1": "Aucun modele commercial n'existe encore. CA-19 est donc verifie en L1 sur ses deux moities reellement mesurables : (a) admin_groupe accede bien a la structure — filiales, equipes, utilisateurs, perimetres, referentiels ; (b) le mecanisme RolesCumules lui-meme est teste unitairement sur une Policy temoin definie dans tests/, dont la branche admin_groupe rend false, avec un cas de cumul admin_groupe + dirigeant_groupe qui doit rendre true. La moitie restante — une vraie ressource commerciale — se teste en L2, et je le note plutot que de declarer CA-19 tenu par un test vide."
+      },
+      "journalisation_du_refus": {
+        "quand": "Deux points d'entree, une seule ecriture : (a) le middleware contexte.filiale sur un X-Filiale-Id hors perimetre (CA-17) ; (b) toute Policy qui refuse pour cause de perimetre sur une ressource unitaire (CA-14).",
+        "comment": "Un seul service, Modules\\Core\\Services\\JournalAudit::refusPerimetre(?int $utilisateurId, ?int $filialeVisee, string $objetType, ?int $objetId, string $ip). Les Policies ne l'appellent pas a la main : elles passent par le trait Modules\\Core\\Policies\\Concerns\\VerifiePerimetre::dansLePerimetre($u, $filialeId), qui journalise puis rend false. Un seul endroit a ne pas oublier, et un test qui l'oblige.",
+        "contenu": "utilisateur_id (null si non authentifie), action='refus_perimetre', objet_type, objet_id, apres = { filiale_visee, route, methode }, ip (inet), date. JAMAIS de jeton, jamais d'en-tete Authorization.",
+        "synchrone": "Ecriture SYNCHRONE, un seul INSERT, hors transaction metier. Pas de mise en file : ET-06 exige que le refus soit journalise, et une file indisponible ferait disparaitre la trace exactement le jour ou elle compte. Le cout est nul en regime normal, le chemin etant celui de l'erreur.",
+        "non_bloquant": "Un echec d'ecriture du journal ne change pas la reponse : le 403 part quand meme, l'echec est ecrit dans le log applicatif. Un journal casse ne doit pas devenir un deni de service.",
+        "risque_de_saturation": "Un ecran de liste n'appelle pas la Policy ligne par ligne (le scope filtre en base) : le journal ne se remplit que sur des acces unitaires refuses. Le risque de saturation par une boucle client existe et est borne par la limitation de debit generale de l'API (60 requetes/minute par jeton)."
+      },
+      "tenue_de_CA_15": {
+        "exigence": "Retirer une filiale du perimetre coupe l'acces DES LA REQUETE SUIVANTE, sans reconnexion.",
+        "interdits_explicites": [
+          "Cache::remember sur le perimetre, quelle que soit la duree — y compris une seconde",
+          "Perimetre stocke en session",
+          "Perimetre encode dans les abilities du jeton Sanctum ou dans une quelconque revendication portee par le client",
+          "Perimetre recopie dans une colonne denormalisee de core.utilisateur",
+          "Toute forme de cache partage entre deux requetes HTTP"
+        ],
+        "solution": "MEMOISATION PAR REQUETE, et rien d'autre. filialesAutorisees() lit core.perimetre_supervision une fois, range le resultat dans une propriete privee ?array de l'INSTANCE du modele Utilisateur, et la rend ensuite. Auth::user() rend la meme instance pendant toute la requete HTTP : la lecture coute donc exactement une requete SQL, quel que soit le nombre de modeles interroges ensuite. L'instance meurt avec la requete ; la suivante relit la table.",
+        "pourquoi_ce_n_est_pas_un_cache": "Un cache survit a la requete qui l'a rempli — c'est precisement ce qui le rend dangereux ici. Une memoisation d'instance a exactement la duree de vie de la requete HTTP : il n'existe aucun instant ou une requete lit une valeur produite par une requete anterieure. La coupure est donc immediate par construction, pas par reglage de duree.",
+        "comment_on_evite_le_N_plus_1": "Le N+1 redoute ici serait : une lecture du perimetre par modele interroge, ou pire, par ligne. Il est evite par la memoisation d'instance ci-dessus, pas par un cache : le Global Scope de chaque modele appelle filialesAutorisees(), qui rend le tableau deja en memoire. Une requete HTTP qui interroge huit modeles pagines a 100 lignes execute UNE seule lecture de perimetre. L'index qui la sert est le UNIQUE (utilisateur_id, filiale_id), utilisateur_id en tete.",
+        "filet": "seuils_qualite.requetes_max_resolution_perimetre = 1, verifie par assertQueryCount avec par_page=1 puis par_page=100 : le delta doit etre nul. Plus le test CA-15 lui-meme : authentifier, appeler, 200 ; supprimer la ligne de perimetre en base ; rappeler avec LE MEME jeton ; attendre 403. Ce test echouera au premier cache introduit, quelle que soit sa duree — c'est ce qui rend l'interdiction reelle plutot que declarative."
+      }
+    },
+    "filtre_3_role": {
+      "forme": "Une Policy par modele, enregistree dans CoreServiceProvider. Policies de L1 : GroupePolicy, FilialePolicy, EquipePolicy, UtilisateurPolicy, PerimetreSupervisionPolicy, ModuleFilialePolicy, ReferentielPolicy (une seule classe, enregistree pour les cinq modeles de referentiel : les regles sont identiques).",
+      "regle": "Chaque methode evalue l'union des roles via RolesCumules::unAuMoins() et applique la matrice du CDC § 6 recopiee dans matrice_droits_L1. Aucune Policy n'invente un droit que la matrice ne donne pas.",
+      "obligation": "Chaque endpoint passe par une Policy (CLAUDE.md, regle 3). Un controleur sans authorize() est un defaut de revue, pas un oubli benin. Un test par role et par endpoint, dont au moins un cas NEGATIF."
+    }
+  },
+  "contrats_reportes": {
+    "_principe": "Sur le modele de FournisseurCouvertureDecisionnelle (docs/architecture.md) : le module qui a besoin d'une capacite declare une INTERFACE dans Core/Contracts, le conteneur injecte l'implementation disponible, et l'implementation de repli rend une valeur qui signifie « indisponible » — jamais une valeur qui ressemble a une reponse.",
+    "RG_23_et_EF_1_7": {
+      "regle": "RG-23 — un compte commercial ne peut etre desactive tant qu'il reste porteur de pistes actives ou titulaire de comptes. EF-1.7 — « transferer en masse les pistes d'un commercial sortant vers un ou plusieurs autres commerciaux avant desactivation », priorite Must, CDC CRM § 4.1 (extrait du document source le 15/09/2026).",
+      "obstacle": "core.piste arrive en L2, suivi.affectation_compte en L3. Les deux tables sont absentes en L1.",
+      "interfaces": [
+        {
+          "nom": "Modules\\Core\\Contracts\\FournisseurPortefeuillePistes",
+          "methodes": [
+            "pistesActivesDe(int $utilisateurId): ?int — RG-23. Nombre de pistes actives dont l'utilisateur est porteur. NULL signifie « je ne peux pas repondre ». ZERO signifie « j'ai compte et il n'y en a pas ». Ces deux valeurs ne doivent jamais etre confondues : c'est tout l'enjeu du type ?int plutot que int.",
+            "transfererPistesActives(int $source, array $repartition): ?int — EF-1.7. Nombre de pistes transferees, NULL si la capacite n'existe pas. Aucune route ne l'appelle en L1 : la methode est declaree pour que le service de desactivation puisse dire au client SI le transfert est possible, et non pour etre invoquee."
+          ],
+          "implementee_par": "Modules\\Core (L2), quand core.piste et core.affectation_piste existent",
+          "repli_L1": "Modules\\Core\\Services\\Repli\\PortefeuillePistesIndisponible — rend null pour les deux methodes. Liee par defaut dans CoreServiceProvider."
+        },
+        {
+          "nom": "Modules\\Core\\Contracts\\FournisseurComptesDetenus",
+          "methodes": [
+            "comptesDetenusPar(int $utilisateurId): ?int — RG-23, volet « titulaire de comptes ». Meme semantique du null."
+          ],
+          "implementee_par": "Modules\\Suivi (L3), quand suivi.affectation_compte existe. Le core ne connait pas suivi : c'est SuiviServiceProvider qui REMPLACE la liaison par defaut, exactement comme SpectreDecisionProvider remplace CouvertureIndisponible.",
+          "repli_L1": "Modules\\Core\\Services\\Repli\\ComptesDetenusIndisponibles — rend null."
+        }
+      ],
+      "comment_le_code_rend_explicite_qu_il_ne_peut_pas_se_prononcer": [
+        "1. LE TYPE. ?int, pas int et pas bool. La confusion classique — rendre 0 quand on veut dire « je ne sais pas » — devient impossible a ecrire sans que Larastan niveau 6 le voie.",
+        "2. LE NOM DES CLASSES. PortefeuillePistesIndisponible, ComptesDetenusIndisponibles. Un developpeur de L2 qui ouvre le conteneur lit l'etat du systeme dans le nom de la liaison.",
+        "3. UN ETAT NOMME, PAS UN BOOLEEN. Le service rend Modules\\Core\\Services\\Resultats\\VerificationDesactivation, objet readonly portant un enum EtatVerification { Conforme, Bloquant, Indetermine } et la liste des fournisseurs qui n'ont pas su repondre. Un booleen aurait force a choisir entre autoriser et bloquer — l'enum permet de dire la troisieme chose, qui est la verite.",
+        "4. LA REPONSE HTTP LE DIT AU CLIENT. POST /utilisateurs/{id}/desactiver rend 200 avec { utilisateur, etat_verification: \"indetermine\", verifications: { pistes_actives: \"indisponible\", comptes_detenus: \"indisponible\" }, avertissements: [{ code: \"RG-23\", message: \"...non verifiee : le module qui detient les pistes n'est pas installe (lot L2).\" }] }. Le client n'a pas a deviner que la regle n'a pas tourne : le serveur le lui dit.",
+        "5. LE JOURNAL LE GARDE. journal_audit, action desactivation_utilisateur, apres.verifications = { pistes_actives: 'indisponible', comptes_detenus: 'indisponible' }. Le jour ou un litige portera sur un compte desactive en septembre 2026, la trace dira que la verification n'avait pas pu s'executer."
+      ],
+      "comportement_en_L1": "La desactivation ABOUTIT, avec avertissement. Justification : en L1, aucune piste et aucun compte n'existent EN FAIT — la table n'existe pas — donc aucune desactivation ne peut violer RG-23. Bloquer toute desactivation rendrait US-12 et CA-20 irrealisables pour proteger d'un risque nul. Autoriser en silence serait une faute : c'est ce que les points 1 a 5 ci-dessus interdisent.",
+      "comportement_en_L2_L3": "Des qu'un fournisseur rend un entier > 0, l'etat passe a Bloquant et la reponse devient 409 { message, code: \"RG-23\" }, avec le detail des engagements. Aucune ligne du controleur ne change : seule la liaison du conteneur change. C'est le critere qui prouve que le contrat est au bon endroit.",
+      "tests_L1_exiges": [
+        "Le repli par defaut rend null pour les trois methodes (test unitaire).",
+        "Le service de desactivation, avec les replis par defaut, rend EtatVerification::Indetermine et desactive quand meme (CA-20).",
+        "La reponse HTTP porte le tableau avertissements et le code RG-23 (CA-20).",
+        "Avec un fournisseur double rendant 3, le service rend Bloquant et l'API rend 409 code RG-23 — le contrat est donc prouve fonctionnel avant meme que L2 n'existe.",
+        "Avec un fournisseur double rendant 0, la desactivation aboutit SANS avertissement : c'est le test qui distingue 0 de null, et il est obligatoire."
+      ]
+    },
+    "RG_18_pourquoi_aucun_contrat": {
+      "regle": "RG-18 — un element de referentiel deja utilise ne peut JAMAIS etre supprime, seulement desactive.",
+      "decision": "AUCUNE interface n'est posee, et c'est un choix motive, pas un oubli.",
+      "raisonnement": "RG-18 conditionne une interdiction a un fait (« deja utilise »). En L1, la suppression n'existe pour AUCUN element, utilise ou non : aucune route DELETE n'est exposee (CA-24), et un observer de modele leve SuppressionReferentielInterdite sur deleting(). L'interdiction est donc TOTALE, donc strictement plus forte que l'interdiction conditionnelle de RG-18, qui s'en trouve satisfaite a fortiori. Un contrat FournisseurUsageReferentiel qui repondrait toujours « je ne sais pas » a une question que personne ne pose serait du code mort, et du code mort dans une couche de securite est pire qu'inutile : il donne l'illusion d'un controle.",
+      "difference_avec_RG_23": "Pour RG-23, l'operation EXISTE en L1 (on desactive vraiment un utilisateur) et la question est reellement posee : il faut donc un contrat et une facon de dire « je ne sais pas ». Pour RG-18, l'operation n'existe pas : il n'y a pas de question. Le meme raisonnement mecanique applique aux deux cas aurait produit un contrat inutile — c'est pourquoi il est ecrit ici.",
+      "ce_qui_reste_a_faire_en_L2": "Quand core.piste referencera origine_contact et motif_perte, la FK sera posee ON DELETE RESTRICT. C'est la base, et non un service, qui tiendra alors le volet « deja utilise » — un service peut etre contourne, une FK non."
+    }
+  },
+  "securite_authentification": {
+    "hachage": "Argon2id (ET-05, RGL1-04). Parametres : memory 65536 Kio, time 4, threads 1 — valeurs par defaut de Laravel, superieures au minimum OWASP (m=19456, t=2, p=1). Le pilote est fixe dans config/hashing.php committe, pas dans .env (ADR-L1-10). Filet : un test verifie que Hash::make() produit une chaine commencant par $argon2id$ — l'assertion porte sur le HACHAGE PRODUIT, pas sur la valeur de configuration, qui pourrait etre juste pendant qu'un .env la contredit.",
+    "politique_de_complexite": "Password::defaults() dans CoreServiceProvider : min 12, mixedCase, numbers, symbols. Une seule definition pour la creation de compte, le changement et la reinitialisation. Pas de uncompromised() (standards.mot_de_passe).",
+    "verrouillage": {
+      "regle": "5 echecs => verrouillage 15 minutes (RGL1-04, CA-11).",
+      "ou": "RateLimiter de Laravel, magasin Redis. PAS en base : les colonnes echecs_connexion et verrouille_jusqu_a n'existent pas dans docs/schema-donnees.md et RGL1-05 interdit de les inventer. La contrainte documentaire decide ici a la place de la preference technique, et le resultat se trouve etre le bon : un compteur d'echecs ecrit en base, c'est un UPDATE sur core.utilisateur a chaque tentative ratee, donc un levier de deni de service par ecriture.",
+      "cle": "Deux limiteurs cumules. (1) Compte : cle sha1(strtolower(email)), 5 tentatives / 15 minutes — c'est celui que CA-11 decrit. Il s'incremente sur la CHAINE saisie, que le compte existe ou non : le 429 ne revele donc pas l'existence d'un compte. (2) Adresse : cle ip, 60 tentatives / 15 minutes — il emousse la pulverisation de mots de passe sur des comptes differents, que le limiteur (1) ne voit pas.",
+      "reponse": "429, { message: \"Trop de tentatives. Reessayez dans 15 minutes.\", code: \"RGL1-04\" }, en-tete Retry-After en secondes.",
+      "remise_a_zero": "Une connexion reussie efface le compteur du compte.",
+      "trace": "Chaque echec ecrit journal_audit action=echec_connexion avec l'IP et utilisateur_id null si l'e-mail est inconnu."
+    },
+    "expiration_de_session": {
+      "cote_serveur": "Jeton Sanctum a duree de vie ABSOLUE : config/sanctum.php 'expiration' => 480 minutes (8 heures, une journee ouvree). Au-dela, le garde refuse le jeton : l'expiration est evaluee en base a chaque requete, jamais par le client. C'est ce que demande ET-05 (« expiration de session ») et RGL1-04 (« cote serveur, pas seulement cote client »).",
+      "purge": "php artisan sanctum:prune-expired --hours=24, planifie quotidiennement — sinon personal_access_tokens croit indefiniment.",
+      "pas_d_expiration_par_inactivite_en_L1": "Une expiration glissante sur last_used_at exigerait une ecriture a chaque requete. Sanctum ecrit deja last_used_at ; une regle d'inactivite pourra s'y adosser si le besoin est nomme. Aucune exigence de SPEC-L1 ne la demande : je ne la cable pas.",
+      "sessions_web": "Le magasin de sessions passe a Redis (ADR-L1-09). L'API est sans etat ; seules les routes web heritees en dependent."
+    },
+    "invalidation_du_jeton_d_un_compte_desactive": {
+      "exigence": "Cas limite de SPEC-L1 : « utilisateur desactive dont le jeton Sanctum est encore valide : le jeton doit cesser de fonctionner ».",
+      "deux_couches_et_pourquoi_deux": [
+        "COUCHE 1, immediate : le service de desactivation supprime tous les jetons de l'utilisateur dans la meme transaction ($u->tokens()->delete()). Effet instantane, cout nul.",
+        "COUCHE 2, structurelle : Sanctum::authenticateAccessTokensUsing(fn ($accessToken, bool $isValid) => $isValid && $accessToken->tokenable?->actif === true) dans CoreServiceProvider. La verification vit dans le GARDE, donc sur toute route authentifiee presente et future, sans qu'aucun developpeur ait a y penser. Le tokenable est deja charge par le garde : aucune requete supplementaire."
+      ],
+      "pourquoi_la_couche_1_ne_suffit_pas": "Elle ne couvre que la desactivation passee par le service. Un UPDATE en base, un correctif de donnees, un import, un futur endpoint ecrit par quelqu'un d'autre laisseraient le jeton vivant. La couche 2 ne depend d'aucun chemin d'appel.",
+      "reponse": "401, { message: \"Compte desactive.\", code: \"EF-1.3\" }. 401 et non 403 : le porteur d'un jeton revoque n'est plus authentifie. Aucune fuite : il a deja prouve son identite.",
+      "connexion": "CA-12 — un compte inactif ne recoit AUCUN jeton. Le controle porte sur actif AVANT l'emission, et la reponse est le meme 401 generique que pour un mot de passe faux (standards.identification_negative).",
+      "test": "Se connecter, obtenir un jeton, desactiver le compte par le service, rejouer LE MEME jeton, attendre 401. Puis le meme scenario avec un UPDATE direct en base, pour prouver la couche 2 separement."
+    }
+  },
+  "procedure_test_L1": {
+    "BUG_16_se_premunir_de_la_mauvaise_base": {
+      "constat_mesure": "config/database.php sans .env : DB_PORT retombe a 5432, DB_DATABASE a 'laravel', DB_USERNAME a 'root'. phpunit.xml ne surcharge NI DB_CONNECTION NI DB_DATABASE — un commentaire y explique que c'est sans danger « aucun test actuel n'ouvre de connexion ». Cette phrase cesse d'etre vraie a ce lot : les tests de L1 ouvrent tous une connexion.",
+      "nuance_honnete": "Le scenario « on migre dans la mauvaise base sans s'en apercevoir » suppose qu'il existe sur le poste une base 'laravel' accessible a l'utilisateur 'root' sur 5432. A defaut, l'echec est une erreur de connexion opaque. Les deux cas sont mauvais ; la parade ci-dessous les traite tous les deux.",
+      "parade_1": "phpunit.xml recoit <env name=\"DB_CONNECTION\" value=\"pgsql\"/> et <env name=\"DB_DATABASE\" value=\"crm_pilocom_test\"/>. Sans force=\"true\" : PHPUnit ne surcharge pas une variable d'environnement deja posee, la CI qui definit deja DB_DATABASE=crm_pilocom_test n'est donc pas affectee. DB_PORT n'est PAS fige : il vaut 5433 en local (.env) et 5432 en CI.",
+      "parade_2": "Controle de pre-vol dans tests/Pest.php, execute une fois avant la suite, qui ECHOUE BRUYAMMENT si l'une des quatre conditions n'est pas remplie : (a) APP_KEY non vide, message « executez cp .env.example .env puis php artisan key:generate » ; (b) SELECT current_database() vaut crm_pilocom_test — jamais la base de developpement ; (c) SELECT current_setting('server_version_num')::int < 170000, c'est-a-dire PostgreSQL 16 — c'est LE controle decisif, la version majeure est ce qui distingue le conteneur du projet (16) du PostgreSQL 18 natif du poste, et elle ne peut pas etre confondue ; (d) le search_path effectif vaut core,suivi,pilotage,public.",
+      "pourquoi_la_version_plutot_que_le_port": "Un port peut etre redirige, partage ou modifie par un tunnel ; la version majeure du serveur repond a la question reellement posee — « suis-je branche sur le bon moteur ». Le jour ou le projet montera en PostgreSQL 17, ce controle echouera et sera releve deliberement : ce sera une decision, pas un accident.",
+      "parade_3": "Les commandes de verification de ce contrat rappellent cp .env.example .env && php artisan key:generate en tete. CLAUDE.md porte deja l'avertissement, et sa section Commandes releve de l'utilisateur seul : elle n'est pas modifiee ici."
+    },
+    "remplacement_des_doublures_BUG_10": {
+      "constat": "En L0, CA-04 n'etait prouve que par Tests\\Support\\UtilisateurFictif et UtilisateurAvecFiliales, deux doublures. QA a du mesurer le cloisonnement a la main dans une base jetable, preuve exacte mais NON REJOUABLE PAR LA CI. Son prerequis — des tables socles reelles — arrive avec ce lot.",
+      "test_exige": "tests/Feature/Core/CloisonnementFilialeReelTest.php, Pest, RefreshDatabase sur PostgreSQL 16 REEL. Aucune doublure, aucun Mockery.",
+      "jeu_de_donnees": "1 groupe · 2 filiales A et B · des roles spatie reels · 5 utilisateurs reels (commercial A, responsable A, dg_filiale B, dirigeant_groupe de perimetre {A}, admin_groupe) · des lignes reelles de core.origine_contact et core.equipe dans A et dans B.",
+      "cas_couverts": [
+        "Le commercial de A liste les origines de contact : aucune ligne de B (CA-22, CA-23).",
+        "Le meme cree une ligne sans preciser filiale_id : elle atterrit dans A (trait, volet creation).",
+        "Le dirigeant_groupe de perimetre {A} voit A, ne voit pas B ; il recoit 403 sur une ressource de B et journal_audit contient la ligne refus_perimetre avec son IP (CA-14).",
+        "On SUPPRIME la ligne de perimetre de A ; avec LE MEME jeton, la requete suivante est coupee (CA-15). C'est le test qui interdit tout cache.",
+        "Le dirigeant_groupe au perimetre VIDE ne voit rien — surtout pas tout (cas limite n.2).",
+        "X-Filiale-Id de B envoye par un utilisateur mono-filiale de A : ignore, la reponse reste sur A (CA-16). Envoye par le dirigeant hors perimetre : 403 + journal (CA-17).",
+        "admin_groupe voit les deux filiales (scope large) et se voit refuser la Policy temoin commerciale (volet L1 de CA-19).",
+        "Un utilisateur de compte groupe (filiale_id NULL) n'est pas filtre sur NULL (cas limite n.1).",
+        "En contexte console (php artisan), aucun filtre n'est applique et rien ne plante (cas limite n.4).",
+        "CONTRE-EPREUVE OBLIGATOIRE : compter les lignes physiques de core.origine_contact hors scope (requete DB brute, commentee comme contexte systeme) et verifier qu'il y en a STRICTEMENT PLUS que ce que la requete cloisonnee rend. Sans cette contre-epreuve, un test qui ne renvoie rien passe aussi bien qu'un test qui cloisonne."
+      ],
+      "sort_des_doublures": "tests/Support/UtilisateurFictif et UtilisateurAvecFiliales ne sont conservees QUE pour les tests unitaires du scope, ou aucune base n'est ouverte. Elles ne fondent plus aucune preuve de cloisonnement : cette preuve est desormais celle du test d'integration ci-dessus, et QA la rejoue par php artisan test."
+    }
+  },
+  "adr": [
+    {
+      "id": "ADR-L1-01",
+      "objet": "Modele d'authentification : App\\Models\\User sur users, ou Modules\\Core\\Models\\Utilisateur sur core.utilisateur",
+      "contexte": "app/Models/User.php est le modele du squelette Laravel : table users, colonnes name, email, password, attributs Fillable/Hidden. docs/schema-donnees.md impose core.utilisateur : nom, prenom, email, telephone, fonction, password, deux_facteurs, taux_remise_max, actif, derniere_connexion_at, filiale_id NULL, equipe_id NULL. Les deux ne peuvent pas coexister : deux tables d'identite, c'est deux verites sur qui est connecte. Constat de depart : la migration create_users_table a deja ete retiree du depot en L0, la table users n'existe donc nulle part ; le modele, sa fabrique et la reference de config/auth.php, eux, sont toujours la.",
+      "option_a": {
+        "nom": "Conserver App\\Models\\User et le remapper sur core.utilisateur",
+        "avantages": [
+          "Aucun changement dans config/auth.php, aucune fabrique a deplacer : la resolution automatique Database\\Factories\\UserFactory continue de fonctionner",
+          "Chemin le plus court vers un lot L1 qui compile",
+          "Tout paquet tiers qui suppose App\\Models\\User par convention continue de fonctionner sans configuration"
+        ],
+        "inconvenients": [
+          "La classe centrale du domaine reste hors de app/Modules, ce que CLAUDE.md interdit pour le code metier",
+          "Les Policies et Services de Modules\\Core devraient tous typer App\\Models\\User : le module core dependrait de App, alors que l'architecture pose l'inverse — core est le proprietaire du dictionnaire",
+          "Un nom anglais au singulier pour une table francaise : la convention de nommage devient « francais partout sauf a l'endroit le plus lu du projet »",
+          "Le contrat ExposeFilialesAutorisees vit dans Modules\\Core\\Contracts ; le faire implementer par App\\Models\\User cree une dependance croisee que L0 avait explicitement refusee",
+          "Rien n'empeche qu'une migration ulterieure recree users « puisque le modele s'appelle User »"
+        ]
+      },
+      "option_b": {
+        "nom": "Creer Modules\\Core\\Models\\Utilisateur sur core.utilisateur et SUPPRIMER app/Models/User.php",
+        "avantages": [
+          "Le modele vit ou CLAUDE.md l'exige, porte un nom francais, et core ne depend plus de App",
+          "Il implemente naturellement Modules\\Core\\Contracts\\ExposeFilialesAutorisees, que le Global Scope livre en L0 exige deja",
+          "Une seule identite possible : la classe supprimee ne peut pas etre reintroduite par inadvertance",
+          "Les traits necessaires — HasApiTokens (Sanctum), HasRoles (spatie), HasFactory — s'appliquent a n'importe quel Authenticatable : rien dans la pile n'exige le nom User"
+        ],
+        "inconvenients": [
+          "config/auth.php, la fabrique et son espace de noms doivent etre repris : quatre points a ne pas oublier, et un oubli se manifeste tard",
+          "La resolution automatique des fabriques ne trouve plus UtilisateurFactory : il faut la declarer explicitement sur le modele",
+          "Tout paquet tiers supposant App\\Models\\User par defaut devra etre configure — aucun de ceux installes ne le fait, mais un futur pourrait le faire",
+          "Le nom de classe (Utilisateur) et la cle du provider d'authentification (users) divergent : lecture legerement moins immediate de config/auth.php"
+        ]
+      },
+      "decision": "Option B. Modules\\Core\\Models\\Utilisateur, table core.utilisateur. app/Models/User.php et database/factories/UserFactory.php sont SUPPRIMES. La table users n'est jamais creee.",
+      "justification_besoin": "Trois exigences nommees tranchent dans le meme sens, aucune ne pointe vers l'option A. RGL1-05 : « aucune table hors de docs/schema-donnees.md » — users n'y figure pas, la conserver serait creer une table interdite. ET-06 : le controle d'acces cote serveur repose sur filialesAutorisees(), methode du contrat Modules\\Core\\Contracts\\ExposeFilialesAutorisees, que le Global Scope livre en L0 exige du modele authentifie ; la faire implementer par une classe de App inverse la dependance que l'architecture modulaire etablit. CLAUDE.md, enfin, impose le code metier dans app/Modules et des noms francais, et le modele utilisateur est du code metier — il porte le cloisonnement. L'option A n'a qu'un seul avantage reel, le cout de bascule, et ce cout est paye une fois, maintenant, alors que la dependance inverse se paierait a chaque lot.",
+      "consequences_acceptees": "Impacts exacts, tous a la charge de dev-backend, aucun n'est optionnel : (1) config/auth.php — providers.users.model passe a Modules\\Core\\Models\\Utilisateur::class ; la CLE 'users' du provider est CONSERVEE (identifiant de configuration du framework, referencee par defaults.passwords et par le garde sanctum ; la renommer coute trois synchronisations pour un gain cosmetique). (2) Garde : aucun garde 'api' n'est declare — SanctumServiceProvider::register() pose lui-meme auth.guards.sanctum avec provider null, verifie dans le paquet installe, et les routes portent auth:sanctum. Le garde 'web' reste en place pour routes/web.php. (3) spatie : le modele porte use HasRoles ; model_has_roles etant polymorphe, model_type vaudra 'Modules\\Core\\Models\\Utilisateur' — a figer dans le seeder et dans les tests, un renommage ulterieur de la classe casserait les rattachements existants. Une morph map explicite ('utilisateur' => Utilisateur::class) est recommandee pour que la base ne contienne pas un nom de classe PHP. (4) Fabrique : database/factories/Core/UtilisateurFactory.php, espace de noms Database\\Factories\\Core (PSR-4 deja mappe), declaree sur le modele par protected static function newFactory() car la resolution automatique ne sait pas la trouver hors de App\\Models. (5) app/Models/User.php et database/factories/UserFactory.php sont supprimes ; app/Models devient vide — un .gitkeep l'y maintient si le dossier doit survivre au clone (precedent BUG-09). (6) Le modele declare protected $rememberTokenName = '' : sans cela, le garde web chercherait une colonne remember_token absente du schema. (7) Un test d'architecture verifie qu'aucun fichier du depot ne reference App\\Models\\User et que la table users n'existe dans aucun schema — la coexistence redoutee devient impossible plutot qu'interdite."
+    },
+    {
+      "id": "ADR-L1-02",
+      "objet": "Schema PostgreSQL d'accueil des tables d'infrastructure",
+      "contexte": "Sanctum, spatie et le framework exigent une dizaine de tables qu'aucun document ne decrit, et CLAUDE.md interdit toute table absente de docs/schema-donnees.md. Le search_path vaut core,suivi,pilotage,public : une creation non qualifiee atterrit dans core, premier schema de la liste. docs/architecture.md pose par ailleurs que « les schemas absents n'existent tout simplement pas en base » — une installation Pilocom seul n'a pas de schema suivi.",
+      "option_a": {
+        "nom": "Dans core, avec les tables metier",
+        "avantages": [
+          "Un seul schema a sauvegarder et a restaurer pour tout ce qui n'est ni suivi ni pilotage",
+          "core est toujours installe, quelle que soit la combinaison de produits vendue : la dependance est donc toujours satisfaite",
+          "Les tables d'authentification restent physiquement proches de l'entite qu'elles decrivent",
+          "Aucune qualification a ecrire dans les migrations : le search_path fait le travail par defaut"
+        ],
+        "inconvenients": [
+          "core est le dictionnaire de donnees du metier (docs/architecture.md) : y loger des tables anglaises, au pluriel, sans filiale_id ni created_by, en fait un fourre-tout et rend la convention de nommage inverifiable",
+          "Leur schema appartient a un paquet tiers : une montee de version de spatie peut y executer une DDL que nous ne controlons pas, a l'interieur du schema metier",
+          "Le down() de la premiere migration de core fait DROP SCHEMA core CASCADE : il emporterait les jetons et les roles avec les donnees metier",
+          "Contredit le precedent deja pose en L0 pour public.migrations, sans qu'aucune difference de nature ne le justifie"
+        ]
+      },
+      "option_b": {
+        "nom": "Dans public, hors des trois schemas de module",
+        "avantages": [
+          "public existe toujours, sans migration ni script : il est cree par CREATE DATABASE, y compris sur une base manageee et sur un service postgres nu de CI",
+          "Aucune de ces tables ne porte de cle etrangere vers core — tokenable et model_has_roles sont polymorphes, password_reset_tokens est indexee sur l'e-mail : le placement ne cree donc AUCUNE dependance inter-schema, et l'ordre des migrations devient indifferent",
+          "Separation lisible et verifiable : ce qui est francais et au singulier est metier et vit dans un schema de module ; ce qui est anglais et au pluriel est infrastructure et vit dans public",
+          "Prolonge le precedent public.migrations d'ADR-L0-08 au lieu d'ouvrir une seconde regle",
+          "A l'execution, la resolution par search_path trouve ces tables dans public sans qu'aucune configuration de paquet tiers ne soit modifiee — aucun homonyme ne peut exister dans les schemas metier, dont les tables sont francaises et au singulier"
+        ],
+        "inconvenients": [
+          "Chaque migration d'infrastructure DOIT qualifier le schema (Schema::create('public.…')) : l'oublier cree silencieusement la table dans core, et la faute ne se voit qu'a l'inspection de pg_tables",
+          "Deux schemas a inspecter pour comprendre d'ou vient une table, au lieu d'un",
+          "La lecture non qualifiee repose sur la stabilite du search_path : si quelqu'un le modifiait et creait un homonyme dans core, la resolution changerait sans erreur",
+          "Les tables d'authentification sont physiquement separees de core.utilisateur qu'elles decrivent : la lecture du schema est moins immediate"
+        ]
+      },
+      "decision": "Option B. TOUTES les tables d'infrastructure vivent dans public — Sanctum, spatie, password_reset_tokens, failed_jobs, migrations. Leurs migrations vivent dans database/migrations/ (racine), plage 2026_09_15_000600-000699, et qualifient toujours le schema explicitement. La liste complete, avec pour chacune son motif et sa necessite reelle en L1, est ajoutee a docs/schema-donnees.md sous « Tables d'infrastructure ».",
+      "justification_besoin": "L'exigence qui tranche est celle de ET-P06 et du modele de vente, relayee par docs/architecture.md : les schemas de module doivent rester le reflet exact du produit installe. Une table de jetons dans core dit que le dictionnaire metier contient des jetons, ce qui est faux ; et le DROP SCHEMA core CASCADE du down() la detruirait comme une donnee metier, ce qu'elle n'est pas. L'absence totale de cle etrangere vers core, verifiee table par table, rend l'option B sans contrepartie technique : elle ne coute qu'une discipline de qualification, laquelle est verifiable par une commande.\n\nDEUX OBJECTIONS EN FAVEUR DE core, SOULEVEES PAR UNE VERSION CONCURRENTE DE CE CONTRAT, ET POURQUOI ELLES NE TIENNENT PAS. (1) « Ranger une table d'authentification dans un schema qui pourrait ne pas exister est un risque d'exploitation. » Le fait est inverse : public est le SEUL schema dont l'existence est garantie sans aucune migration, puisqu'il est cree par CREATE DATABASE. Ce sont core, suivi et pilotage qui n'existent que si leurs migrations sont chargees (ADR-L0-08). L'objection vaudrait contre suivi ou pilotage, pas contre public. (2) « Une table coupee de l'entite qu'elle decrit. » Aucune de ces tables ne decrit core.utilisateur par une cle etrangere : tokenable et model_has_roles sont polymorphes. La proximite serait visuelle, pas referentielle — elle n'apporterait aucune integrite et couterait la propriete de lisibilite du dictionnaire. Une troisieme divergence, elle, est une erreur simple : la version concurrente reportait password_reset_tokens « le jour ou une route de reinitialisation sera specifiee », alors que docs/api.md publie deja POST /auth/mot-de-passe/oubli et /reinitialisation et que EF-1.5 les exige en L1.",
+      "consequences_acceptees": "Le risque residuel — une migration non qualifiee qui atterrit dans core — n'est pas laisse a la vigilance : un test Pest interroge pg_tables pour chacune des neuf tables retenues et exige exactement une ligne, dans public. Un standard qu'aucune commande ne verifie n'est pas un standard. Les sauvegardes doivent inclure public et non seulement les trois schemas de module : perdre public, c'est perdre les jetons, les roles et la table migrations elle-meme — a inscrire dans la procedure de sauvegarde d'ET-07 par ingenieur-devops. Enfin, la migration de Sanctum etant seulement PUBLIABLE et non chargee automatiquement (verifie dans le paquet installe : publishesMigrations, pas loadMigrationsFrom), elle est reecrite dans la plage 000600 avec le schema qualifie plutot que publiee telle quelle."
+    },
+    {
+      "id": "ADR-L1-03",
+      "objet": "Resolution du perimetre a chaque requete face a la contrainte CA-15",
+      "contexte": "Le Global Scope livre en L0 appelle filialesAutorisees() sur CHAQUE requete Eloquent de CHAQUE modele cloisonne. Pour un dirigeant groupe, cette methode lit core.perimetre_supervision. CA-15 exige que le retrait d'une filiale coupe l'acces des la requete suivante, sans reconnexion. ET-03 fixe par ailleurs un budget de 2 s par ecran pour 200 utilisateurs simultanes.",
+      "option_a": {
+        "nom": "Cache partage du perimetre (Redis), invalide a l'ecriture",
+        "avantages": [
+          "Zero requete SQL de perimetre en regime etabli, y compris entre deux requetes HTTP",
+          "Redis est deja dans la pile : aucune brique nouvelle",
+          "Une invalidation explicite a l'ecriture rendrait la coupure immediate dans le chemin nominal"
+        ],
+        "inconvenients": [
+          "La coupure ne serait immediate que si TOUS les chemins d'ecriture invalident : un correctif SQL, un import, un futur endpoint ecrit ailleurs laisseraient un acces ouvert jusqu'a l'expiration — c'est-a-dire un acces hors perimetre non detecte",
+          "Le defaut serait invisible : la requete reussit, elle ne leve rien, elle rend simplement des donnees qu'elle ne devrait plus rendre",
+          "Une panne ou une purge de Redis modifierait le comportement d'autorisation, ce qui fait d'un magasin volatil un maillon de la chaine d'autorisation",
+          "Interdit par la mission et contradictoire avec CA-15 des lors qu'une duree, meme courte, separe l'ecriture de l'invalidation"
+        ]
+      },
+      "option_b": {
+        "nom": "Memoisation par requete HTTP dans l'instance du modele utilisateur",
+        "avantages": [
+          "La coupure est immediate PAR CONSTRUCTION : aucune valeur ne survit a la requete qui l'a produite, il n'existe donc aucun instant ou une requete lit un perimetre perime",
+          "Une seule lecture SQL par requete HTTP, quel que soit le nombre de modeles interroges et la taille des pages : le N+1 est ecarte sans cache",
+          "Auth::user() rend la meme instance pendant toute la requete : le mecanisme n'exige aucune infrastructure, aucune cle, aucune invalidation",
+          "La lecture est servie par l'index UNIQUE (utilisateur_id, filiale_id), utilisateur_id en tete"
+        ],
+        "inconvenients": [
+          "Une requete SQL supplementaire par requete HTTP pour les roles multi-filiales — negligeable mais non nulle",
+          "Le mecanisme repose sur l'unicite de l'instance utilisateur dans la requete : un code qui reinstancierait Utilisateur::find($id) au lieu d'utiliser Auth::user() relirait la table, sans faute fonctionnelle mais en dupliquant la requete",
+          "En file d'attente ou en commande artisan, il n'y a pas de requete HTTP : la memoisation n'a alors pas de borne naturelle, et un worker de longue duree doit rafraichir explicitement"
+        ]
+      },
+      "decision": "Option B. Memoisation dans une propriete privee ?array de l'instance Utilisateur, renseignee au premier appel de filialesAutorisees() et morte avec la requete. AUCUN cache, d'aucune duree, sur le perimetre.",
+      "justification_besoin": "CA-15 est une exigence de securite formulee en delai : « des la requete suivante ». Toute strategie qui introduit une duree entre le retrait et la coupure la viole, et le fait silencieusement. La priorite securite passe avant performance (registre.json), et le cout evite par l'option A — une lecture indexee sur une table a volume faible — ne pese rien face a ET-03 : c'est une economie mesuree en microsecondes payee par un trou d'autorisation de duree inconnue.",
+      "consequences_acceptees": "Une requete SQL de plus par requete HTTP authentifiee pour les roles multi-filiales, assumee et bornee par seuils_qualite.requetes_max_resolution_perimetre = 1, verifiee par assertQueryCount a par_page=1 puis 100. Le test CA-15 (supprimer la ligne de perimetre, rejouer le meme jeton, attendre 403) devient le garde-fou permanent : il echouera au premier cache introduit, quelle que soit sa duree — c'est ce qui rend l'interdiction reelle plutot que declarative. En contexte console et en file d'attente, tout traitement long qui depend du perimetre doit reinstancier l'utilisateur a chaque unite de travail ; la regle est ecrite ici pour ne pas etre decouverte en L7. Enfin, l'exception reste le cache d'ACTIVATION DE MODULE (5 minutes, docs/architecture.md), qui porte sur un fait contractuel et non sur un perimetre : les deux ne doivent jamais etre confondus, et l'ecriture sur core.module_filiale invalide sa cle explicitement."
+    },
+    {
+      "id": "ADR-L1-04",
+      "objet": "Cloisonnement de core.utilisateur : Global Scope ou scope explicite",
+      "contexte": "Toute table metier porte filiale_id et recoit le trait AppartientAFiliale (CLAUDE.md, regle 2). Mais core.utilisateur.filiale_id est NULLABLE : les comptes groupe (admin_groupe, dirigeant_groupe) n'ont pas de filiale. Le premier cas limite de SPEC-L1 le dit explicitement : « le scope ne doit pas filtrer sur NULL ». Or GET /utilisateurs doit bien etre cloisonne : un dg_filiale ne voit que sa filiale, un responsable que son equipe.",
+      "option_a": {
+        "nom": "Appliquer AppartientAFiliale a Utilisateur, avec un traitement du NULL dans le scope",
+        "avantages": [
+          "Regle uniforme : tout modele metier porte le meme trait, aucune exception a retenir",
+          "Le cloisonnement est actif par defaut, y compris sur une requete ecrite distraitement",
+          "Un developpeur qui ajoute une requete n'a rien a savoir"
+        ],
+        "inconvenients": [
+          "Le scope s'appliquerait a la table qui PORTE l'authentification : toute lecture de l'utilisateur courant — y compris celle du garde Sanctum — passerait par un filtre qui depend de l'utilisateur courant, donc une boucle a amorcer",
+          "Un compte groupe (filiale_id NULL) serait invisible a lui-meme : whereIn('filiale_id', [...]) exclut NULL en SQL, un admin_groupe ne pourrait pas lister les autres comptes groupe",
+          "Tordre le scope pour y ajouter un orWhereNull revient a rendre TOUS les comptes groupe visibles de tous, ce qui n'est pas davantage la regle voulue",
+          "Le cloisonnement des utilisateurs n'est pas seulement par filiale : la matrice du CDC § 6 donne au responsable commercial son EQUIPE, pas sa filiale — un scope sur filiale_id ne sait pas l'exprimer"
+        ]
+      },
+      "option_b": {
+        "nom": "Pas de Global Scope sur Utilisateur ; un scope explicite Utilisateur::visiblesPar() et une Policy",
+        "avantages": [
+          "Exprime la vraie regle du CDC, qui n'est pas « la filiale » mais « selon le role : son equipe, sa filiale, ou tout »",
+          "Aucune boucle possible sur la table d'authentification",
+          "Les comptes groupe (filiale_id NULL) sont traites explicitement, pas par accident d'un operateur SQL",
+          "Le chemin de lecture des utilisateurs est unique et visible : un seul scope a auditer"
+        ],
+        "inconvenients": [
+          "Le cloisonnement n'est plus automatique : une requete Utilisateur::query() ecrite sans visiblesPar() ne filtre rien",
+          "Une exception de plus a la regle uniforme de CLAUDE.md, donc une chose a savoir",
+          "La protection repose sur un appel que le developpeur doit faire, non sur un defaut"
+        ]
+      },
+      "decision": "Option B. core.utilisateur n'utilise PAS AppartientAFiliale. Le filtrage passe par Utilisateur::visiblesPar(Utilisateur $u) — responsable_commercial : where equipe_id = son equipe ; dg_filiale : where filiale_id = sa filiale ; admin_groupe : tout ; commercial et dirigeant_groupe : aucun acces (403 avant meme la requete). La Policy porte le droit, le scope porte la liste.",
+      "justification_besoin": "ET-06 exige un controle par role, filiale ET perimetre. La matrice du CDC § 6 donne au responsable commercial « L (son equipe) » : un Global Scope sur filiale_id lui montrerait toute la filiale, c'est-a-dire davantage que son droit. L'option A ne peut donc pas tenir l'exigence, independamment du probleme du NULL. Le cas limite n.1 de SPEC-L1 acheve de la disqualifier.",
+      "consequences_acceptees": "Le risque assume est reel et nomme : une requete Eloquent sur Utilisateur ecrite sans visiblesPar() ne filtre rien. Il est couvert par trois filets, pas par la vigilance. (1) Tous les acces passent par Modules\\Core\\Services\\ServiceUtilisateur, seul endroit qui construit la requete — un controleur qui appelle Utilisateur::query() directement est un defaut de revue. (2) Un test de perimetre par role sur GET /utilisateurs, dont deux cas negatifs obligatoires : le responsable ne voit pas une autre equipe, le commercial recoit 403. (3) La Policy refuse avant la requete pour commercial et dirigeant_groupe, de sorte qu'aucune liste ne leur est jamais construite. La meme exception vaut pour core.perimetre_supervision (recursion), core.module_filiale, core.groupe, core.filiale et core.journal_audit : cinq exceptions, chacune motivee dans son entite, aucune autre n'est admise."
+    },
+    {
+      "id": "ADR-L1-05",
+      "objet": "Ou vit le verrouillage apres 5 echecs de connexion",
+      "contexte": "RGL1-04 et CA-11 exigent un verrouillage de 15 minutes apres 5 echecs. docs/schema-donnees.md ne decrit sur core.utilisateur ni compteur d'echecs, ni date de verrouillage, et RGL1-05 interdit toute colonne non documentee.",
+      "option_a": {
+        "nom": "Deux colonnes sur core.utilisateur (echecs_connexion, verrouille_jusqu_a)",
+        "avantages": [
+          "Le verrou est durable : il survit a un redemarrage de Redis et a une purge de cache",
+          "L'etat est inspectable en SQL par un administrateur, et exportable pour audit",
+          "Aucune dependance a une infrastructure tierce pour une regle de securite"
+        ],
+        "inconvenients": [
+          "Exige deux colonnes absentes de docs/schema-donnees.md : interdit par RGL1-05 sans arbitrage prealable",
+          "Un UPDATE sur core.utilisateur a CHAQUE tentative ratee : une attaque par pulverisation transforme la table d'identite en table d'ecriture chaude, verrous de ligne compris",
+          "Un compteur par compte ne voit pas l'attaque repartie sur des comptes differents",
+          "Impose une purge (remise a zero des verrous expires), donc une tache planifiee de plus"
+        ]
+      },
+      "option_b": {
+        "nom": "RateLimiter de Laravel sur Redis, deux limiteurs cumules",
+        "avantages": [
+          "Aucune colonne nouvelle : RGL1-05 est respectee sans arbitrage",
+          "Aucune ecriture en base sur le chemin d'echec : la table d'identite reste froide",
+          "Deux cles cumulables — par compte (5/15 min, l'exigence) et par adresse IP (60/15 min, contre la pulverisation) — ce que des colonnes ne savent pas faire",
+          "Expiration native : rien a purger",
+          "Le compteur s'incremente sur la chaine saisie, existante ou non : le 429 ne revele donc pas l'existence d'un compte"
+        ],
+        "inconvenients": [
+          "Un vidage de Redis efface les verrous en cours : une attaque en cours repartirait de zero",
+          "L'etat du verrou n'est pas inspectable en SQL, seulement dans Redis",
+          "Redis devient un maillon d'une regle de securite — degrade, pas rompu : son absence ouvre le nombre de tentatives, elle n'ouvre aucun compte"
+        ]
+      },
+      "decision": "Option B. RateLimiter sur Redis, limiteur de compte sha1(lower(email)) a 5 tentatives par 15 minutes, limiteur d'adresse a 60 par 15 minutes, reponse 429 avec Retry-After et code RGL1-04. Chaque echec ecrit une ligne echec_connexion dans journal_audit.",
+      "justification_besoin": "RGL1-05 est l'exigence qui tranche, et elle est categorique : aucune table ni colonne hors de docs/schema-donnees.md. L'option A exige un arbitrage MOA prealable pour une regle que l'option B tient entierement avec la pile existante. ET-05 demande « verrouillage apres echecs repetes » sans prescrire le support ; ET-04 (disponibilite) penalise au contraire une ecriture en base sur le chemin d'echec.",
+      "consequences_acceptees": "Dette nommee et datee : un vidage de Redis efface les verrous en cours. Le risque est borne — un attaquant devrait provoquer ce vidage au moment precis d'une attaque — et la trace, elle, ne se perd pas : chaque echec reste ecrit dans journal_audit, qui est en base. A revoir si une exigence de conformite imposait un verrou durable et inspectable en SQL ; ce serait alors une demande de colonnes a la MOA, pas une decision de developpeur. Consequence d'exploitation : Redis devient necessaire au fonctionnement nominal de l'authentification en production — a inscrire dans la supervision par ingenieur-devops."
+    },
+    {
+      "id": "ADR-L1-06",
+      "objet": "Factorisation des cinq referentiels de filiale",
+      "contexte": "origine_contact, fonction_decisionnelle, categorie_solution, motif_perte et type_activite partagent quatre colonnes (filiale_id, libelle, ordre, actif) et exactement les memes regles : cloisonnement par filiale, tri par ordre, desactivation sans suppression, memes droits (CDC § 6, ligne « Parametrage filiale »). type_activite porte en plus compte_rdv (RG-P12). docs/schema-donnees.md les decrit comme cinq tables distinctes.",
+      "option_a": {
+        "nom": "Une table unique core.referentiel avec une colonne de type, et une route generique /referentiels/{type}",
+        "avantages": [
+          "Une migration, un modele, une Policy, un controleur : le volume de code divise par cinq",
+          "Ajouter un sixieme referentiel ne couterait aucune migration",
+          "Une seule forme de reponse a documenter dans le contrat d'API"
+        ],
+        "inconvenients": [
+          "Contredit docs/schema-donnees.md, qui decrit cinq tables — donc interdit par RGL1-05 sans arbitrage",
+          "core.piste (L2) porte des FK vers origine_contact et motif_perte, et piste_categorie_solution vers categorie_solution : sur une table unique, ces FK ne pourraient plus garantir le TYPE de la valeur pointee ; rien n'empecherait un motif de perte dans la colonne origine, et la base ne dirait rien",
+          "compte_rdv obligerait soit a une colonne nullable inutilisee par quatre types sur cinq, soit a un fourre-tout jsonb : l'abstraction se casse sur la premiere table",
+          "Le segment {type} de l'URL devient une chaine fournie par le client qui designe un ensemble de donnees : un point de mapping a proteger, la ou cinq routes explicites n'en ont aucun",
+          "Une table unique melangerait cinq volumes et cinq usages sous un seul index"
+        ]
+      },
+      "option_b": {
+        "nom": "Cinq tables et cinq modeles, avec un socle commun factorise dans le comportement",
+        "avantages": [
+          "Conforme a docs/schema-donnees.md et aux FK que L2 posera : la base garantit le type de la valeur pointee",
+          "compte_rdv vit sur la seule table qui le porte",
+          "Cinq routes explicites, aucun mapping d'une chaine client vers une table",
+          "Le comportement identique est factorise la ou il ne peut pas mentir : une classe de base abstraite Referentiel (trait de cloisonnement, tri par ordre, interdiction de suppression), UNE ReferentielPolicy enregistree cinq fois, UN ServiceReferentiel parametre par la classe du modele, UNE Resource, un controleur abstrait dont les cinq controleurs concrets ne declarent que la classe du modele"
+        ],
+        "inconvenients": [
+          "Cinq migrations et cinq modeles la ou une abstraction en demanderait un : plus de fichiers",
+          "Ajouter un sixieme referentiel coutera une migration et quatre lignes de configuration",
+          "Le risque de derive existe : cinq controleurs peuvent diverger si quelqu'un modifie l'un sans les autres"
+        ]
+      },
+      "decision": "Option B. Cinq tables, cinq modeles heritant d'une classe abstraite Modules\\Core\\Models\\Referentiel ; une seule Policy, un seul Service, une seule Resource, un controleur abstrait et cinq controleurs concrets de trois lignes. On factorise le COMPORTEMENT, jamais l'IDENTITE.",
+      "justification_besoin": "Deux exigences tranchent. RGL1-05 d'abord : docs/schema-donnees.md decrit cinq tables, en faire une seule exige un arbitrage que rien ne motive. L'integrite referentielle ensuite : ET-06 et la qualite des donnees commerciales reposent sur des FK qui garantissent ce qu'elles pointent — une piste dont le motif de perte serait une origine de contact est une donnee fausse que la base aurait laissee passer, et elle ne se verrait qu'au moment du reporting. La regle de moindre complexite ne dit pas « moins de fichiers » : elle dit « le moins couteux a maintenir », et une abstraction qui se casse des la premiere exception (compte_rdv) coute plus cher qu'elle ne rapporte.",
+      "consequences_acceptees": "Le risque de derive entre les cinq controleurs est reel et n'est pas laisse a la vigilance : un jeu de tests parametre sur les cinq ressources verifie les memes invariants pour chacune — cloisonnement par filiale (CA-23), absence de route DELETE (CA-24), pagination, tri par ordre, unicite du libelle dans la filiale. Le test tourne cinq fois avec le meme code : une divergence se voit au premier passage. Ajouter un sixieme referentiel coutera une migration et son inscription dans ce jeu de tests — c'est le prix assume de l'integrite referentielle. Consequence de nommage imposee, les routes n'etant definies nulle part dans docs/api.md : /referentiels/origines-contact, /referentiels/fonctions-decisionnelles, /referentiels/categories-solution, /referentiels/motifs-perte, /referentiels/types-activite, au pluriel francais, alignees sur /filiales et /utilisateurs. Consequence sur spatie : la matrice du CDC etant entierement ROLE par role, aucune permission granulaire n'est attribuee en L1 — les tables permissions, model_has_permissions et role_has_permissions sont creees et restent vides, plutot que d'introduire une seconde source de verite d'autorisation que personne ne configure."
+    },
+    {
+      "id": "ADR-L1-07",
+      "objet": "Forme du contrat de verification RG-23 / EF-1.7 quand la reponse est inconnaissable",
+      "contexte": "RG-23 interdit de desactiver un utilisateur porteur de pistes actives ou titulaire de comptes. core.piste arrive en L2, suivi.affectation_compte en L3. CA-20 exige que le contrat soit appele des L1, qu'il ne puisse pas se prononcer, que cela soit EXPLICITE dans le code et couvert par un test. La consigne est double : ne pas autoriser silencieusement, ne pas bloquer tout.",
+      "option_a": {
+        "nom": "Un fournisseur booleen avec une valeur par defaut (false = « pas d'engagement »)",
+        "avantages": [
+          "Signature la plus simple : peutEtreDesactive(int $id): bool",
+          "Aucun type nullable a manipuler, aucune branche supplementaire dans l'appelant",
+          "La desactivation fonctionne en L1 sans code particulier"
+        ],
+        "inconvenients": [
+          "Le defaut false est un MENSONGE : il affirme « aucun engagement » alors que la verite est « je n'ai pas pu regarder ». C'est exactement l'autorisation silencieuse que la consigne interdit",
+          "Le jour ou L2 arrive, un oubli de liaison dans le conteneur laisse le defaut en place : RG-23 cesse d'etre verifiee sans qu'aucun test ni aucune alerte ne le signale",
+          "Impossible de distinguer 'zero piste' de 'je ne sais pas' : ces deux etats ont des consequences opposees",
+          "Rien a montrer au client : la reponse HTTP ne peut pas dire qu'une regle n'a pas tourne"
+        ]
+      },
+      "option_b": {
+        "nom": "Fournisseurs rendant ?int, plus un etat de verification nomme dans le resultat du service",
+        "avantages": [
+          "Le type porte la distinction : null = « je ne peux pas repondre », 0 = « j'ai compte, il n'y en a pas ». Confondre les deux devient une erreur que Larastan niveau 6 voit",
+          "Le nom des classes de repli (PortefeuillePistesIndisponible) dit l'etat du systeme a qui ouvre le conteneur",
+          "L'enum EtatVerification { Conforme, Bloquant, Indetermine } permet de dire la troisieme chose, que le booleen ne sait pas exprimer",
+          "La reponse HTTP porte un tableau d'avertissements et journal_audit conserve la trace : ni le client ni l'auditeur ne peuvent croire que la regle a tourne",
+          "Le jour ou L2 lie son implementation, aucune ligne de controleur ne change : seule la liaison du conteneur change"
+        ],
+        "inconvenients": [
+          "Trois etats a traiter au lieu de deux : chaque appelant doit decider quoi faire de Indetermine, et l'oublier redonne un comportement par defaut",
+          "Une reponse 200 portant un avertissement est plus riche a consommer qu'un simple succes : le client doit la lire",
+          "Plus de types et de classes pour une regle qui, en L1, ne refuse rien"
+        ]
+      },
+      "decision": "Option B. Deux interfaces dans Modules\\Core\\Contracts — FournisseurPortefeuillePistes (pistesActivesDe: ?int, transfererPistesActives: ?int, pour EF-1.7) et FournisseurComptesDetenus (comptesDetenusPar: ?int) — deux implementations de repli nommees Indisponible liees par defaut dans CoreServiceProvider, et un service rendant un objet readonly porteur d'un enum EtatVerification. En L1 la desactivation ABOUTIT, avec avertissement explicite dans la reponse et dans journal_audit.",
+      "justification_besoin": "CA-20 nomme l'exigence dans ses termes memes : le contrat doit etre appele, il ne peut pas se prononcer, et cela doit etre explicite dans le code ET couvert par un test. Un booleen par defaut ne peut satisfaire aucune de ces trois conditions a la fois. Le choix d'aboutir plutot que de bloquer se justifie par un fait, pas par une preference : en L1, la table piste n'existe pas, aucune desactivation ne peut donc violer RG-23 EN FAIT — bloquer rendrait US-12 et CA-20 irrealisables pour couvrir un risque nul. Ce modele est celui que docs/architecture.md a deja retenu pour FournisseurCouvertureDecisionnelle : « suivi absent → CouvertureIndisponible renvoie null ». On ne cree pas un second motif la ou un existe.",
+      "consequences_acceptees": "Cinq tests sont exigibles en L1, dont deux qui ne servent qu'a prouver le contrat avant que son implementation n'existe : avec un double rendant 3, le service rend Bloquant et l'API rend 409 code RG-23 ; avec un double rendant 0, la desactivation aboutit SANS avertissement. C'est ce second test qui distingue 0 de null, et il est obligatoire. Consequence pour L2 et L3 : l'implementation reelle se substitue par la liaison du conteneur, et la disparition des avertissements dans les tests de L1 sera le signal que la substitution a eu lieu. La methode transfererPistesActives (EF-1.7) est declaree mais n'est appelee par aucune route de L1 : c'est assume, la route de transfert appartient au lot qui detiendra les pistes."
+    },
+    {
+      "id": "ADR-L1-08",
+      "objet": "Invalidation des jetons d'un utilisateur desactive",
+      "contexte": "Cas limite de SPEC-L1 : un utilisateur desactive dont le jeton Sanctum est encore valide doit voir ce jeton cesser de fonctionner. Sanctum ne relit par defaut aucune propriete metier du porteur : un jeton valide reste valide jusqu'a son expiration.",
+      "option_a": {
+        "nom": "Supprimer les jetons dans le service de desactivation, et rien d'autre",
+        "avantages": [
+          "Une ligne de code, effet immediat, cout nul",
+          "Aucun controle supplementaire sur le chemin nominal de chaque requete",
+          "Comportement evident a lire dans le service"
+        ],
+        "inconvenients": [
+          "Ne couvre QUE la desactivation passee par ce service : un UPDATE en base, un correctif de donnees, un import ou un futur endpoint ecrit ailleurs laissent le jeton vivant",
+          "La protection depend de la discipline de tous les chemins d'ecriture presents et futurs",
+          "Le defaut serait silencieux : un compte desactive continuerait a travailler normalement"
+        ]
+      },
+      "option_b": {
+        "nom": "Purge des jetons PLUS controle de l'etat actif dans le garde Sanctum",
+        "avantages": [
+          "Le controle vit dans le garde : il couvre toute route authentifiee, presente et future, sans qu'aucun developpeur ait a y penser",
+          "Independant du chemin d'ecriture : un UPDATE direct en base est couvert aussi",
+          "Cout nul en requetes : le tokenable est deja charge par le garde pour authentifier",
+          "Sanctum::authenticateAccessTokensUsing est le point d'extension prevu par le paquet, pas un detournement"
+        ],
+        "inconvenients": [
+          "Un point d'extension global, donc un endroit ou une erreur se propage a toute l'API",
+          "Deux mecanismes a comprendre au lieu d'un",
+          "Le controle s'execute a chaque requete authentifiee, meme quand aucun compte n'est desactive"
+        ]
+      },
+      "decision": "Option B, les deux couches. Le service supprime les jetons a la desactivation ; Sanctum::authenticateAccessTokensUsing verifie tokenable.actif === true a chaque requete. Reponse 401, code EF-1.3. Expiration absolue des jetons fixee a 480 minutes dans config/sanctum.php.",
+      "justification_besoin": "ET-06 exige un controle d'acces cote serveur sur CHAQUE requete. Une protection qui ne s'applique qu'aux requetes passees par un chemin d'ecriture particulier ne satisfait pas « chaque requete » : elle satisfait « chaque requete a condition que ». La priorite securite tranche, et le cout mesure de l'option B est nul puisque le porteur du jeton est deja charge.",
+      "consequences_acceptees": "Toute l'API depend d'une fermeture enregistree dans CoreServiceProvider : elle est courte, elle est testee directement (unitairement sur la fermeture, fonctionnellement sur un jeton d'un compte desactive par service PUIS par UPDATE direct, pour prouver les deux couches separement). L'expiration absolue de 480 minutes impose au client de se reconnecter au moins une fois par journee ouvree : c'est voulu (ET-05, « expiration de session »), et la valeur est portee par SANCTUM_EXPIRATION pour etre ajustable sans redeploiement de code. La tache planifiee sanctum:prune-expired devient necessaire, faute de quoi personal_access_tokens croit indefiniment — a cabler par ingenieur-devops."
+    },
+    {
+      "id": "ADR-L1-09",
+      "objet": "Magasin des sessions : table public.sessions ou Redis",
+      "contexte": "MESURE : .env.example pose SESSION_DRIVER=database et config/session.php a 'database' pour defaut ; routes/web.php sert encore '/' via le groupe web, donc la session EST ouverte sur au moins une route. Aucune table sessions n'existe : la migration du squelette a ete retiree en L0. Redis est deja requis pour le cache et la file.",
+      "option_a": {
+        "nom": "Creer public.sessions",
+        "avantages": [
+          "Conforme a la configuration actuelle : aucun fichier de configuration ni .env a toucher",
+          "Les sessions survivent a un redemarrage de Redis",
+          "Inspectables en SQL"
+        ],
+        "inconvenients": [
+          "Une table de plus a creer, sauvegarder et purger pour un usage nul : l'API est sans etat, seule la page d'accueil heritee ouvre une session",
+          "Le balayage des sessions expirees (lottery) ecrit en base a intervalle aleatoire pendant les requetes utilisateur",
+          "Ajoute une table anglaise au pluriel a documenter, pour un besoin que la pile couvre deja"
+        ]
+      },
+      "option_b": {
+        "nom": "SESSION_DRIVER=redis, aucune table",
+        "avantages": [
+          "Zero table, zero migration, zero purge : l'expiration est native",
+          "Aucune dependance nouvelle — Redis est deja requis par le cache et la file",
+          "La session reste expiree COTE SERVEUR, ce qu'exige RGL1-04 : le TTL est porte par le magasin, pas par le client",
+          "Corrige au passage un piege de la meme famille que BUG-16 : un clone sans .env ne cherche plus une table inexistante"
+        ],
+        "inconvenients": [
+          "Les sessions web sont perdues au redemarrage de Redis — sans consequence ici, l'API ne s'en sert pas",
+          "Impose de modifier le defaut de config/session.php, fichier hors du perimetre du tech-lead : l'action est deleguee",
+          "Une inspection de session exige un client Redis, pas un SELECT"
+        ]
+      },
+      "decision": "Option B. SESSION_DRIVER=redis, defaut de config/session.php porte a 'redis', aucune table sessions creee. Memes corrections de defaut pour config/cache.php et config/queue.php, dont les defauts 'database' contredisent une pile qui n'a aucune table cache ni jobs.",
+      "justification_besoin": "La regle de moindre complexite tranche seule : entre deux options viables, celle qui ne cree ni table, ni migration, ni tache de purge gagne, a condition qu'elle tienne l'exigence. Elle la tient : RGL1-04 demande une session expiree cote serveur, et un TTL Redis est cote serveur. Aucune exigence nommee ne reclame la durabilite des sessions web.",
+      "consequences_acceptees": "Redis devient necessaire au fonctionnement des routes web, en plus du cache, de la file et du verrouillage de connexion (ADR-L1-05) : c'est desormais un composant de production a superviser, et cette concentration est assumee — elle est le prix de la simplicite de schema. phpunit.xml pose deja SESSION_DRIVER=array : les tests n'en dependent pas. Un test de configuration verifie que config('session.driver'), config('cache.default') et config('queue.default') ne valent jamais 'database' — sans quoi la premiere requete chercherait une table qui n'existe pas, et l'erreur serait attribuee a tout sauf a un defaut de configuration."
+    },
+    {
+      "id": "ADR-L1-10",
+      "objet": "Ou se fixe le pilote de hachage Argon2id",
+      "contexte": "ET-05 et RGL1-04 exigent Argon2id. MESURE sur ce poste : PASSWORD_ARGON2ID est defini, PHP 8.5.9 le supporte nativement. Le fichier config/hashing.php est ABSENT du depot ; le defaut du framework est env('HASH_DRIVER', 'bcrypt'). .env.example ne pose pas HASH_DRIVER et porte encore BCRYPT_ROUNDS=12.",
+      "option_a": {
+        "nom": "HASH_DRIVER=argon2id dans .env et .env.example",
+        "avantages": [
+          "Aucun fichier de configuration a creer",
+          "La valeur reste ajustable par environnement sans toucher au code",
+          "Coherent avec le reste de la configuration du projet"
+        ],
+        "inconvenients": [
+          ".env n'est pas committe : un clone neuf sans .env hache en bcrypt, silencieusement — exactement le scenario de BUG-16, transpose a la securite",
+          "Le respect de ET-05 dependrait d'un fichier absent du depot, donc inverifiable par revue",
+          "Un environnement mal prepare produirait des hachages bcrypt melanges aux Argon2id dans la meme table, sans erreur"
+        ]
+      },
+      "option_b": {
+        "nom": "Creer config/hashing.php committe, avec 'driver' => env('HASH_DRIVER', 'argon2id')",
+        "avantages": [
+          "Le DEFAUT du depot vaut argon2id : un clone sans .env respecte ET-05",
+          "La valeur reste surchargeable par environnement pour les cas justifies",
+          "La conformite se lit dans un fichier versionne, donc en revue de code",
+          "Permet de fixer aussi memory, time et threads de facon versionnee"
+        ],
+        "inconvenients": [
+          "Un fichier de configuration de plus a maintenir a chaque montee de Laravel",
+          "Un defaut fige dans le depot est moins visible qu'une variable d'environnement pour qui cherche dans .env",
+          "Argon2id est plus couteux en memoire que bcrypt : 64 Mio par hachage, a prendre en compte sur un serveur charge"
+        ]
+      },
+      "decision": "Option B. config/hashing.php committe, defaut argon2id, parametres Laravel conserves (memory 65536, time 4, threads 1). phpunit.xml conserve BCRYPT_ROUNDS=4, sans effet ici, et ne surcharge pas HASH_DRIVER : les tests hachent donc en Argon2id, comme la production.",
+      "justification_besoin": "ET-05 nomme le hachage comme une exigence Must. Une exigence de securite dont le respect depend d'un fichier non committe n'est pas une exigence tenue : c'est une intention. BUG-16 a deja montre ce que coute une configuration qui retombe silencieusement sur un defaut — la meme mecanique appliquee au hachage produirait des mots de passe bcrypt en production sans qu'aucune commande ne le signale.",
+      "consequences_acceptees": "Cout mesurable en tests : Argon2id a 64 Mio et 4 iterations est nettement plus lent que bcrypt a 4 tours ; toute fabrique creant des dizaines d'utilisateurs le paiera. La parade est de hacher UNE fois par suite et de reutiliser le hachage dans la fabrique (valeur statique memoisee), pas d'abaisser les parametres — abaisser les parametres en test ferait mesurer autre chose que la production. Si le budget ET-03 s'en trouvait menace sur la route de connexion, l'ajustement se ferait sur memory et time apres MESURE, et serait consigne comme une decision, pas subi. Le filet est un test qui assure que Hash::make() produit bien une chaine commencant par $argon2id$ : il porte sur le hachage produit, pas sur la valeur de configuration, qui pourrait etre juste pendant qu'un .env la contredit."
+    }
+  ],
+  "contraintes_perf": {
+    "_source": "Budgets derives des exigences techniques, non mesures dans ce lot.",
+    "budget_reponse_api_ms": 500,
+    "_budget_reponse_api_ms": "Part serveur d'ET-03 (ecran courant < 2 s). S'applique a toutes les routes de L1.",
+    "budget_connexion_ms": 1000,
+    "_budget_connexion_ms": "POST /auth/connexion inclut un hachage Argon2id (64 Mio, 4 iterations), qui coute typiquement 50 a 150 ms de CPU. Budget elargi en consequence, et assume : c'est le prix d'ET-05. NON MESURE sur la cible.",
+    "requetes_sql_par_requete_http": "Perimetre : exactement 1 (seuil verifie). Liste paginee : 12 au maximum (seuil L0 conserve).",
+    "volume_attendu": "200 utilisateurs simultanes (ET-03) · 10 filiales en consolidation groupe (ET-P03) · quelques centaines d'utilisateurs, quelques dizaines de lignes par referentiel et par filiale : toutes les tables de L1 sont a volume faible, sauf journal_audit, en croissance permanente.",
+    "journal_audit": "Seule table de L1 a volume eleve. Aucune purge (ET-P10 prime sur ET-08, ADR-L0-03) : sa croissance est monotone et assumee. Index partiel sur refus_perimetre pour que la lecture d'audit ne balaye pas la table. A surveiller des L2, ou l'observer d'audit ecrira sur chaque ecriture metier.",
+    "disponibilite_cible": "99,5 % en heures ouvrees (ET-04)"
+  },
+  "dette_assumee": [
+    {
+      "objet": "Verrous de connexion dans un magasin volatil (Redis)",
+      "raison": "ADR-L1-05 : les colonnes echecs_connexion et verrouille_jusqu_a n'existent pas dans docs/schema-donnees.md et RGL1-05 interdit de les inventer.",
+      "risque": "Un vidage de Redis efface les verrous en cours. La trace des echecs, elle, reste en base (journal_audit).",
+      "date": "2026-09-15",
+      "revoir_si": "Une exigence de conformite impose un verrou durable et inspectable en SQL — ce serait alors une demande de colonnes a la MOA, pas une decision de developpeur."
+    },
+    {
+      "objet": "CA-19 n'est verifie qu'a moitie en L1",
+      "raison": "Aucun modele commercial n'existe avant L2 : « admin groupe n'accede a aucune donnee commerciale » ne peut etre teste que sur une Policy temoin definie dans tests/, plus le volet positif (il accede bien a la structure).",
+      "risque": "Le volet reel de CA-19 n'est pas mesure sur une vraie ressource. Un test vide aurait donne l'illusion inverse.",
+      "date": "2026-09-15",
+      "revoir_si": "Lot L2, des que TiersPolicy et PistePolicy existent — le test devra y etre ecrit, il n'est pas optionnel."
+    },
+    {
+      "objet": "Aucune expiration de jeton par inactivite",
+      "raison": "Seule l'expiration absolue (480 min) est cablee. Une expiration glissante exigerait une ecriture a chaque requete et n'est demandee par aucune exigence nommee.",
+      "risque": "Un jeton vole reste exploitable jusqu'a 8 heures, meme sans usage legitime entre-temps.",
+      "date": "2026-09-15",
+      "revoir_si": "Une exigence de securite le demande explicitement, ou avant la mise en production (L8) si la revue de securite le pose."
+    },
+    {
+      "objet": "Redis devient un composant necessaire au fonctionnement nominal",
+      "raison": "Cumul des decisions ADR-L1-05 (verrouillage), ADR-L1-09 (sessions) et de l'existant (cache, file).",
+      "risque": "Une indisponibilite de Redis degrade l'authentification (verrous perdus, non contournes) et casse les routes web. Elle n'ouvre aucun acces : c'est une degradation, pas une faille.",
+      "date": "2026-09-15",
+      "revoir_si": "Definition de l'architecture de production (L8) — Redis doit y etre supervise et, si la disponibilite l'exige, redonde."
+    },
+    {
+      "objet": "Dette L0 LEVEE — seuils de complexite desormais verifies",
+      "raison": "ARCHI-L0 consignait que complexite, longueur de fonction et imbrication n'etaient verifies par aucune commande, faute de phpmd. CONSTAT : phpmd/phpmd ^2.15 est present dans composer.json (require-dev) et cable dans .github/workflows/integration.yml depuis L0.",
+      "risque": "Nul. Cette entree ne reste ici que pour clore explicitement la dette plutot que de la laisser trainer d'un contrat a l'autre.",
+      "date": "2026-09-15",
+      "revoir_si": "Sans objet — dette close."
+    }
+  ],
+  "ecarts_constates": [
+    {
+      "id": "EC-01",
+      "objet": "type_activite — colonne icone",
+      "constat": "EF-2.1 du CDC CRM demande « libelle, ICONE et statut actif/inactif ». docs/schema-donnees.md decrit type_activite avec filiale_id, libelle, ordre, compte_rdv, actif — aucune colonne icone.",
+      "action": "AUCUNE colonne creee (RGL1-05). L'ecart est signale ici pour arbitrage MOA. Cout de la correction ulterieure : une migration ALTER TABLE ADD COLUMN sur une table a volume faible — non bloquant, non urgent.",
+      "lot_concerne": "L2 (activites), au plus tard"
+    },
+    {
+      "id": "EC-02",
+      "objet": "docs/api.md ne publie aucune route pour l'activation des modules ni pour les cinq referentiels",
+      "constat": "US-14 (activer un module filiale par filiale) et US-17 (gerer les cinq referentiels) sont des user stories Must sans aucune route publiee. Sans route, elles ne sont realisables que par un seeder.",
+      "action": "API-L1.json publie GET et PUT /filiales/{id}/modules, et quatre operations par referentiel. docs/api.md n'est PAS modifie : la mission restreint mes ecritures documentaires a la seule section « Tables d'infrastructure » de docs/schema-donnees.md. La mise a jour de docs/api.md est a inscrire au suivi du lot.",
+      "lot_concerne": "L1 — le contrat d'API fait foi pour dev-backend, la documentation suivra"
+    },
+    {
+      "id": "EC-03",
+      "objet": "docs/securite-droits.md § 3 — pseudo-code match ($u->role)",
+      "constat": "core.utilisateur n'a pas de colonne role et n'en aura pas : les roles vivent dans les tables spatie. Le pseudo-code publie lirait un attribut inexistant, donc null, et match(null) tomberait sur default => false : toutes les Policies refuseraient tout. Defaut de la meme famille qu'ADR-L0-11, de signe oppose — il echoue en se fermant, il sera donc vu, mais apres avoir ete recopie cinq fois.",
+      "action": "Regle imposee dans conventions.correction_du_pseudo_code_des_policies : aucune Policy ne lit $u->role, toutes passent par RolesCumules::unAuMoins(). La correction de docs/securite-droits.md est a inscrire au suivi du lot ; je ne modifie pas ce fichier, hors de mon perimetre d'ecriture.",
+      "lot_concerne": "L1, avant l'ecriture de la premiere Policy"
+    },
+    {
+      "id": "EC-04",
+      "objet": "Le middleware module: annonce en L0 n'a pas ete livre",
+      "constat": "docs/lots.md place « middleware module: » dans le contenu de L0. app/Http ne contient que Controller.php : il n'existe pas.",
+      "action": "L1 le cree et le teste (filtres_cumules.filtre_1_module_actif). Aucune route de L1 ne le porte — core n'est pas activable — mais CA-18 l'exige et L5 ne doit pas avoir a l'inventer.",
+      "lot_concerne": "L1"
+    }
+  ],
+  "blocages": [],
+  "_blocages": "Aucun blocage. Les quatre points qui auraient pu en etre sont tous tranches ou tracés : le 2FA est reporte par decision MOA (reserve R-02) ; la table users n'a aucune migration a supprimer (constat mesure) ; les seuils de complexite sont verifiables, phpmd etant installe et cable ; la matrice des droits a ete extraite du CDC source (§ 6) plutot que deduite, ce qui a corrige deux suppositions fausses avant qu'elles n'atteignent le code — dg_filiale ne cree ni equipe ni utilisateur, et admin_groupe a bien C L M sur les referentiels. Un seul point appelle une vigilance du coordinateur, et il n'est pas technique : la collision de livrable decrite dans _collision_de_livrable.",
+  "livrables_attendus_de_dev_backend": {
+    "S4p_a_migrations_et_modeles": [
+      "13 migrations core dans l'ordre impose par conventions.ordre_des_migrations_L1 (cycle de cles etrangeres equipe/utilisateur)",
+      "Migrations d'infrastructure dans database/migrations/ racine, schema public qualifie : personal_access_tokens, password_reset_tokens, failed_jobs, les cinq tables spatie",
+      "Modules\\Core\\Models : Groupe, Filiale, Equipe, Utilisateur, PerimetreSupervision, ModuleFiliale, Referentiel (abstraite), OrigineContact, FonctionDecisionnelle, CategorieSolution, MotifPerte, TypeActivite, JournalAudit",
+      "Suppression de app/Models/User.php et database/factories/UserFactory.php",
+      "Fabriques dans database/factories/Core/"
+    ],
+    "S4p_b_services_policies_tests_de_service": [
+      "Services : Authentification, ServiceUtilisateur, DesactivationUtilisateur, GestionPerimetre, ActivationModule, ServiceReferentiel, JournalAudit",
+      "Contrats et replis : FournisseurPortefeuillePistes, FournisseurComptesDetenus, PortefeuillePistesIndisponible, ComptesDetenusIndisponibles",
+      "Policies : Groupe, Filiale, Equipe, Utilisateur, PerimetreSupervision, ModuleFiliale, Referentiel ; trait RolesCumules ; trait VerifiePerimetre",
+      "Middlewares : module:, contexte.filiale",
+      "TESTS DE SERVICE ECRITS AVANT LES CONTROLEURS (RGL1-06)"
+    ],
+    "S4p_c_requests_controleurs_resources_tests_fonctionnels": [
+      "FormRequests, controleurs et Resources conformes a API-L1.json, sans un endpoint de plus ni de moins",
+      "tests/Feature/Core/CloisonnementFilialeReelTest.php (BUG-10)",
+      "tests/Feature/Core/PlacementTablesInfrastructureTest.php (ADR-L1-02)",
+      "Controle de pre-vol dans tests/Pest.php (BUG-16)",
+      "Jeu de tests parametre sur les cinq referentiels (ADR-L1-06)"
+    ]
+  },
+  "_gel_arbitre_par_chef_de_projet": {
+    "date": "2026-09-15",
+    "statut": "CONTRAT GELE — FAIT AUTORITE. Ne pas rouvrir.",
+    "contexte": "Deux agents tech-lead ont ecrit ce fichier, par faute d orchestration du chef-de-projet (une iteration 3 dispatchee alors que l iteration 2 tournait encore, sur la foi d une notification d echec erronee). Voir PROP-L1-01 du registre.",
+    "version_retenue": "tech-lead iteration 2 — celle-ci.",
+    "criteres_mesurables_de_l_arbitrage": [
+      "CONFORME a valider-contrat ET a auditer-schema.mjs. La version concurrente ECHOUAIT auditer-schema (code 1, BLOQUANT sur core.role_has_permissions.attributs).",
+      "password_reset_tokens present. La version concurrente la reportait au motif que SPEC-L1 n expose aucune route de reinitialisation — or docs/api.md publie /auth/mot-de-passe/oubli et /auth/mot-de-passe/reinitialisation, et EF-1.5 est Must.",
+      "Argument central de la version concurrente factuellement faux : elle placait les tables spatie et Sanctum dans core au motif qu elles pointent sur core.utilisateur. Ces tables sont polymorphes et ne portent AUCUNE cle etrangere (morphs(tokenable), sans foreign())."
+    ],
+    "stabilite_verifiee": "Aucune ecriture constatee sur ce fichier pendant 20 secondes de surveillance. Les deux agents tech-lead ont termine.",
+    "consequence": "ADR-L1-02 fait foi : les 8 tables d infrastructure vivent dans public, leurs migrations en racine de database/migrations/, plage 000600-000699. sessions n est PAS creee (Redis)."
+  }
+}

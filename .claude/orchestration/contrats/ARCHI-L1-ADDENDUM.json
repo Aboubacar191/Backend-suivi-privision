@@ -1,0 +1,423 @@
+{
+  "id": "ARCHI-L1-ADDENDUM",
+  "cible": "L1-CORE-AUTH-PERIMETRES",
+  "date": "2026-09-16",
+  "auteur": "tech-lead",
+  "iteration": 1,
+  "amende": "ARCHI-L1 (GELE — non modifie)",
+
+  "_exigences_non_fonctionnelles_lues": "ET-06 (controle d'acces cote serveur sur CHAQUE requete : role + filiale + perimetre, y compris API et exports) ; ET-03 (ecran courant < 2 s pour 200 utilisateurs simultanes, d'ou le budget d'une seule lecture de perimetre par requete HTTP) ; ET-05 (authentification) ; RG-06 (« un dirigeant groupe consulte uniquement les filiales de son perimetre ») ; CA-19 de SPEC-L1 (« admin_groupe gere la structure et les acces, jamais le contenu commercial ») ; CA-22 (aucune ligne d'une filiale B ne sort pour un utilisateur de la filiale A, y compris via les listes, la recherche et les exports) ; cas limite n.7 de SPEC-L1 (deux roles cumules sur un meme compte, prevu par le CDC section 6) ; RGL1-03 (journalisation du refus de perimetre avec l'IP).",
+
+  "_ce_que_cette_decision_engage": "Elle fixe la REGLE DE COMPOSITION des trois filtres d'autorisation pour tout le projet : quel ensemble de filiales chaque filtre a le droit de consulter, et ce qu'une branche de role a le droit de lire. Toutes les Policies commerciales de L2 a L8 (tiers, contact, piste, activite, devis, evaluation, jeu_hypotheses) en decoulent, ainsi que le Global Scope de tout modele commercial. Elle engage aussi la fin de la duplication d'une regle de securite en deux exemplaires, et le mode d'echec du systeme lorsque le modele authentifie n'honore pas son contrat.",
+
+  "_portee": "Cet addendum NE ROUVRE PAS ARCHI-L1 et ne le modifie pas : il l'AMENDE sur trois points nommes, et fait autorite sur eux. Partout ailleurs, ARCHI-L1 reste le contrat de reference. Points amendes, avec leur emplacement exact dans le contrat gele : (1) filtres_cumules.filtre_2_perimetre.filialesAutorisees.cumul — « Union des ensembles de chaque role porte. admin_groupe absorbe les autres » : REMPLACE par ADR-L1-11 ; (2) filtres_cumules.filtre_2_perimetre.coexistence_admin_groupe.implementation_imposee : PRECISE par ADR-L1-11, son intention est conservee et sa mecanique rendue reellement tenable ; (3) filtres_cumules.filtre_3_role.forme — liste des Policies de L1 : PerimetreSupervisionPolicy en est RETIREE par ADR-L1-12 ; (4) ADR-L1-01, consequence « la coexistence redoutee est devenue IMPOSSIBLE plutot que seulement interdite » : REQUALIFIEE par ADR-L1-13 en impossibilite conventionnelle, donc insuffisante seule.",
+
+  "_ce_qui_n_est_pas_traite_ici": [
+    "BUG-L1-01, 02, 03, 05, 07, 08, 10 : hors mission, en cours de traitement ailleurs. En particulier BUG-L1-05 (ecarts de longueur API-L1 vs base) attend un arbitrage distinct : il n'est ni tranche ni prejuge par cet addendum.",
+    "BUG-L1-09 : ni Xdebug ni PCOV sur le poste — la porte de couverture reste VACANTE, ni tenue ni infirmee. Les seuils repris ci-dessous ne la declarent pas tenue.",
+    "Aucun code n'est ecrit par cet addendum : ni app/, ni database/, ni config/, ni tests/. Il dit ce que dev-backend doit implementer, pas comment un fichier est ecrit."
+  ],
+
+  "stack": {
+    "_inchangee": "Cet addendum n'ajoute AUCUNE dependance, AUCUNE table, AUCUNE colonne. Le defaut arbitre est une regle de composition, pas un manque d'outil : aucune brique nouvelle ne le resoudrait, et une brique ajoutee serait une brique a auditer, a mettre a jour et a retirer un jour.",
+    "langage": "PHP 8.5.9 sur le poste (contrainte composer.json ^8.3) — repris d'ARCHI-L1",
+    "framework": "laravel/framework 13.31.0 (contrainte ^13.17)",
+    "bdd": "PostgreSQL 16, schemas core, suivi, pilotage + public pour l'infrastructure",
+    "auth_api": "laravel/sanctum ^4.0, garde 'sanctum'",
+    "droits": "spatie/laravel-permission ^6.0 — ROLES SEULS, aucune permission granulaire",
+    "tests": "pestphp/pest ^4.7.8",
+    "analyse_statique": "larastan/larastan ^3.12, niveau 6",
+    "style": "laravel/pint 1.32.1",
+    "complexite": "phpmd/phpmd ^2.15, cable en CI",
+    "_element_de_pile_reellement_utilise_par_cet_addendum": "Larastan niveau 6 : l'ajout de perimetreCommercial() et superviseFiliale() au contrat Modules\\Core\\Contracts\\ExposeFilialesAutorisees transforme toute omission d'implementation en erreur d'analyse statique, donc en porte de CI, et non en defaut decouvert a l'execution."
+  },
+
+  "standards": {
+    "_prolonge": "Les standards d'ARCHI-L0 et d'ARCHI-L1 restent en vigueur (REST, OpenAPI 3.1, pagination 25/100, enveloppe d'erreur { message, code }, montants entiers FCFA, snake_case, ISO 8601 UTC). Ce qui suit les complete sur l'autorisation, et fait autorite sur eux en cas de contradiction.",
+
+    "regle_de_composition_des_filtres": {
+      "enonce": "Les trois filtres (module actif -> perimetre -> role) se cumulent en ET, et AUCUN n'accorde jamais : chacun ne peut que retrancher. Cette formulation d'ARCHI-L1 est conservee — elle est juste, et elle est INSUFFISANTE. Elle decrit la composition ENTRE les filtres et reste muette sur la composition A L'INTERIEUR du filtre 3, ou les roles s'unissent en OU. C'est dans ce OU que le defaut mesure en CA-19 s'est loge.",
+      "invariant_ajoute": "INVARIANT DE NON-CONTAMINATION. Une branche de role ne consulte QUE des ensembles derives de CE role. Un ensemble deja uni entre plusieurs roles ne peut jamais etre lu depuis une branche de role : l'y lire fait entrer dans la branche d'un role le pouvoir d'un autre role du meme compte. C'est exactement ce que fait aujourd'hui la branche 'dirigeant_groupe' qui lit filialesAutorisees().",
+      "corollaire_des_deux_ensembles": "Il n'existe donc pas UN perimetre, mais DEUX ensembles de filiales, de natures differentes et non interchangeables. Ils sont nommes, et leur nom dit lequel on lit.",
+      "ensemble_1_structure": "filialesAutorisees() — perimetre de STRUCTURE ET DE CONTEXTE. Repond a « quelles filiales cet utilisateur peut-il manipuler en tant qu'objets d'administration et de parametrage ». Union de tous les roles portes, admin_groupe y versant toutes les filiales. Sert : le middleware contexte.filiale (resolution de X-Filiale-Id), le Global Scope des modeles de NATURE STRUCTURE, les Policies de structure (groupe, filiale, equipe, utilisateur, module_filiale, les cinq referentiels). INCHANGE par rapport a L1 livre.",
+      "ensemble_2_commercial": "perimetreCommercial() — perimetre de CONTENU COMMERCIAL. Repond a « sur quelles filiales cet utilisateur detient-il un droit portant sur du contenu commercial ». Union des CONTRIBUTIONS des seuls roles porteurs d'un tel droit : commercial / responsable_commercial / dg_filiale versent [utilisateur.filiale_id] ; dirigeant_groupe verse le contenu de core.perimetre_supervision ; admin_groupe verse l'ENSEMBLE VIDE. Sert : le Global Scope des modeles de NATURE COMMERCIALE (L2 et au-dela). N'EXISTE PAS encore : a creer.",
+      "ensemble_source_supervision": "perimetreDeSupervision() — lecture nue de core.perimetre_supervision pour cet utilisateur, sans aucune union. N'est jamais lu par un scope : il alimente perimetreCommercial() et la branche 'dirigeant_groupe' des Policies, via superviseFiliale(int $filialeId): bool. C'est la seule lecture SQL de perimetre du systeme, et elle reste memoisee une fois par requete HTTP (ADR-L1-03, inchange).",
+      "pourquoi_l_ensemble_vide_et_pas_une_interdiction": "Verser l'ensemble VIDE traduit exactement ce que dit la matrice du CDC section 6 : le tiret d'admin_groupe sur tiers, piste, activite et devis est une ABSENCE D'OCTROI, pas une INTERDICTION. Un ensemble vide est l'element neutre de l'union : il n'apporte rien et ne retire rien a ce qu'un autre role du meme compte apporte. Un 'if hasRole(admin_groupe) return false' serait au contraire un element ABSORBANT : il retirerait ce qu'un autre role a apporte, et casserait le cumul admin_groupe + dirigeant_groupe prevu par le CDC. La difference entre les deux n'est pas stylistique, elle est algebrique, et elle se mesure par un test (voir conventions.strategie_tests.test_discriminant).",
+      "ce_qui_reste_interdit": [
+        "Lire filialesAutorisees() depuis une Policy commerciale, sous quelque forme que ce soit, directement ou via un helper.",
+        "Lire un ensemble uni depuis une branche de role, quelle que soit la Policy.",
+        "Ecrire 'if hasRole(admin_groupe) return false' en tete d'une methode de Policy : transformation d'une absence en interdiction, casse le cumul (ARCHI-L1 conventions.roles_cumules, confirme ici).",
+        "Deduire un droit commercial de l'appartenance au contexte : le filtre 2 dit quelles lignes EXISTENT dans la requete, jamais qu'on a le droit dessus.",
+        "Mettre en cache l'un des trois ensembles, quelle que soit la duree (ADR-L1-03, CA-15). La memoisation par instance reste le seul mecanisme autorise.",
+        "withoutGlobalScope hors commande systeme, et alors commente et justifie (inchange)."
+      ]
+    },
+
+    "nature_de_cloisonnement_d_un_modele": {
+      "regle": "Tout modele portant le trait Modules\\Core\\Models\\Concerns\\AppartientAFiliale DECLARE sa nature : Modules\\Core\\Enums\\NatureCloisonnement::Structure ou ::Commerciale. Le Global Scope lit cette declaration pour choisir l'ensemble a appliquer. Ce n'est pas une option de configuration : c'est une propriete du modele, au meme titre que son schema.",
+      "defaut": "Commerciale — l'ensemble le PLUS ETROIT. Un modele dont l'auteur oublie de declarer sa nature est cloisonne trop fort, jamais trop faiblement : il echoue en se fermant, bruyamment (des lignes attendues manquent, les tests du lot tombent), jamais en ouvrant.",
+      "declaration_explicite_obligatoire": "Le defaut est un filet, pas une dispense : chaque modele declare sa nature dans SA PROPRE classe. Verifie par reflexion (voir conventions.strategie_tests).",
+      "natures_en_L1": "core.equipe et les cinq referentiels (origine_contact, fonction_decisionnelle, categorie_solution, motif_perte, type_activite) sont de nature STRUCTURE : la matrice du CDC donne a admin_groupe C L M A sur les equipes et C L M sur le parametrage de filiale — ce n'est pas du contenu commercial. Aucun modele de nature COMMERCIALE n'existe en L1 : le premier arrivera en L2 (tiers, contact, piste, activite, devis).",
+      "natures_annoncees_pour_L2_et_au_dela": "tiers, contact, piste, activite, devis, affectation_piste, portefeuille, evaluation, jeu_hypotheses, ligne_offre, prevision : COMMERCIALE. La liste sera completee lot par lot ; la regle, elle, ne se renegocie pas."
+    },
+
+    "forme_imposee_des_policies_commerciales": {
+      "squelette": "RolesCumules::unAuMoins($u, fn (string $role): bool => match ($role) { 'commercial' => <predicat portant sur $u->id et l'objet>, 'responsable_commercial' => <predicat portant sur $u->equipe_id>, 'dg_filiale' => $u->filiale_id !== null && $u->filiale_id === $objet->filiale_id, 'dirigeant_groupe' => $u->superviseFiliale($objet->filiale_id), 'admin_groupe' => false, default => false, });",
+      "lecture": "La branche 'admin_groupe' => false est une BRANCHE DU MATCH, evaluee seulement si le compte porte ce role et seulement pour ce role : elle ne court-circuite rien. unAuMoins() continue d'interroger les autres roles portes et rend true des que l'un accorde. Un return anticipe, lui, aurait ferme la methode avant d'interroger 'dirigeant_groupe'.",
+      "interdiction_nommee": "Aucune de ces branches n'appelle filialesAutorisees(). La branche 'dirigeant_groupe' appelle superviseFiliale(), qui ne lit que core.perimetre_supervision.",
+      "dirigeant_en_lecture_seule": "RG-06 et RG-P01 : dirigeant_groupe est en LECTURE SEULE sur le contenu commercial (seule exception documentee : commentaire_supervision). Les methodes d'ecriture des Policies commerciales n'ont donc PAS de branche 'dirigeant_groupe'. Non tranche ici et a trancher en L3 : le regime exact de commentaire_supervision."
+    },
+
+    "journalisation_du_refus_de_perimetre": "Inchangee dans son principe (ARCHI-L1 filtre_2_perimetre.journalisation_du_refus, RGL1-03, CA-14) : une Policy qui refuse pour cause de perimetre ne journalise jamais a la main, elle passe par Modules\\Core\\Policies\\Concerns\\VerifiePerimetre. Cet addendum y AJOUTE deux points d'entree nommes (voir ADR-L1-11, implementation, point 7) sans renommer l'existant — dev-backend travaille en parallele sur ce fichier au titre de BUG-L1-01, et un renommage entrerait en collision avec sa correction. Les nouveaux points d'entree heritent de la coherence objet_type / objet_id corrigee par BUG-L1-01 : ils ne doivent pas reintroduire un objet_id null sous un objet_type non null.",
+
+    "mode_d_echec_impose": "TOUT refus echoue en se FERMANT et se DIT. Un ensemble de filiales vide produit whereIn(colonne, []) — zero ligne — et jamais l'absence de filtre. Un modele authentifie qui n'honore pas Modules\\Core\\Contracts\\ExposeFilialesAutorisees produit un refus explicite, journalise en critical, et zero ligne (ADR-L1-13). Aucun chemin d'autorisation ne rend un ensemble large par defaut, en aucune circonstance."
+  },
+
+  "seuils_qualite": {
+    "_repris_d_ARCHI_L1": "Les seuils d'ARCHI-L1 restent en vigueur a l'identique. Ils sont recopies ici parce qu'un contrat doit se lire seul, pas parce qu'ils changent.",
+    "couverture_couche_metier": 85,
+    "_perimetre_couche_metier": "app/Modules/*/Services et app/Modules/*/Policies. PORTE VACANTE, non mesurable : ni Xdebug ni PCOV sur le poste (BUG-L1-09, mesure de l'audit). Elle n'est ni tenue ni infirmee, et ne doit pas etre declaree tenue.",
+    "couverture_globale_plancher": 60,
+    "complexite_cyclomatique_max": 10,
+    "longueur_fonction_max": 50,
+    "profondeur_imbrication_max": 3,
+    "niveau_analyse_statique": 6,
+    "style_bloquant": true,
+    "requetes_max_ecran_liste": 12,
+    "requetes_max_resolution_perimetre": 1,
+    "_requetes_max_resolution_perimetre": "INCHANGE ET NON NEGOCIABLE malgre le passage de un a trois ensembles : core.perimetre_supervision est lue AU PLUS UNE FOIS par requete HTTP. perimetreCommercial() ne relit rien — il consomme la memoisation de perimetreDeSupervision(). Verifie par assertQueryCount a par_page=1 puis 100, sur une liste de nature Structure et, des L2, sur une liste de nature Commerciale.",
+    "policies_commerciales_couvertes_par_un_test_de_cumul": 100,
+    "_policies_commerciales_couvertes_par_un_test_de_cumul": "NOUVEAU SEUIL, exprime en pourcentage de classes et verifiable SANS pilote de couverture — c'est ce qui le rend utilisable des maintenant, contrairement a la porte des 85 %. Chaque Policy commerciale (L2+) porte au moins un test du cas de cumul admin_groupe + dirigeant_groupe a perimetre partiel, et au moins un test d'admin_groupe seul. Zero exception. Le test d'architecture qui compte les classes et les cas est decrit dans conventions.strategie_tests ; une Policy commerciale sans ces deux cas fait echouer la suite.",
+    "occurrences_de_filialesAutorisees_dans_les_policies": 0,
+    "_occurrences_de_filialesAutorisees_dans_les_policies": "NOUVEAU SEUIL, chiffre et verifiable par une commande : `grep -rn \"filialesAutorisees(\" app/Modules/*/Policies/` doit rendre AUCUNE ligne, sur tous les modules et tous les lots. Un standard qu'aucune commande ne verifie n'est pas un standard.",
+    "vulnerabilites_tolerees": {
+      "critique": 0,
+      "haute": 0,
+      "moyenne": "a arbitrer, consignee dans dette_assumee avec sa date",
+      "_commande": "composer audit --abandoned=report + node ~/.claude/equipe/outils/scanner-secrets.mjs ."
+    },
+    "_commandes_de_verification": [
+      "./vendor/bin/pint --test",
+      "./vendor/bin/phpstan analyse --level=6",
+      "./vendor/bin/phpmd app text phpmd.xml",
+      "php artisan test",
+      "grep -rn \"filialesAutorisees(\" app/Modules/*/Policies/   (attendu : aucune ligne)",
+      "composer audit --abandoned=report"
+    ]
+  },
+
+  "_note_audit_schema": "node ~/.claude/equipe/outils/auditer-schema.mjs sur ce fichier sort en code 0 : 0 bloquante, 3 avertissements. Les trois avertissements sont « aucune entite du modele ne correspond a core.filiale / core.equipe » : ces entites sont declarees dans ARCHI-L1, que cet addendum ne recopie PAS pour ne pas creer deux descriptions concurrentes d'une meme table. Le modele complet reste celui d'ARCHI-L1 ; les deux entites reprises ci-dessous le sont parce que cet addendum change la semantique de leur lecture, jamais leur structure. Aucune migration, aucune colonne, aucun index n'est cree par cet addendum.",
+
+  "modele_donnees": [
+    {
+      "entite": "core.perimetre_supervision",
+      "_statut": "EXISTE — livree en L1. AUCUNE modification : ni colonne, ni index, ni contrainte. Recitee ici parce que cet addendum change la SEMANTIQUE de sa lecture, pas sa structure.",
+      "_ce_que_l_addendum_change": "Cette table cesse d'etre une simple source parmi d'autres de filialesAutorisees() : elle devient la source UNIQUE et EXCLUSIVE du droit commercial d'un dirigeant groupe, lue par perimetreDeSupervision() et par superviseFiliale(). Aucun autre role n'y contribue et elle ne contribue a aucun autre droit.",
+      "volume_attendu": "faible",
+      "attributs": [
+        "id",
+        "attribue_at"
+      ],
+      "cles_etrangeres": [
+        {
+          "colonne": "utilisateur_id",
+          "reference": "core.utilisateur"
+        },
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        },
+        {
+          "colonne": "attribue_par",
+          "reference": "core.utilisateur"
+        }
+      ],
+      "index": [
+        "utilisateur_id",
+        "filiale_id",
+        "attribue_par"
+      ],
+      "unicite": [],
+      "contraintes": [
+        "UNIQUE (utilisateur_id, filiale_id) — utilisateur_id en tete : l'index unique sert la lecture du perimetre, requete la plus chaude du projet (une par requete HTTP authentifiee). Cet addendum ne change pas ce cout : les trois ensembles derivent d'UNE lecture.",
+        "Le trait AppartientAFiliale ne s'y applique pas (recursion : filialesAutorisees() lit cette table). Sa nature de cloisonnement est donc SANS OBJET, et le test de declaration explicite ne s'y applique pas.",
+        "Un perimetre VIDE reste un etat legitime : le dirigeant ne voit rien, il ne voit pas tout (cas limite n.2 de SPEC-L1). Avec perimetreCommercial(), un dirigeant a perimetre vide obtient l'ensemble vide, donc zero ligne commerciale — et non l'absence de filtre.",
+        "SUPPRESSION PHYSIQUE AUTORISEE ET VOULUE (PUT /utilisateurs/{id}/perimetre remplace l'ensemble) : c'est ce qui rend CA-15 vrai. Inchange."
+      ]
+    },
+    {
+      "entite": "core.utilisateur",
+      "_statut": "EXISTE — livree en L1. AUCUNE colonne ajoutee, AUCUNE migration. Le perimetre commercial est DERIVE a la lecture, jamais denormalise : une colonne qui recopierait un perimetre serait fausse des la premiere modification et violerait ADR-L1-03 comme un cache le ferait.",
+      "_ce_que_l_addendum_change": "Le MODELE Eloquent gagne trois accesseurs derives (perimetreDeSupervision, perimetreCommercial, superviseFiliale) et une memoisation par ensemble. La TABLE ne change pas.",
+      "volume_attendu": "faible",
+      "attributs": [
+        "id",
+        "nom",
+        "prenom",
+        "email",
+        "telephone",
+        "fonction",
+        "password",
+        "deux_facteurs",
+        "taux_remise_max",
+        "actif",
+        "derniere_connexion_at",
+        "created_at",
+        "updated_at"
+      ],
+      "cles_etrangeres": [
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        },
+        {
+          "colonne": "equipe_id",
+          "reference": "core.equipe"
+        }
+      ],
+      "index": [
+        "filiale_id",
+        "equipe_id",
+        "actif"
+      ],
+      "unicite": [
+        "email"
+      ],
+      "contraintes": [
+        "filiale_id NULLABLE — compte groupe (admin_groupe, dirigeant_groupe), cas limite n.1 de SPEC-L1. Aucun ensemble de filiales n'est jamais construit a partir de cette colonne pour un compte groupe : les ensembles sont construits a partir des ROLES portes. Inchange.",
+        "N'utilise PAS le trait AppartientAFiliale (ADR-L1-04, inchange) : sa nature de cloisonnement est SANS OBJET. Le filtrage des listes d'utilisateurs reste porte par Utilisateur::visiblesPar() et UtilisateurPolicy.",
+        "AUCUNE colonne role : les roles vivent dans les tables spatie de public. Aucune Policy ne lit $u->role (EC-03, defaut connu du pseudo-code de docs/securite-droits.md). Inchange et rappele parce que la forme imposee des Policies commerciales ci-dessus en depend."
+      ]
+    }
+  ],
+
+  "conventions": {
+    "_prolonge": "Les conventions d'ARCHI-L0 et d'ARCHI-L1 restent en vigueur (espaces de noms Modules\\..., logique dans les Services, tracabilite des regles en commentaire, ordre de realisation, francais au singulier).",
+
+    "nommage_des_ensembles": "Un ensemble de filiales porte un nom qui dit CE QU'IL AUTORISE, jamais un nom generique. filialesAutorisees (structure et contexte), perimetreDeSupervision (source nue), perimetreCommercial (contenu commercial). Le nom « perimetre » tout court est banni du code : il a deja designe deux choses differentes, c'est ainsi que le defaut de CA-19 est passe.",
+
+    "tracabilite": "Toute methode qui implemente une regle cite son identifiant en commentaire : RG-06, CA-19, ADR-L1-11. Le lecteur de L4 doit pouvoir remonter de la ligne a la decision.",
+
+    "strategie_tests": {
+      "test_discriminant": "LE test qui distingue une branche de match d'un return anticipe, obligatoire par Policy commerciale : compte cumulant admin_groupe ET dirigeant_groupe, perimetre_supervision = [filiale A] seule, un objet commercial en filiale A et un en filiale B. Attendu : true sur A, FALSE sur B. Complete par son miroir : un compte admin_groupe SEUL doit obtenir false sur A comme sur B. Le premier cas echoue si l'on ecrit un return anticipe ; le second echoue si l'on oublie l'ensemble vide. Les deux ensemble verrouillent la regle. Aujourd'hui, mesure de l'audit : le premier cas rend true sur B.",
+      "test_de_liste": "Le test unitaire de Policy ne suffit pas et ne l'a pas prouve : c'est au niveau HTTP que la fuite s'est vue (CA-19bis, total=7 au lieu de 2). Toute liste de nature Commerciale porte un test HTTP avec le compte cumule, asserant que les elements rendus proviennent de la seule filiale A, total compris.",
+      "test_d_architecture_1": "Aucune occurrence de filialesAutorisees( dans app/Modules/*/Policies/. Ecrit comme test Pest (parcours des fichiers), pour qu'il tourne dans php artisan test et pas seulement dans un grep de revue.",
+      "test_d_architecture_2": "Tout modele utilisant AppartientAFiliale declare natureCloisonnement() dans SA PROPRE classe — verifie par reflexion : (new ReflectionMethod($modele, 'natureCloisonnement'))->getDeclaringClass()->getName() === $modele. Le defaut du trait ne dispense pas de la declaration ; il protege seulement celui qui l'oublie.",
+      "test_d_architecture_3": "Toute Policy enregistree par Gate::policy() est ATTEINTE par au moins un authorize() au travers d'une route reelle. Implementation imposee : la sonde par substitution qu'a ecrite l'ingenieur-qa (remplacer la Policy par une doublure qui refuse tout et compte ses appels, rejouer une route representative du modele, exiger au moins un appel recu), generalisee a toutes les Policies enregistrees, avec une table modele -> route representative maintenue dans le test. Sans ce filet, le prochain doublon passera exactement comme PerimetreSupervisionPolicy est passee.",
+      "test_de_narrowing": "X-Filiale-Id = A pour un compte cumule dont le perimetre de supervision vaut [A, B] : APRES le retrecissement du contexte, les TROIS ensembles valent [A] ou un sous-ensemble de [A]. Un ensemble qui resterait large apres le retrecissement serait une fuite d'exactement la meme famille que celle arbitree ici.",
+      "test_du_modele_non_conforme": "Le modele authentifie ne portant pas ExposeFilialesAutorisees : zero ligne rendue sur une table peuplee, exception dediee levee, ligne de log critical presente. La mesure de l'audit (POINT-E.txt) sert de reference : 0 ligne sur 7 presentes en base.",
+      "_rappel": "Les doublures Mockery ne prouvent pas le cloisonnement (ARCHI-L1 strategie_tests) : ces tests s'ecrivent contre PostgreSQL reel, port 5433, comme l'audit l'a fait."
+    },
+
+    "ordre_de_realisation_impose": "1. Enum NatureCloisonnement. 2. Contrat ExposeFilialesAutorisees etendu. 3. Accesseurs du modele Utilisateur + memoisation par ensemble + retrecissement par intersection. 4. Trait AppartientAFiliale (natureCloisonnement par defaut) puis declaration explicite sur les six modeles de L1. 5. Global Scope FiltragePerimetreFiliale (choix de l'ensemble + garde ADR-L1-13). 6. Suppression de PerimetreSupervisionPolicy et de son enregistrement. 7. Tests, dans l'ordre ci-dessus. Les points 1 a 3 sont additifs et n'entrent en collision avec aucune des corrections en cours (BUG-L1-01, 02, 03) ; le point 4 touche six modeles et doit etre fait d'un bloc, sans quoi la suite echoue bruyamment — ce qui est le comportement voulu, mais une fois, pas trois."
+  },
+
+  "adr": [
+    {
+      "id": "ADR-L1-11",
+      "objet": "Ordre et composition des filtres en cas de cumul de roles : un seul perimetre ou deux ensembles nommes",
+      "contexte": "MESURE, audit QA du 16/09/2026, storage/app/qa-l1/CA-19.txt et CA-19bis.txt, PostgreSQL reel port 5433. Un compte cumulant admin_groupe et dirigeant_groupe, avec perimetre_supervision = [filiale A] SEULE, obtient filialesAutorisees() = [12, 13] — toutes les filiales du groupe. Sur une Policy temoin commerciale : true sur la filiale A (attendu) ET true sur la filiale B (non attendu). De bout en bout au niveau HTTP, sur la liste des referentiels (seul modele cloisonne existant en L1, de structure mais soumis au meme mecanisme) : filiale A porte 2 elements, filiale B en porte 5, le compte cumule obtient total=7 et des elements des deux filiales.\n\nLA CAUSE N'EST PAS UNE ERREUR D'IMPLEMENTATION : ARCHI-L1, que j'ai ecrit, pose explicitement « Union des ensembles de chaque role porte. admin_groupe absorbe les autres ». dev-backend a implemente le contrat a la lettre (Utilisateur::filialesAutorisees(), lignes 163-176). Le defaut est dans ma decision, et le corriger exige de la reprendre, pas de rustiner le modele.\n\nCE QUE MA FORMULATION D'ORIGINE A MANQUE. J'avais ecrit : « les trois filtres ne s'additionnent pas, ils se cumulent en ET, et aucun n'accorde jamais ». C'est vrai, et c'est insuffisant : cela decrit la composition ENTRE les filtres et ne dit rien de la composition A L'INTERIEUR du filtre 3, ou les roles s'unissent en OU (conventions.roles_cumules, exige par le CDC section 6). Le ET entre filtres est respecte par le code livre ; c'est dans le OU entre roles que la fuite se produit, parce qu'une branche de role y consulte un ensemble deja uni entre tous les roles. La formulation manquait l'invariant de non-contamination : une branche de role ne lit que des ensembles derives de ce role.\n\nJ'avais par ailleurs identifie moi-meme, dans ARCHI-L1 coexistence_admin_groupe.implementation_imposee, que le 'if hasRole(admin_groupe) return false' etait interdit parce qu'il casse le cumul. Cette interdiction reste. Elle etait juste et elle ne suffisait pas : elle disait ce qu'il ne fallait pas ecrire, sans donner de quoi ecrire a la place.",
+      "option_a": {
+        "nom": "Interdire le cumul admin_groupe + dirigeant_groupe (contrainte d'unicite sur les roles cumulables)",
+        "avantages": [
+          "Correctif d'une ligne de validation : aucune Policy, aucun scope, aucun modele a toucher",
+          "Le probleme disparait par construction : il n'existe plus de compte a deux ensembles a composer",
+          "Aucun risque de regression sur le code livre de L1, qui est par ailleurs mesure conforme sur douze criteres sur quatorze"
+        ],
+        "inconvenients": [
+          "CONTREDIT LE CDC section 6, qui prevoit explicitement ce cumul, et le cas limite n.7 de SPEC-L1 qui le nomme. Ce n'est pas une simplification technique : c'est une decision metier prise par un architecte, donc hors de son ressort",
+          "Ne resout QUE ce cumul-la. Le meme defaut se reproduira au premier autre cumul (dg_filiale + dirigeant_groupe sur une filiale hors perimetre, responsable_commercial + dirigeant_groupe...), et rien dans le code ne l'annoncera",
+          "Reporte le probleme sur l'exploitation : le client qui a besoin d'un administrateur qui supervise aussi deux filiales devra ouvrir deux comptes, donc deux mots de passe, deux jetons et deux traces d'audit pour une seule personne — ce qui degrade l'imputabilite exigee par ET-06",
+          "Le defaut de fond — une branche de role qui lit un ensemble uni — resterait ecrit dans le contrat et serait recopie dans les quatre Policies de L2"
+        ]
+      },
+      "option_b": {
+        "nom": "Deux ensembles nommes, un par nature de donnee, et un invariant de non-contamination verifie par des tests",
+        "avantages": [
+          "Traite la REGLE, pas le symptome : tout cumul present et futur est couvert, y compris ceux que personne n'a encore imagines",
+          "Traduit exactement la matrice du CDC : l'absence d'octroi d'admin_groupe devient un ensemble VIDE, element neutre de l'union, jamais un element absorbant. Le cumul continue de fonctionner : true sur A, false sur B",
+          "Le nom de l'ensemble lu dit lequel on lit : une revue de code voit la faute sans avoir a reconstituer la semantique",
+          "Aucune table, aucune colonne, aucune migration, aucune dependance : le cout est une enum, deux accesseurs derives et une branche dans le Global Scope",
+          "Verifiable par commande : zero occurrence de filialesAutorisees( dans les Policies, et un test de cumul par Policy commerciale",
+          "Le budget SQL ne bouge pas : les trois ensembles derivent d'UNE lecture de core.perimetre_supervision, deja memoisee (ADR-L1-03). Le seuil requetes_max_resolution_perimetre = 1 reste tenu"
+        ],
+        "inconvenients": [
+          "Deux notions a retenir la ou il y en avait une : un developpeur pressé peut appeler le mauvais ensemble. Le filet est le test d'architecture, pas la vigilance",
+          "Le contrat ExposeFilialesAutorisees change : toute implementation future doit fournir deux methodes de plus (cout reel, paye une fois, et rattrape par Larastan niveau 6)",
+          "Six modeles de L1 doivent declarer leur nature de cloisonnement — une modification a faire d'un bloc, sur un lot deja rejete, pendant qu'un autre agent y travaille",
+          "Le defaut par nature Commerciale peut surprendre : un modele de structure qui oublie de se declarer devient trop restrictif et fait tomber des tests verts. C'est le mode d'echec voulu, il n'en reste pas moins un cout de diagnostic",
+          "La regle ne se voit pas a l'execution : rien n'empeche techniquement d'appeler filialesAutorisees() depuis une Policy. La protection est un test, pas un type"
+        ]
+      },
+      "option_c_examinee_et_ecartee": {
+        "nom": "Un seul ensemble, mais calcule en fonction du modele interroge (le scope passe le modele a filialesAutorisees())",
+        "pourquoi_ecartee": "Cela reintroduit un nom generique pour deux semantiques, precisement ce qui a produit le defaut. Et cela ne sert a rien pour les Policies, qui ne raisonnent pas par modele mais par ROLE : la branche 'dirigeant_groupe' a besoin de perimetreDeSupervision(), qui n'est ni l'un ni l'autre des deux ensembles de scope. L'option aurait donc corrige le filtre 2 en laissant le filtre 3 contamine, c'est-a-dire en laissant exactement la moitie qui a ete mesuree fausse."
+      },
+      "grille_de_notation": {
+        "_axes": "Adequation / Competence de l'equipe / Cout de sortie / Maturite — note de 1 a 5",
+        "option_a": {
+          "adequation": 1,
+          "competence": 5,
+          "cout_de_sortie": 4,
+          "maturite": 3,
+          "_lecture": "Adequation 1 : elle ne repond pas au besoin PRECIS (composer deux droits sur un compte), elle le supprime — et le CDC l'exige."
+        },
+        "option_b": {
+          "adequation": 5,
+          "competence": 4,
+          "cout_de_sortie": 4,
+          "maturite": 5,
+          "_lecture": "Competence 4 et non 5 : le mecanisme est standard (Eloquent, enum, Global Scope) mais l'invariant demande d'etre compris, pas seulement applique. D'ou les tests d'architecture."
+        },
+        "arbitrage_a_score_proche": "Les scores ne sont pas proches. Meme s'ils l'avaient ete, l'ordre de priorite securite > fiabilite > performance > delai trancherait dans le meme sens : l'option A laisse ecrite dans le contrat la regle qui a produit une fuite d'autorisation."
+      },
+      "decision": "OPTION B. Trois ensembles nommes, deux d'entre eux consommables par un scope, et un invariant de non-contamination.\n\nCE QUE dev-backend DOIT IMPLEMENTER, point par point :\n\n(1) Modules\\Core\\Enums\\NatureCloisonnement : enum de deux cas, Structure et Commerciale.\n\n(2) Modules\\Core\\Contracts\\ExposeFilialesAutorisees : ajouter au contrat perimetreCommercial(): array (list<int>) et superviseFiliale(int $filialeId): bool, a cote de filialesAutorisees() et filialeId() deja presents.\n\n(3) Modules\\Core\\Models\\Utilisateur :\n  - filialesAutorisees(): list<int> — CORPS INCHANGE. C'est le perimetre de STRUCTURE ET DE CONTEXTE. admin_groupe y verse toutes les filiales : c'est voulu, US-12 l'exige, et ARCHI-L1 coexistence_admin_groupe.pourquoi_on_ne_peut_pas_faire_autrement reste valable mot pour mot.\n  - perimetreDeSupervision(): list<int> — NOUVELLE. Lit core.perimetre_supervision WHERE utilisateur_id = moi, et RIEN d'autre. Rend [] si le compte ne porte pas dirigeant_groupe. Memoisee dans sa propre propriete privee ?array.\n  - perimetreCommercial(): list<int> — NOUVELLE. Union des contributions des seuls roles porteurs d'un droit commercial : commercial | responsable_commercial | dg_filiale (et filiale_id non null) versent [filiale_id] ; dirigeant_groupe verse perimetreDeSupervision() ; admin_groupe verse [] — EXPLICITEMENT, avec le commentaire qui dit pourquoi (absence d'octroi, element neutre de l'union, CDC section 6, CA-19). Memoisee dans sa propre propriete privee ?array. N'execute AUCUNE requete que perimetreDeSupervision() n'ait deja executee.\n  - superviseFiliale(int $filialeId): bool — NOUVELLE. in_array($filialeId, $this->perimetreDeSupervision(), true). C'est la SEULE porte d'entree autorisee de la branche 'dirigeant_groupe' d'une Policy. Le nom existe deja dans le pseudo-code de docs/securite-droits.md section 3 : il est repris tel quel, volontairement.\n  - restreindreFilialesAutoriseesA(int $filialeId): void — MODIFIEE. Devient une INTERSECTION appliquee aux TROIS ensembles, jamais une affectation. Elle force d'abord la resolution des trois (sinon un ensemble resolu apres coup repartirait large : c'est le piege), puis remplace chaque ensemble memoise par son intersection avec [$filialeId]. Elle ne peut donc qu'ELARGIR VERS LE BAS — un retrecissement, jamais un elargissement, propriete deja posee par ARCHI-L1 resolution 5 et qui doit rester vraie ensemble par ensemble.\n\n(4) Modules\\Core\\Models\\Concerns\\AppartientAFiliale : ajouter natureCloisonnement(): NatureCloisonnement, rendant ::Commerciale par DEFAUT (l'ensemble le plus etroit — echec ferme).\n\n(5) Les six modeles de L1 portant le trait — core.equipe, origine_contact, fonction_decisionnelle, categorie_solution, motif_perte, type_activite — declarent explicitement ::Structure dans leur propre classe, avec le renvoi a la ligne de la matrice du CDC qui le justifie.\n\n(6) Modules\\Core\\Models\\Scopes\\FiltragePerimetreFiliale : choisit l'ensemble selon $model->natureCloisonnement() — Structure => filialesAutorisees(), Commerciale => perimetreCommercial(). Un ensemble VIDE produit whereIn(colonne, []) donc zero ligne : le scope ne se retire JAMAIS au motif que l'ensemble est vide. Le seul cas ou il ne filtre pas reste le contexte console (Auth::user() null), inchange et deja motive.\n\n(7) Modules\\Core\\Policies\\Concerns\\VerifiePerimetre : AJOUTER deux points d'entree, sans renommer ni modifier dansLePerimetre() — dev-backend corrige ce fichier en parallele au titre de BUG-L1-01 et un renommage entrerait en collision :\n  - superviseCetteFiliale(Utilisateur $u, ?int $filialeId, string $objetType, ?int $objetId): bool — consulte perimetreDeSupervision(), journalise le refus, rend false. Destinee a la branche 'dirigeant_groupe'.\n  - estSaFiliale(Utilisateur $u, ?int $filialeId, string $objetType, ?int $objetId): bool — compare a $u->filiale_id, journalise le refus, rend false. Destinee aux branches mono-filiale.\n  Les deux respectent la coherence objet_type / objet_id retablie par BUG-L1-01 : jamais un objet_id null sous un objet_type non null.\n\n(8) Toute Policy commerciale de L2 et au-dela suit le squelette impose (standards.forme_imposee_des_policies_commerciales) : branche 'admin_groupe' => false DANS le match, branche 'dirigeant_groupe' => superviseFiliale(), AUCUN appel a filialesAutorisees(), AUCUN return anticipe sur un role.\n\n(9) Les tests de conventions.strategie_tests, dans l'ordre : test discriminant, test de liste, tests d'architecture 1 et 2, test de narrowing.",
+      "justification_besoin": "CA-19 de SPEC-L1 : « admin_groupe gere la structure et les acces, jamais le contenu commercial » — aujourd'hui NON_CONFORME, mesure. RG-06 : « un dirigeant groupe consulte uniquement les filiales de son perimetre » — rendue INATTEIGNABLE pour un compte cumule par la regle d'union du contrat gele, quelle que soit la Policy ecrite en aval. ET-06 : le controle d'acces doit porter sur role ET filiale ET perimetre, y compris sur les listes et les exports — or c'est precisement sur une LISTE que la fuite a ete mesuree de bout en bout (total=7 au lieu de 2). CA-22 : « aucune ligne d'une filiale B n'est retournee, y compris via les listes, la recherche et les exports ». Enfin le cas limite n.7 de SPEC-L1 et le CDC section 6 imposent que le cumul reste possible : c'est ce qui disqualifie l'option A, laquelle exigerait de surcroit une decision metier que l'architecte n'a pas a prendre seul.\n\nAucune de ces exigences n'est une preference de style, et aucune ne peut etre tenue par le code livre.",
+      "consequences_acceptees": "Trois ensembles la ou il y en avait un : un developpeur peut appeler le mauvais. Le filet est le test d'architecture 1 (zero occurrence de filialesAutorisees( dans les Policies), pas la relecture. — Le contrat ExposeFilialesAutorisees s'elargit : toute classe authentifiable future devra fournir quatre methodes. C'est un cout paye une fois, et Larastan niveau 6 le signale a la compilation plutot qu'en production. — Six modeles de L1 sont modifies sur un lot deja rejete : la modification est mecanique (une methode de trois lignes par modele) et elle echoue bruyamment si elle est partielle. — Le defaut ::Commerciale peut faire tomber des tests verts si un modele de structure oublie de se declarer : c'est le mode d'echec voulu, il reste un cout de diagnostic. — perimetreCommercial() est derive a chaque requete et n'est jamais denormalise : c'est ce qui le rend immediatement juste apres un retrait de perimetre (CA-15) et ce qui interdit tout cache. — L'option A n'est pas ecartee pour toujours : si la MOA decidait un jour d'interdire le cumul, la regle posee ici resterait vraie et deviendrait simplement inutilisee. L'inverse n'est pas vrai, et c'est aussi pour cela que je tranche ainsi.",
+      "ce_qui_casserait_en_L2_si_on_ne_faisait_rien": [
+        "MESURE aujourd'hui sur le seul modele cloisonne existant (referentiels, storage/app/qa-l1/CA-19bis.txt) : un compte admin_groupe + dirigeant_groupe a perimetre [A] obtient total=7 et des lignes des filiales 14 et 15. Les modeles commerciaux de L2 porteront le MEME trait et le MEME Global Scope : GET /tiers, /pistes, /activites et /devis rendraient, pour ce compte, le contenu commercial de TOUT le groupe.",
+        "SUPPOSE, non mesure (aucun modele commercial n'existe) : la Policy unitaire ne rattraperait pas la liste. docs/securite-droits.md impose explicitement que les listes soient filtrees par le scope et non ligne par ligne par la Policy, pour eviter un N+1 de 25 requetes par page. La fuite se produirait donc la ou aucune Policy ne passe.",
+        "CA-19 resterait NON_CONFORME lot apres lot, et RG-06 resterait inatteignable pour tout compte cumule : aucune Policy de L2 ne peut borner un compte a son perimetre de supervision tant qu'elle lit un ensemble deja elargi.",
+        "Le cout du report est asymetrique et il est chiffrable en objets : aujourd'hui, une enum, deux accesseurs, une branche de scope et six declarations de nature. Apres L2, les memes plus quatre Policies commerciales, quatre modeles et leurs tests a reprendre ; apres L5, plus les modeles de pilotage. Et la reprise se ferait sur des Policies deja auditees, donc en rouvrant des criteres deja declares conformes.",
+        "Enfin — et c'est le plus couteux — le contrat gele continuerait d'ENSEIGNER la regle fausse : « admin_groupe absorbe les autres ». Chaque developpeur de L2 a L8 la lirait et la recopierait de bonne foi."
+      ]
+    },
+    {
+      "id": "ADR-L1-12",
+      "objet": "PerimetreSupervisionPolicy : une regle de securite ecrite en deux exemplaires dont un seul s'execute",
+      "contexte": "MESURE par substitution, audit QA, storage/app/qa-l1/C5-SONDE-POLICY.txt : Gate::policy(PerimetreSupervision::class, ...) est remplacee par une doublure qui REFUSE TOUT et compte ses appels. GET /utilisateurs/{id}/perimetre -> 200 ; PUT -> 200 ; appels recus par la doublure : AUCUN. La Policy n'est jamais consultee.\n\nLECTURE DU CODE, faite pour cet arbitrage : l'autorisation est decidee par Modules\\Core\\Http\\Controllers\\PerimetreController, ligne 29 $this->authorize('voirPerimetre', $cible) et ligne 40 $this->authorize('gererPerimetre', Utilisateur::class). $cible etant un Utilisateur, le Gate resout vers UtilisateurPolicy::voirPerimetre (ligne 66) et ::gererPerimetre (ligne 75). PerimetreSupervisionPolicy::voir et ::gerer portent des regles STRICTEMENT IDENTIQUES — meme match, memes branches, meme comparaison getKey() === getKey(). Les deux points d'appel signales par le QA ne sont donc ni contradictoires ni redondants au sens ou l'un ferait quelque chose : il n'y a QU'UN point d'appel, et une seconde classe qui n'en a aucun. L'autorisation ne vient pas de nulle part : elle vient d'UtilisateurPolicy, elle est testee (tests/Feature/Core/PoliciesMatriceTest.php:136-137) et elle est mesuree conforme a la matrice du CDC (GET /filiales/{id}/modules 403 pour dirigeant_groupe, PUT 200 pour admin_groupe seul).\n\nLe risque n'est donc pas une absence d'autorisation, c'est une DUPLICATION : la meme regle de securite existe a deux endroits dont un seul s'execute. Une correction future appliquee au mauvais des deux serait sans effet ET passerait une suite verte.",
+      "option_a": {
+        "nom": "Supprimer PerimetreSupervisionPolicy et son enregistrement ; garder UtilisateurPolicy::voirPerimetre / gererPerimetre",
+        "avantages": [
+          "On garde l'exemplaire qui S'EXECUTE et qui est deja teste et mesure conforme : aucun changement de comportement, aucun risque de regression sur un lot deja rejete",
+          "Une regle de securite, un seul endroit : la propriete qui manquait",
+          "Le sujet d'autorisation reel est bien l'utilisateur CIBLE (« ai-je le droit de voir le perimetre de cette personne »), pas une ligne de perimetre — les routes sont /utilisateurs/{id}/perimetre, et PUT remplace un ENSEMBLE dont aucune instance ne prexiste",
+          "Moins de code : une classe et une ligne d'enregistrement en moins"
+        ],
+        "inconvenients": [
+          "core.perimetre_supervision n'a plus de Policy dediee : un authorize() ecrit en L3 sur ce modele tomberait sur l'absence de Policy. Laravel REFUSE par defaut dans ce cas — l'echec est ferme, mais il est muet et le developpeur perdra du temps a comprendre",
+          "S'ecarte de la forme « une Policy par modele » posee par ARCHI-L1 filtre_3_role : l'exception doit etre ecrite quelque part, sans quoi quelqu'un la recreera",
+          "ARCHI-L1, gele, liste PerimetreSupervisionPolicy parmi les Policies de L1 : le contrat decrira une classe absente si cet addendum ne l'amende pas explicitement"
+        ]
+      },
+      "option_b": {
+        "nom": "Garder PerimetreSupervisionPolicy et rebrancher PerimetreController dessus ; retirer voirPerimetre / gererPerimetre d'UtilisateurPolicy",
+        "avantages": [
+          "Respecte litteralement « une Policy par modele » et la liste d'ARCHI-L1",
+          "Le nom de la classe dit sur quoi porte l'autorisation",
+          "Si L3 ajoute des operations unitaires sur une ligne de perimetre, la Policy est deja la"
+        ],
+        "inconvenients": [
+          "On remplace l'exemplaire TESTE ET MESURE par l'exemplaire JAMAIS EXECUTE, sur un lot deja rejete et pendant qu'un autre agent corrige trois anomalies dans les memes fichiers. On echange une certitude contre une esperance",
+          "gererPerimetre ne porte sur aucune INSTANCE : l'appel deviendrait authorize('gerer', [PerimetreSupervision::class, $cible]), une forme que personne ne relit correctement et que la matrice ne demande pas",
+          "Il faut reecrire les tests de la matrice qui couvrent aujourd'hui UtilisateurPolicy, donc rouvrir des assertions mesurees conformes",
+          "Le sujet d'autorisation reel reste l'utilisateur cible : la classe serait bien nommee pour le modele et mal nommee pour la question posee"
+        ]
+      },
+      "decision": "OPTION A.\n\nCE QUE dev-backend DOIT IMPLEMENTER :\n(1) Supprimer app/Modules/Core/Policies/PerimetreSupervisionPolicy.php et la ligne 76 de app/Modules/Core/CoreServiceProvider.php (Gate::policy(PerimetreSupervision::class, ...)). Supprimer les tests qui ne testaient QU'elle, apres avoir verifie que chacune de leurs assertions existe deja contre UtilisateurPolicy — une assertion perdue est une regression silencieuse.\n(2) Ecrire en tete d'UtilisateurPolicy::voirPerimetre et ::gererPerimetre que ces deux methodes portent, seules, la ligne perimetres_de_supervision de la matrice du CDC section 6, et que core.perimetre_supervision n'a volontairement pas de Policy propre (ADR-L1-12). L'exception doit etre lisible a l'endroit ou elle s'applique, pas seulement dans ce contrat.\n(3) Ajouter un test qui asserte le refus par defaut : un Gate::allows() sur une instance de PerimetreSupervision rend false pour TOUS les roles, y compris admin_groupe. C'est ce test qui transforme « Laravel refuse par defaut » d'une croyance en une mesure, et qui previendra le developpeur de L3.\n(4) Ajouter le test d'architecture 3 (conventions.strategie_tests) : toute Policy enregistree par Gate::policy() doit etre atteinte par au moins un authorize() au travers d'une route reelle. Sans ce filet, le prochain doublon passera exactement comme celui-ci.",
+      "justification_besoin": "ET-06 et CLAUDE.md regle 3 exigent que chaque endpoint passe par une autorisation cote serveur : c'est le cas, mesure. L'exigence qui tranche entre A et B est la MAINTENABILITE VERIFIABLE d'une regle de securite : une regle dupliquee dont une copie est morte est une regle dont la correction future sera inoperante sans le dire. Entre deux options qui tiennent toutes deux l'exigence d'autorisation, la moins complexe a maintenir gagne — et ici c'est aussi la seule qui ne rouvre pas des assertions deja mesurees conformes pendant qu'un autre agent travaille dans les memes fichiers.",
+      "consequences_acceptees": "core.perimetre_supervision n'a plus de Policy : tout authorize() futur sur ce modele refusera par defaut. C'est le bon sens du defaut (ferme), il est desormais teste, et il est ecrit ici et dans le code. — ARCHI-L1 filtre_3_role liste une Policy qui n'existera plus : cet addendum l'amende explicitement, c'est la raison d'etre de son champ _portee. — La forme « une Policy par modele » admet donc une exception nommee. Une exception non motivee reste un defaut de revue ; celle-ci est motivee et datee. — Si L3 introduit des operations unitaires sur une ligne de perimetre (delegation temporaire EF-1.8, aujourd'hui non realisee), la question se rouvrira : elle se rouvrira alors avec un besoin, ce qui est la seule bonne raison de rouvrir une decision.",
+      "ce_qui_casserait_en_L2_si_on_ne_faisait_rien": [
+        "Rien ne casserait a l'execution : c'est precisement le danger. Le defaut est silencieux par nature et le restera.",
+        "Scenario concret et non hypothetique : L3 apporte EF-1.8 (delegation temporaire de supervision). Un developpeur cherche « ou est autorise le perimetre », trouve PerimetreSupervisionPolicy — la classe BIEN NOMMEE — y ajoute sa regle, ecrit un test unitaire sur la classe qui passe au vert, et livre. La regle ne s'appliquera a aucune requete HTTP. Une porte d'autorisation grande ouverte, avec un test vert au-dessus.",
+        "Le meme piege vaut a l'envers pour un correctif de securite : une restriction ajoutee au mauvais exemplaire n'aura aucun effet, et l'audit suivant la declarera tenue sur lecture de code.",
+        "Sans le test d'architecture 3, la classe pouvait rester morte indefiniment : elle n'a ete decouverte que parce qu'un auditeur a instrumente une sonde par substitution. On ne peut pas fonder une propriete de securite sur la presence d'un auditeur curieux."
+      ]
+    },
+    {
+      "id": "ADR-L1-13",
+      "objet": "AUTH_MODEL : rendre reelle l'impossibilite invoquee par ADR-L1-01, ou assumer un refus controle",
+      "contexte": "CONSTAT. Le garde defensif de L0 a ete retire de Modules\\Core\\Models\\Scopes\\FiltragePerimetreFiliale (lignes 49-58) au motif, ecrit dans le code, qu'ADR-L1-01 rend « IMPOSSIBLE plutot que seulement interdite » la coexistence d'un modele authentifie n'implementant pas ExposeFilialesAutorisees. Or config/auth.php ligne 72 lit 'model' => env('AUTH_MODEL', Utilisateur::class).\n\nMESURE, audit QA, storage/app/qa-l1/POINT-E.txt : un Authenticatable de test n'implementant pas le contrat est injecte puis pose comme Auth::user(), 7 lignes existant en base. Resultat : BadMethodCallException « Call to undefined method ...::filialesAutorisees() », 0 ligne retournee. L'echec est donc DEJA FERME et il n'y a AUCUNE FUITE — c'est le point essentiel et il est tenu. Le pire scenario redoute (scope silencieusement inoperant, toutes filiales visibles) ne se produit pas.\n\nCE QUI RESTE FAUX, ET C'EST MA PHRASE. L'impossibilite que j'ai invoquee dans ADR-L1-01 n'est pas structurelle, elle est CONVENTIONNELLE : elle tient tant que personne ne definit AUTH_MODEL, ne surcharge la configuration a l'execution, ne declare un second garde ou n'installe un paquet qui lie un autre Authenticatable. Un contrat d'architecture ne doit pas ecrire « impossible » quand il veut dire « personne ne devrait ». Le mode d'echec actuel est par ailleurs un BadMethodCallException non attrape, soit un 500 generique avec APP_DEBUG=false : la cause n'est lisible que dans les logs.",
+      "option_a": {
+        "nom": "Figer 'model' => Utilisateur::class dans config/auth.php (retirer env) et en rester la",
+        "avantages": [
+          "Une ligne, aucun code, aucun cout d'execution",
+          "Ferme le vecteur le plus probable en exploitation : une variable d'environnement posee par erreur ou copiee d'un autre projet",
+          "Retire une option de configuration qu'AUCUNE exigence ne porte : ADR-L1-01 pose un seul modele authentifiable, personne n'a besoin d'en changer par .env",
+          "N'empeche pas les tests de substituer le modele : ils passent par config() a l'execution, pas par l'environnement (c'est ainsi que l'audit l'a fait)"
+        ],
+        "inconvenients": [
+          "NE REND PAS l'impossibilite reelle : config() reste surchargeable a l'execution, un second garde ou un paquet tiers peut lier un autre Authenticatable. Le vecteur est reduit, pas supprime",
+          "Le mode d'echec reste un BadMethodCallException : un 500 generique, sans code metier, illisible pour l'exploitant depuis la reponse HTTP",
+          "Laisse dans le code le commentaire qui affirme une impossibilite — donc laisse le raisonnement faux en place pour le prochain lecteur"
+        ]
+      },
+      "option_b": {
+        "nom": "Restaurer un garde defensif dans le Global Scope, avec refus explicite, et laisser config/auth.php tel quel",
+        "avantages": [
+          "Le garde est au POINT D'USAGE : il couvre tous les vecteurs, y compris ceux que la configuration ne connait pas",
+          "Le refus devient lisible : exception dediee, message en francais, code de regle, log critical",
+          "Trois a cinq lignes, cout d'execution d'un instanceof par requete Eloquent — nul a l'echelle d'ET-03"
+        ],
+        "inconvenients": [
+          "Un garde defensif contre une situation qui ne doit jamais arriver est du code qui ne s'executera jamais en regime normal : il doit etre teste pour ne pas etre lui-meme un mensonge",
+          "Laisse la porte AUTH_MODEL ouverte : le systeme refuserait proprement au lieu de fonctionner, mais une surcharge accidentelle mettrait toute l'application a l'arret — un deni de service par configuration",
+          "Reintroduit ce qui avait ete retire en L1 : il faut ecrire pourquoi, sans quoi quelqu'un le retirera a nouveau avec le meme argument"
+        ]
+      },
+      "decision": "LES DEUX, ET DANS CET ORDRE — c'est la seule exception a la moindre complexite que je m'accorde dans cet addendum, et elle se justifie par un fait : les deux options couvrent des VECTEURS DIFFERENTS, aucune ne couvre celui de l'autre, et la somme coute six lignes.\n\nCE QUE dev-backend DOIT IMPLEMENTER :\n(1) config/auth.php : 'model' => \\Modules\\Core\\Models\\Utilisateur::class, sans env(). Commentaire au-dessus : ADR-L1-01 pose un unique modele authentifiable ; aucune exigence ne porte le besoin d'en changer par environnement ; cette cle n'est pas un point d'extension.\n(2) .env.example : retirer AUTH_MODEL s'il y figure. Une variable qui ne sert plus et qui reste documentee est une invitation.\n(3) Modules\\Core\\Models\\Scopes\\FiltragePerimetreFiliale : restaurer le garde, APRES le cas console et AVANT toute construction de requete — if (! $utilisateur instanceof ExposeFilialesAutorisees) { throw new ModeleAuthentifiableNonConforme(...); }. Remplacer le commentaire qui affirme l'impossibilite par celui qui dit la verite : un seul modele est prevu, la configuration peut le contredire, le garde est la pour que cette contradiction ferme le systeme au lieu de l'ouvrir.\n(4) Modules\\Core\\Exceptions\\ModeleAuthentifiableNonConforme : exception dediee, portant le nom de la classe fautive. Rendue en HTTP 500 par le gestionnaire, corps { message, code } conforme a l'enveloppe d'API-L1, message en francais (« Configuration d'authentification invalide. »), code \"RGL0-05\" — la regle de cloisonnement que le garde fait respecter, et non un code technique. Journalisation Log::critical avec le nom de la classe : c'est l'exploitant qui doit pouvoir diagnostiquer, pas le client.\n(5) Le test de conventions.strategie_tests.test_du_modele_non_conforme : zero ligne rendue sur une table peuplee, exception dediee levee, log critical present. La mesure de l'audit (0 ligne sur 7) sert de reference.\n\nCE QUI EST REFUSE : rendre un tableau vide et continuer silencieusement. Zero ligne sans bruit ressemble a « il n'y a pas de donnees » et se diagnostique en heures. Le systeme doit se fermer ET le dire.",
+      "justification_besoin": "ET-06 (controle d'acces cote serveur sur chaque requete) et RGL0-05 (cloisonnement par filiale) sont des exigences de securite : leur tenue ne peut pas reposer sur une variable d'environnement, qui est par definition la surface la plus mutable et la moins auditee d'un deploiement — c'est la mauvaise configuration de l'OWASP Top 10 (A05). ET-04 (disponibilite 99,5 %) plaide pour le point (1) : sans lui, une surcharge accidentelle d'AUTH_MODEL arreterait l'application entiere par un refus generalise. Les deux mesures se completent : (1) evite l'arret, (3) evite la fuite si (1) est contournee. La gravite reste MINEURE — l'audit a mesure qu'aucune donnee ne fuit aujourd'hui — et c'est pourquoi cette decision est un durcissement, pas un correctif d'urgence.",
+      "consequences_acceptees": "Un instanceof par requete Eloquent sur un modele cloisonne : cout non mesure mais structurellement negligeable (verification de type en memoire, aucune E/S). Si une mesure future le contredisait, c'est cette phrase qu'il faudrait rouvrir. — Une classe d'exception et un renderer de plus. — Le choix de AUTH_MODEL par environnement disparait : si un besoin reel apparaissait (une seconde application partageant ce depot), il faudrait rouvrir cette decision — avec un besoin nomme, ce qui est la bonne facon de la rouvrir. — Deux mecanismes pour un meme risque : c'est une redondance assumee et datee, pas un oubli. Elle est justifiee ici parce que chacun couvre ce que l'autre laisse ouvert, et elle ne doit pas servir de precedent a une defense en profondeur systematique.",
+      "ce_qui_casserait_en_L2_si_on_ne_faisait_rien": [
+        "Rien ne casse a l'execution AUJOURD'HUI : c'est mesure, l'echec est ferme et aucune ligne ne sort. Je le dis avant tout le reste parce que le contraire serait une exageration.",
+        "Ce qui casse est la CONFIANCE DANS LE RAISONNEMENT : ADR-L1-01 affirme une impossibilite qui n'en est pas une, et cette affirmation a deja servi a RETIRER un garde. Le meme raisonnement, applique en L2 a un autre invariant (« ce modele porte toujours filiale_id », « cet utilisateur a toujours une filiale »), retirera un autre garde — et rien ne garantit que celui-la echouera aussi bien.",
+        "En exploitation : un AUTH_MODEL pose par erreur dans un .env de preproduction copie en production donne aujourd'hui un 500 generique sans code ni message exploitable depuis la reponse. Le diagnostic se fait dans les logs, s'ils sont lus.",
+        "En L2 et au-dela, le nombre de modeles portant le Global Scope passe de six a plusieurs dizaines : le meme incident de configuration eteindrait toutes les lectures metier de l'application, toujours avec le meme 500 muet."
+      ]
+    }
+  ],
+
+  "contraintes_perf": {
+    "_source": "ET-03 et ARCHI-L1, non rouverts par cet addendum.",
+    "budget_ecran_ms": 2000,
+    "utilisateurs_simultanes": 200,
+    "requetes_sql_max_par_ecran_de_liste": 12,
+    "lectures_de_perimetre_par_requete_http": 1,
+    "_effet_mesure_de_cet_addendum": "NUL sur le budget SQL, par construction : les trois ensembles derivent d'UNE seule lecture de core.perimetre_supervision, deja memoisee par instance (ADR-L1-03). perimetreCommercial() ne fait aucune requete propre. Le seul cout ajoute est un instanceof par requete Eloquent (ADR-L1-13) et un appel de methode par requete de scope : non mesure, structurellement negligeable, et a rouvrir si une mesure le contredit. Je distingue ici ce que je mesure — la reference d'audit N-PLUS-1.txt, 5 a 8 requetes par liste, invariantes entre par_page=1 et par_page=100 — de ce que je suppose, qui est le caractere negligeable du surcout.",
+    "verification": "assertQueryCount sur une liste de nature Structure des maintenant, et sur une liste de nature Commerciale des le premier modele de L2, a par_page=1 puis 100."
+  },
+
+  "dette_assumee": [
+    {
+      "objet": "Porte de couverture 85 % non mesurable (BUG-L1-09)",
+      "raison": "Ni Xdebug ni PCOV sur le poste et dans la CI : php artisan test --coverage rend « Code coverage driver not available ».",
+      "consequence": "Le seuil n'est ni tenu ni infirme : il est VACANT. Il ne doit pas etre declare tenu. Le seuil policies_commerciales_couvertes_par_un_test_de_cumul = 100 % a ete ecrit precisement pour etre verifiable sans pilote de couverture, afin que l'invariant de cet addendum ne depende pas de l'installation de PCOV.",
+      "date": "2026-09-16",
+      "revoir_si": "PCOV installe par ingenieur-devops sur le poste et dans la chaine d'integration."
+    },
+    {
+      "objet": "L'invariant de non-contamination est verifie par un test, pas par le systeme de types",
+      "raison": "Rien n'empeche techniquement d'appeler filialesAutorisees() depuis une Policy. Un type dedie par ensemble (objets valeur PerimetreStructure / PerimetreCommercial) le rendrait impossible a l'analyse statique, au prix de deux classes, d'une conversion a chaque usage et d'une lisibilite moindre pour une equipe qui decouvre le projet.",
+      "consequence": "Protection par le test d'architecture 1 (zero occurrence, commande verifiable) plutot que par le compilateur. Un depot ou ce test serait desactive perdrait la garantie sans bruit.",
+      "date": "2026-09-16",
+      "revoir_si": "Une occurrence de filialesAutorisees() est trouvee dans une Policy apres la mise en place du test, ou si le nombre de Policies commerciales depasse la dizaine."
+    },
+    {
+      "objet": "Deux mecanismes pour un seul risque sur AUTH_MODEL (ADR-L1-13)",
+      "raison": "Configuration figee ET garde au point d'usage. Une redondance assumee, contraire au principe de moindre complexite, justifiee par le fait que chaque mecanisme couvre un vecteur que l'autre laisse ouvert.",
+      "consequence": "Six lignes de code et une classe d'exception a maintenir. Ne doit pas servir de precedent a une defense en profondeur systematique : toute autre redondance devra etre justifiee de la meme facon, vecteur par vecteur.",
+      "date": "2026-09-16",
+      "revoir_si": "Un besoin reel de plusieurs modeles authentifiables apparait, ou si le garde n'a jamais rien attrape apres deux lots ET que la configuration est prouvee non surchargeable."
+    },
+    {
+      "objet": "La nature de cloisonnement des modeles de L2 a L8 n'est declaree que pour L1",
+      "raison": "Les modeles commerciaux n'existent pas encore ; les annoncer ligne par ligne serait inventer un schema que SPEC-L2 n'a pas encore fixe.",
+      "consequence": "Chaque lot devra declarer la nature de ses modeles. Le defaut ::Commerciale protege l'oubli en fermant, et le test d'architecture 2 le rend visible immediatement.",
+      "date": "2026-09-16",
+      "revoir_si": "Un modele ne rentre dans aucune des deux natures — ce serait le signe qu'il en faut une troisieme, et cela se decide par un ADR, pas par un cas particulier dans le scope."
+    }
+  ],
+
+  "questions_hors_de_mon_ressort": [
+    {
+      "question": "Le CDC section 6 autorise le cumul admin_groupe + dirigeant_groupe. Existe-t-il, cote MOA, des cumuls INTERDITS (par exemple commercial + valideur de devis, incompatibilite de separation des taches) ?",
+      "pourquoi": "ADR-L1-11 rend tout cumul composable proprement. Si certains cumuls doivent etre interdits pour une raison de controle interne, c'est une regle METIER : elle s'ecrira en validation a l'attribution des roles, pas dans les Policies. Elle ne bloque pas cet addendum et ne le contredit pas.",
+      "a_poser_a": "chef-de-projet / MOA, avant l'ouverture de L4 (validation des devis)."
+    },
+    {
+      "question": "Regime exact de commentaire_supervision (RG-P01, RG-06) : seul point ou dirigeant_groupe ecrit sur du contenu commercial.",
+      "pourquoi": "La forme imposee des Policies commerciales prevoit l'absence de branche 'dirigeant_groupe' sur les methodes d'ecriture. commentaire_supervision en est l'exception documentee, et son modele arrive en L3 : la trancher ici serait decider sans le schema.",
+      "a_poser_a": "a trancher par un ADR de L3, sur la base de SPEC-L3."
+    }
+  ]
+}

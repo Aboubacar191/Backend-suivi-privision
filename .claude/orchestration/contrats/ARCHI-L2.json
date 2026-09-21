@@ -1,0 +1,1010 @@
+{
+  "id": "ARCHI-L2",
+  "cible": "L2-CORE-TIERS-PISTE-ACTIVITE-DEVIS-EVENEMENTS",
+  "date": "2026-09-16",
+  "auteur": "tech-lead",
+  "iteration": 1,
+  "_exigences_non_fonctionnelles_lues": "Regle 1 de CLAUDE.md et docs/architecture.md lignes 5-7 et 41-55 (aucune dependance directe entre suivi et pilotage ; ils ne se parlent QUE par les evenements du core ; un ecouteur ne bloque jamais l'action d'origine et est rejoue par la file 'default') — c'est l'exigence qui porte la vendabilite separee des deux produits, docs/lots.md lignes 18-19. Regle 2 (cloisonnement par filiale, filiale_id et Global Scope sur toute table metier) et CA-22 (aucune ligne d'une filiale B ne sort pour un utilisateur de la filiale A, listes, recherche et exports compris). Regle 3 et ET-06 (autorisation cote serveur sur chaque endpoint : role ET filiale ET perimetre). Regle 4 et RG-22 (archivage et historisation, jamais de suppression physique). Regle 6 (montants entiers FCFA, probabilites decimal(5,4), jamais de flottant). CA-19 de SPEC-L1 (admin_groupe gere la structure et les acces, jamais le contenu commercial) et RG-06 (un dirigeant groupe consulte uniquement les filiales de son perimetre), toutes deux non tenables en L1 et rendues verifiables pour la premiere fois en L2 sur du contenu commercial reel. Cas limite n.7 de SPEC-L1 et CDC section 6 (cumul de roles sur un meme compte). ET-03 (ecran courant < 2 s pour 200 utilisateurs simultanes), ET-04 (99,5 % en heures ouvrees), ET-P10 (conservation). RG-21, RG-25, RG-10, RG-02, RG-32, EF-4.2, EF-4.3, EF-7.2, EF-7.6, EF-7.8, EF-P1.5, EF-P1.6, EF-P1.7, EF-P2.2. AUCUNE SPEC-L2 N'EXISTE : ce contrat est ecrit contre le cahier des charges et les contrats geles, pas contre une specification de lot — signale en ambiguites_moa_a_trancher, point 0.",
+
+  "_ce_que_cette_decision_engage": "Elle engage TROIS choses qui couteront cher a changer plus tard. (1) LE CANAL UNIQUE entre suivi et pilotage : les six evenements de core, leur charge utile exacte, leur moment d'emission et leur mode d'echec. Les quatre ecouteurs de pilotage (L5-L6) et l'emetteur de suivi (L3) s'ecriront contre ce que je fixe ici ; une charge utile incomplete obligerait un ecouteur a relire une table de l'autre module, ce qui romprait la regle 1 SANS qu'aucune cle etrangere n'ait ete ecrite et SANS que le test d'isolation existant le voie. (2) LE SQUELETTE DES POLICIES COMMERCIALES, les cinq premieres du projet, qui sera recopie en L3 (portefeuille, action, spectre), L5 (evaluation, ligne d'offre) et L6 (jeu d'hypotheses) — soit une douzaine de classes. (3) LE SCHEMA DE DIX TABLES dont huit a volume eleve : un index oublie ici se posera plus tard en fenetre de maintenance sur des millions de lignes, et une cle mal posee coutera une reprise de donnees. Elle engage en outre la MISE EN SERVICE d'un worker de file : a partir du premier ecouteur, le systeme cesse de fonctionner correctement sans lui, et rien cote CRM ne le signalera.",
+
+  "_portee": "Ce contrat NE ROUVRE NI ARCHI-L0, NI ARCHI-L1, NI ARCHI-L1-ADDENDUM, et n'en modifie aucun. ARCHI-L1-ADDENDUM et son ADR-L1-11 sont GELES et font AUTORITE sur l'autorisation : ADR-L2-02 les OUTILLE (une propriete nommee, deux gardes executables) sans en renegocier une ligne. En cas de contradiction entre ce contrat et l'ADDENDUM sur l'autorisation, C'EST L'ADDENDUM QUI PRIME et ce contrat est a corriger. API-L2 est HORS PERIMETRE : mission separee. Les codes d'erreur metier a y publier sont listes dans conventions.gestion_erreurs, ils ne sont pas negociables par les developpeurs. Sont egalement hors perimetre et nommes comme tels : lignes de devis, catalogue, calculs, validation, numerotation et PDF (L4) ; portefeuilles, affectations de comptes, spectre, couverture et actions a suivre (L3) ; tout pilotage (L5-L6) ; tableaux de bord et consolidation (L7). Aucun code n'est ecrit par ce contrat : ni app/, ni database/, ni config/, ni tests/. Il dit ce que dev-backend doit implementer, pas comment un fichier est ecrit.",
+
+  "stack": {
+    "_inchangee": "AUCUNE dependance ajoutee en L2 : ni package Composer, ni extension PostgreSQL. Les defauts arbitres ici sont des regles de composition et de placement, pas des manques d'outil — aucune brique nouvelle ne les resoudrait, et une brique ajoutee serait une brique a auditer, a mettre a jour et a retirer un jour. Trois briques ont ete examinees et ecartees, chacune avec sa condition de reouverture : pg_trgm (ADR-L2-03), boite d'envoi transactionnelle (ADR-L2-01), classe de base de Policy (ADR-L2-02).",
+    "langage": "PHP 8.5.9 sur le poste (contrainte composer.json ^8.3) — repris d'ARCHI-L1",
+    "framework": "laravel/framework 13.31.0 (contrainte ^13.17)",
+    "bdd": "PostgreSQL 16, schemas core, suivi, pilotage + public pour l'infrastructure. L2 n'ecrit QUE dans core.",
+    "cache_files": "Redis — cache, sessions, et file 'default' qui devient en L2 un element du chemin fonctionnel et non plus seulement une commodite",
+    "auth_api": "laravel/sanctum ^4.0, garde 'sanctum'",
+    "droits": "spatie/laravel-permission ^6.0 — ROLES SEULS, aucune permission granulaire",
+    "tests": "pestphp/pest ^4.7.8",
+    "analyse_statique": "larastan/larastan ^3.12, niveau 6",
+    "style": "laravel/pint 1.32.1",
+    "complexite": "phpmd/phpmd ^2.15, deja cable en CI depuis L0",
+    "_elements_de_pile_que_L2_sollicite_pour_la_premiere_fois": "LA FILE REDIS 'default' cesse d'etre une commodite : elle devient le canal entre les deux produits. La table public.failed_jobs, creee par ANTICIPATION en L1 (schema ligne 691, « une table sur un chemin d'erreur doit exister AVANT l'erreur »), sert enfin — et ce lot est celui ou cette anticipation se verifie. Larastan niveau 6 gagne un role nouveau : les charges utiles d'evenements etant des proprietes promues readonly typees, toute divergence entre l'emetteur et l'ecouteur devient une erreur d'analyse statique, donc une porte de CI, et non un defaut d'execution decouvert en recette."
+  },
+
+  "standards": {
+    "_prolonge": "Les standards d'ARCHI-L0, ARCHI-L1 et ARCHI-L1-ADDENDUM restent en vigueur et sont recopies ici quand L2 s'y appuie, parce qu'un contrat doit se lire seul. En cas de contradiction avec ARCHI-L1-ADDENDUM sur l'autorisation, c'est l'ADDENDUM qui prime.",
+
+    "style_api": "REST — inchange depuis ARCHI-L0. Aucune sur-recuperation constatee, un seul client. GraphQL ajouterait un moteur de resolution qu'aucune exigence ne porte, et rendrait de surcroit le cloisonnement par filiale bien plus difficile a garantir : un resolveur imbrique contourne les scopes Eloquent sans le dire.",
+    "format_contrat": "OpenAPI 3.1 JSON. API-L2 est une mission SEPAREE et n'est pas produite par ce contrat ; les codes d'erreur metier a y publier sont listes dans conventions.gestion_erreurs.",
+    "identifiants": "bigserial, entier auto-incremente, expose tel quel dans l'API. Inchange depuis ARCHI-L0 : aucune fusion de bases n'est prevue et l'exposition publique est authentifiee. Aucune raison nouvelle en L2 de passer a UUIDv4 — et une raison de ne pas le faire : core.activite et core.historique_statut_piste sont a volume eleve, un UUID v4 en cle primaire y degraderait la localite des index sans qu'aucune exigence ne le compense.",
+    "format_date": "ISO 8601, stockage UTC, timestamptz. Les dates METIER sans heure (date_emission, date_acceptation, date_decision_estimee, converti_at) restent des `date`. Dans les charges utiles d'evenements, les dates voyagent en CHAINE ISO 8601, jamais en objet Carbon (ADR-L2-01).",
+    "casse_json": "snake_case, identique aux colonnes. Aucune transformation entre la base et l'API : une convention par frontiere, et ici les deux frontieres coincident.",
+    "montants": "ENTIER en FCFA, sans centimes. total_ht, total_tva, total_ttc, total_recurrent_mensuel_ht, budget_alloue, capital, chiffre_affaires : bigint. JAMAIS de flottant, ni en base, ni en JSON, ni dans une charge utile d'evenement. remise_globale est un decimal(5,2) (pourcentage, pas un montant) ; la couverture de spectre est un decimal(5,4) transporte en CHAINE.",
+
+    "pagination": {
+      "defaut": 25,
+      "maximum": 100,
+      "forme": "page + total (inchange depuis ARCHI-L0)",
+      "_obligatoire_sur": "Les cinq listes de L2 sans exception : GET /tiers, /pistes, /activites, /devis, /tiers/{id}/contacts. Huit des dix tables de L2 sont a volume attendu ELEVE — une liste non paginee sur core.activite chargerait l'historique complet d'une filiale dans la memoire du serveur.",
+      "_regle_du_total": "Le total rendu est le total APRES application du Global Scope et du scope de visibilite, jamais le total de la table. C'est exactement le defaut mesure en L1 (CA-19bis : total=7 au lieu de 2) : le total est un canal de fuite aussi surement que les elements. Verifie par le test de liste."
+    },
+
+    "enveloppe_erreur": { "message": "string", "code": "string", "erreurs": "object (422 uniquement)" },
+
+    "evenements_core": {
+      "_autorite": "ADR-L2-01 fait foi. Ce bloc est le resume opposable aux modules consommateurs de L3 a L8.",
+      "emplacement": "app/Modules/Core/Events/ pour LES SIX, y compris SpectreMisAJour que core n'emet pas. Aucun module ne possede un evenement.",
+      "forme": "Classe finale, proprietes promues public readonly, SCALAIRES uniquement. Implemente ShouldDispatchAfterCommit. N'utilise PAS SerializesModels. Aucun modele Eloquent, aucune collection, aucun Carbon dans la charge.",
+      "socle_commun": "filiale_id (int) et declencheur_utilisateur_id (?int) dans les six. filiale_id est IMPOSE au-dela de ce que donne docs/architecture.md : l'ecouteur s'execute sans utilisateur authentifie, donc sans Global Scope utilisable ; sans filiale_id il devrait deviner, et un ecouteur qui devine une filiale est une fuite inter-filiales differee.",
+      "liste": [
+        "PisteQualifiee { piste_id, filiale_id, tiers_id, qualifiee_le, declencheur_utilisateur_id } — emis par TransitionStatutPiste apres commit du passage qualification -> en_cours. Ecouteur pilotage OuvrirEntreePipeline (RG-P03).",
+        "ActiviteEnregistree { activite_id, filiale_id, piste_id (NULLABLE), tiers_id, type_activite_id, date_heure, declencheur_utilisateur_id } — emis a la creation et au correctif. core NE resout PAS compte_rdv : c'est pilotage qui lit core.type_activite (RG-P12).",
+        "DevisEmis { devis_id, filiale_id, piste_id, montant_ht (entier FCFA), devise, emis_le, declencheur_utilisateur_id } — ecouteur MajValeurPiste (RG-P11).",
+        "DevisAccepte { devis_id, filiale_id, piste_id, montant_ht, devise, accepte_le, declencheur_utilisateur_id } — accepte_le est la date d'acceptation SAISIE, jamais la date de traitement : RG-P15 impute au mois d'acceptation et un rejeu ne doit pas changer le mois.",
+        "PistePerdue et PisteAbandonnee { piste_id, filiale_id, motif_id (?int), sortie_le, declencheur_utilisateur_id } — DEUX classes, une interface commune Core\\Events\\Contracts\\SortieDePiste sur laquelle l'ecouteur SortirDuPipeline s'enregistre (RG-P09).",
+        "SpectreMisAJour { piste_id, filiale_id, couverture (CHAINE decimale a 4 decimales), calcule_le, declencheur_utilisateur_id } — DECLARE dans core, EMIS par suivi (L3), CONSOMME par pilotage (L5, RG-P06)."
+      ],
+      "regle_d_emission": "Toujours APRES commit, jamais dedans, et toujours via Core\\Services\\PublicationEvenement::publier(). Aucun appel direct a event() ni Event::dispatch() : seuil chiffre a zero occurrence, verifie par commande.",
+      "regle_de_consommation": "Tout ecouteur implemente ShouldQueue, connexion redis, file 'default', tries = 5, backoff [10, 60, 300, 900]. Tout ecouteur est IDEMPOTENT : upsert ou firstOrCreate sur une cle naturelle de SON schema, jamais un INSERT nu. Exigence a reprendre dans ARCHI-L3 et ARCHI-L5, ou elle devra etre instrumentee — L2 la pose, L2 ne peut pas la verifier faute d'ecouteur existant.",
+      "sens_unique": "pilotage n'emet aucun evenement : il expose des valeurs lues par le front (docs/architecture.md ligne 55). core publie et ne s'ecoute pas — seule exception, l'observer d'audit, qui reste SYNCHRONE : une ecriture metier non auditee doit echouer avec l'action."
+    },
+
+    "forme_imposee_des_policies_commerciales": {
+      "_autorite": "ARCHI-L1-ADDENDUM standards.forme_imposee_des_policies_commerciales, repris SANS MODIFICATION et outille par ADR-L2-02.",
+      "squelette": "return RolesCumules::unAuMoins($u, fn (string $role): bool => match ($role) { 'commercial' => <predicat sur $u->id et l'objet>, 'responsable_commercial' => <predicat sur $u->equipe_id>, 'dg_filiale' => $u->filiale_id !== null && $u->filiale_id === $objet->filiale_id, 'dirigeant_groupe' => $u->superviseFiliale($objet->filiale_id), 'admin_groupe' => false, default => false, });",
+      "instruction_unique": "Le corps de la methode est CETTE SEULE INSTRUCTION. Rien avant, rien apres. C'est ce qui ne laisse aucun endroit ou ecrire le return anticipe de BUG-L1-14. Garde executable : aucun `if (`, `else`, `?:`, `??`, `foreach` dans un fichier de Policy, exactement un return par methode publique.",
+      "propriete_nommee": "MONOTONIE DE L'OCTROI — ajouter un role a un compte ne lui retire jamais un acces. Verifiee sur TOUTES les paires de roles, pour toutes les Policies commerciales, par un test generique. C'est le seul enonce qui couvre a la fois BUG-L1-14 (court-circuit) et CA-19 (contamination).",
+      "interdictions": [
+        "Aucun appel a filialesAutorisees() dans une Policy, directement ou via un helper. Zero occurrence, verifie par commande.",
+        "Aucune lecture de $u->role : la colonne n'existe pas (EC-03). Le pseudo-code `match ($u->role)` de docs/securite-droits.md ligne 42 est FAUX et ne doit pas etre recopie.",
+        "Aucun `if hasRole(admin_groupe) return false` en tete : transformation d'une absence d'octroi en interdiction, casse le cumul.",
+        "Aucune branche 'dirigeant_groupe' sur une methode d'ECRITURE : lecture seule sur le contenu commercial (RG-06, RG-P01). Son absence refuse par default => false, ce qui est monotone.",
+        "Aucune methode delete / supprimer dans les cinq Policies de L2 (RG-22, ADR-L2-06)."
+      ],
+      "deux_mecanismes_jamais_un_seul": "Les LISTES filtrent en base par un scope de visibilite (une requete) ; les FICHES chargent par anticipation et la Policy travaille en memoire. view() est appelee une fois par ligne : l'evaluer par requete, c'est 25 requetes par page (docs/securite-droits.md lignes 81-103)."
+    },
+
+    "detection_de_doublon": "ADR-L2-03. Deux legs indexes, deux issues distinctes : nom strictement identique (lower, apres normalisation a l'ecriture) -> 409 'doublon_nom_identique' NON confirmable, adosse a l'index unique partiel ; RCCM identique seul -> 409 'doublon_rccm_probable' CONFIRMABLE par confirmer_doublon=true. Ce drapeau ne desactive JAMAIS le leg nom. La recherche est soumise au Global Scope : un homonyme d'une autre filiale n'est pas un doublon et ne doit pas etre revele.",
+
+    "conversion_prospect_client": "ADR-L2-04. La demande est une ligne core.historique_statut_tiers a valide_par NULL ; tiers.statut ne bascule qu'a la validation. Irreversible : client -> prospect refuse en 409 par TransitionStatutTiers. Les cinq champs de facturation sont exiges par la FormRequest et le service, JAMAIS par un CHECK de table (l'import initial les ignore legitimement). Toute lecture d'historique destinee a l'affichage ou au comptage filtre valide_par IS NOT NULL, via le scope valides().",
+
+    "totaux_de_devis": "ADR-L2-05. core.devis.total_* fait TOUJOURS autorite. Saisi par l'API si et seulement si le module suivi est INACTIF pour la filiale ; sinon 422 'totaux_calcules_par_le_module_suivi' et seul Suivi\\Services\\CalculDevis les ecrit (L4). core ne lit JAMAIS suivi.ligne_devis, dans aucune configuration.",
+
+    "suppression_physique": "INTERDITE sur les dix tables (RG-22, regle 4 de CLAUDE.md). Aucun SoftDeletes (aucune colonne deleted_at au schema), aucune route DELETE, aucune methode de suppression dans les Policies, aucune FK ON DELETE CASCADE ou SET NULL vers tiers, piste, activite, devis. Sortie par archive = true, statut = 'archive', actif = false ou statut de devis, selon l'entite. Les filtres par defaut des listes passent par un scope nomme actifs(), jamais par un where recopie."
+  },
+
+  "seuils_qualite": {
+    "_repris": "Les seuils d'ARCHI-L1 et de son ADDENDUM restent en vigueur A L'IDENTIQUE. Ils sont recopies parce qu'un contrat doit se lire seul, pas parce qu'ils changent. Les seuils NOUVEAUX de L2 sont marques comme tels : ils sont tous exprimes en nombre ou en pourcentage, et tous verifiables par une commande. Un seuil qu'aucune commande ne verifie n'est pas un seuil.",
+
+    "couverture_couche_metier": 85,
+    "_perimetre_couche_metier": "app/Modules/*/Services et app/Modules/*/Policies. ATTENTION — PORTE TOUJOURS VACANTE : ni Xdebug ni PCOV sur le poste (BUG-L1-09, mesure de l'audit L1). Elle n'est NI TENUE NI INFIRMEE et ne doit pas etre declaree tenue. Elle devient PLUS critique en L2 qu'en L1 : cinq regles metier de ce lot n'ont aucune contrainte de base qui les porte (RG-10, irreversibilite de la conversion, cinq champs de facturation, coherence porteur/affectation, unicite du porteur actif) — leur test de service est leur seul filet. Recommandation a l'ingenieur-devops : installer un pilote de couverture AVANT la fin de L2, sans quoi ce seuil restera decoratif sur le lot ou il compte le plus.",
+    "couverture_globale_plancher": 60,
+    "complexite_cyclomatique_max": 10,
+    "longueur_fonction_max": 50,
+    "profondeur_imbrication_max": 3,
+    "niveau_analyse_statique": 6,
+    "style_bloquant": true,
+    "requetes_max_ecran_liste": 12,
+    "requetes_max_resolution_perimetre": 1,
+    "_requetes_max_resolution_perimetre": "INCHANGE ET NON NEGOCIABLE. core.perimetre_supervision est lue AU PLUS UNE FOIS par requete HTTP, y compris sur les cinq listes de L2 qui sont les premieres de nature Commerciale. A verifier par assertQueryCount a par_page=1 puis 100 sur chacune des cinq.",
+
+    "occurrences_de_filialesAutorisees_dans_les_policies": 0,
+    "_occurrences_de_filialesAutorisees_dans_les_policies": "REPRIS D'ARCHI-L1-ADDENDUM. Commande : grep -rn \"filialesAutorisees(\" app/Modules/*/Policies/ — attendu : AUCUNE ligne.",
+
+    "policies_commerciales_couvertes_par_un_test_de_cumul": 100,
+    "_policies_commerciales_couvertes_par_un_test_de_cumul": "REPRIS. Les CINQ Policies de L2 (Tiers, Contact, Piste, Activite, Devis) portent chacune le test discriminant (cumul admin_groupe + dirigeant_groupe a perimetre partiel : true sur A, false sur B) ET son miroir (admin_groupe seul : false partout). Zero exception. Verifiable SANS pilote de couverture, c'est ce qui le rend utilisable des maintenant.",
+
+    "policies_commerciales_couvertes_par_le_test_de_monotonie": 100,
+    "_policies_commerciales_couvertes_par_le_test_de_monotonie": "NOUVEAU SEUIL L2, ADR-L2-02. Toute Policy commerciale enregistree par Gate::policy() est couverte par le test generique de monotonie sur TOUTES les paires de roles. La decouverte se fait par reflexion sur les Policies enregistrees : une Policy ajoutee en L3, L5 ou L6 est couverte automatiquement, ou fait echouer la suite si elle ne peut pas l'etre. C'est le filet qui manquait a BUG-L1-14.",
+
+    "occurrences_de_flot_de_controle_dans_les_policies": 0,
+    "_occurrences_de_flot_de_controle_dans_les_policies": "NOUVEAU SEUIL L2, ADR-L2-02 garde 1. Aucun `if (`, `else`, `?:`, `??` ni `foreach` dans app/Modules/*/Policies/*Policy.php, et exactement UN return par methode publique. Commande : grep -rnE \"if \\(|else|foreach|\\?\\?|\\? .* :\" app/Modules/*/Policies/*Policy.php — attendu : AUCUNE ligne. Double par un test Pest pour qu'il tourne dans php artisan test. LIMITE : ne couvre ni les methodes privees ni les predicats du modele.",
+
+    "appels_directs_a_event_ou_dispatch_hors_PublicationEvenement": 0,
+    "_appels_directs_a_event_ou_dispatch_hors_PublicationEvenement": "NOUVEAU SEUIL L2, ADR-L2-01 point 5. Commande : grep -rnE \"(^|[^a-zA-Z])event\\(|Event::dispatch\\(\" app/Modules/ --include=*.php | grep -v PublicationEvenement.php — attendu : AUCUNE ligne. Un service qui emet directement contourne le try/catch qui garantit le non-blocage : l'action metier reussirait et l'appelant recevrait un 500.",
+
+    "references_croisees_suivi_pilotage": 0,
+    "_references_croisees_suivi_pilotage": "REPRIS de docs/tests.md § 2 et ELARGI. Trois commandes, toutes a zero ligne : (a) grep -rn \"Modules\\\\\\\\Suivi\" app/Modules/Pilotage/ ; (b) grep -rn \"Modules\\\\\\\\Pilotage\" app/Modules/Suivi/ ; (c) aucune FK croisant les schemas suivi et pilotage, lue dans information_schema contre PostgreSQL reel. Vide en L2 par construction (ni suivi ni pilotage n'ont de code), et cable EN L2 pour que le premier fichier de L3 le rencontre.",
+
+    "modeles_commerciaux_declarant_leur_nature": 100,
+    "_modeles_commerciaux_declarant_leur_nature": "REPRIS de l'ADDENDUM (test d'architecture 2), applique aux DIX modeles de L2. Verifie par reflexion : (new ReflectionMethod($modele, 'natureCloisonnement'))->getDeclaringClass()->getName() === $modele. Le defaut ::Commerciale du trait protege celui qui oublie, il ne le dispense pas.",
+
+    "tables_de_L2_sans_filiale_id": 0,
+    "_tables_de_L2_sans_filiale_id": "NOUVEAU SEUIL L2. Les DIX tables portent filiale_id NOT NULL et le trait AppartientAFiliale, tables de liaison et d'historique comprises. Lu dans information_schema.columns, contre PostgreSQL reel. Une table metier sans filiale_id est une table sans Global Scope, donc une fuite par jointure.",
+
+    "routes_DELETE_sur_les_entites_protegees": 0,
+    "_routes_DELETE_sur_les_entites_protegees": "NOUVEAU SEUIL L2, ADR-L2-06. Commande : php artisan route:list --method=DELETE — aucune route sur /tiers, /contacts, /pistes, /activites, /devis. Double par un test Pest sur la table de routage.",
+
+    "fk_cascadantes_vers_entites_protegees": 0,
+    "_fk_cascadantes_vers_entites_protegees": "NOUVEAU SEUIL L2, ADR-L2-06. Aucune FK ON DELETE CASCADE ni SET NULL pointant vers core.tiers, core.piste, core.activite, core.devis. Lu dans information_schema.referential_constraints. C'est le chemin de suppression que ni la revue de code ni les routes ne voient.",
+
+    "vulnerabilites_tolerees": {
+      "critique": 0,
+      "haute": 0,
+      "moyenne": "a arbitrer et a consigner dans dette_assumee avec sa date",
+      "_commande": "composer audit --abandoned=report + node ~/.claude/equipe/outils/scanner-secrets.mjs ."
+    },
+
+    "_aucune_dependance_ajoutee_en_L2": "AUCUNE. Ni pg_trgm, ni unaccent, ni package Composer. Les trois candidats examines sont ecartes faute d'exigence qui les porte, et chacun est consigne : pg_trgm (detection approchee, ADR-L2-03 option C), boite d'envoi transactionnelle (ADR-L2-01 option C), classe de base de Policy (ADR-L2-02 option C). Une dependance ajoutee est une dependance a mettre a jour, a auditer et a retirer un jour.",
+
+    "_commandes_de_verification": [
+      "./vendor/bin/pint --test",
+      "./vendor/bin/phpstan analyse --level=6",
+      "./vendor/bin/phpmd app text phpmd.xml",
+      "php artisan test",
+      "grep -rn \"filialesAutorisees(\" app/Modules/*/Policies/                    (attendu : aucune ligne)",
+      "grep -rnE \"if \\(|else|foreach\" app/Modules/*/Policies/*Policy.php         (attendu : aucune ligne)",
+      "grep -rn \"SoftDeletes\" app/Modules/Core/Models/                            (attendu : aucune ligne)",
+      "grep -rn \"Event::dispatch(\" app/Modules/ | grep -v PublicationEvenement    (attendu : aucune ligne)",
+      "php artisan route:list --method=DELETE                                      (attendu : aucune route sur les cinq prefixes)",
+      "composer audit --abandoned=report",
+      "node ~/.claude/equipe/outils/scanner-secrets.mjs ."
+    ]
+  },
+
+  "_note_modele_donnees": "AUCUNE TABLE, AUCUNE COLONNE N'EST INVENTEE ICI. Toutes les entites et tous les attributs ci-dessous sont repris de docs/schema-donnees.md (§ Schema core, lignes 178 a 339). Les seuls ajouts sont des INDEX et des CONTRAINTES, qui ne creent aucune donnee : ils sont chacun justifies par un acces nomme. Les entites prefixees d'un _statut RAPPEL sont livrees en L0/L1 et ne sont PAS modifiees par L2 : elles ne figurent ici que comme CIBLES de cle etrangere, pour que l'audit de schema puisse resoudre les references. ARCHI-L0 et ARCHI-L1 font foi sur leur structure complete ; la liste d'attributs qui en est donnee est volontairement reduite a ce que L2 lit.",
+
+  "modele_donnees": [
+    {
+      "entite": "core.tiers",
+      "_source": "docs/schema-donnees.md lignes 178-211. Colonnes de facturation : bloc [A MIGRER - validation MOA requise], attendu en L2.",
+      "_nature_cloisonnement": "Commerciale (ARCHI-L1-ADDENDUM standards.nature_de_cloisonnement_d_un_modele). Trait AppartientAFiliale + declaration explicite dans la classe.",
+      "volume_attendu": "eleve",
+      "attributs": [
+        "id", "code_client", "raison_sociale", "groupe_appartenance", "forme_juridique",
+        "capital", "activite", "rccm", "compte_contribuable", "adresse_geo", "adresse_postale",
+        "ville", "email", "site_web", "telephone", "fax", "nb_filiales", "nb_agences",
+        "date_creation", "effectif", "chiffre_affaires", "actionnariat", "statut",
+        "converti_at", "complete_pct", "adresse_facturation", "conditions_paiement",
+        "created_at", "updated_at"
+      ],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "titulaire_id", "reference": "core.utilisateur" },
+        { "colonne": "piste_origine_id", "reference": "core.piste" },
+        { "colonne": "devis_origine_id", "reference": "core.devis" },
+        { "colonne": "contact_facturation_id", "reference": "core.contact" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": [
+        "filiale_id", "titulaire_id", "piste_origine_id", "devis_origine_id",
+        "contact_facturation_id", "created_by", "updated_by",
+        "statut", "raison_sociale", "rccm"
+      ],
+      "unicite": ["code_client"],
+      "contraintes": [
+        "UNIQUE (filiale_id, code_client) WHERE code_client IS NOT NULL — « code_client varchar(20) NULL UNIQUE par filiale » (schema ligne 179). L'unicite est par filiale, jamais globale : deux filiales peuvent avoir le meme code.",
+        "CREATE UNIQUE INDEX uq_tiers_raison_sociale_active ON core.tiers (filiale_id, lower(raison_sociale)) WHERE statut <> 'archive' — index unique partiel de RG-21 (schema ligne 186). Le predicat WHERE statut <> 'archive' est une DECISION de ce contrat, voir ADR-L2-03 et ambiguites_moa_a_trancher : le schema dit « partiel » sans donner son predicat. Il porte aussi la DETECTION exacte de doublon : la recherche prealable lit lower(raison_sociale) et utilise cet index.",
+        "INDEX core.tiers (rccm) WHERE rccm IS NOT NULL — AJOUT justifie par un acces nomme : RG-21 interroge le RCCM a CHAQUE POST /tiers. Sans lui, un balayage complet d'une table a volume eleve par creation de tiers. Non unique : deux fiches peuvent porter le meme RCCM le temps de l'arbitrage du doublon (l'alerte n'est pas bloquante).",
+        "INDEX core.tiers (filiale_id, statut) — GET /tiers ?statut est le filtre de liste le plus frequent (docs/api.md ligne 56). La colonne statut seule est a trop faible cardinalite pour porter un index utile : c'est le couple qui est declare.",
+        "CHECK (statut IN ('prospect','client','ancien_client','archive')) — enum de schema ligne 183, pose en CHECK et non en type ENUM PostgreSQL (ADR-L0 : un type ENUM se modifie mal en migration).",
+        "CHECK (complete_pct BETWEEN 0 AND 100).",
+        "AUCUN CHECK n'exige rccm / compte_contribuable / adresse_facturation / contact_facturation_id / conditions_paiement au statut 'client' — deliberement, et le schema le motive (lignes 199-206) : l'import initial reprend des clients existants sans dossier de facturation, un CHECK le bloquerait. L'exigence de RG-25 / EF-4.2 est portee par Core\\Services\\ConversionTiers et sa FormRequest, et par un test de service. Voir ADR-L2-04.",
+        "contact_facturation_id : FK ON DELETE RESTRICT. Le contact doit appartenir AU MEME tiers — controle porte par la FormRequest (exists filtre sur tiers_id) ET re-verifie dans la transaction du service (fenetre TOCTOU), pas par une FK composite : celle-ci exigerait un UNIQUE (id, tiers_id) redondant sur core.contact (schema lignes 208-211).",
+        "piste_origine_id et devis_origine_id creent un cycle de references tiers -> piste -> tiers : ces deux FK sont ajoutees par une migration ALTER TABLE DISTINCTE, posee APRES la creation de core.piste et core.devis. Une FK declaree dans la migration de creation de core.tiers echouerait sur une base vierge. C'est une contrainte d'ORDRE, pas de modele.",
+        "SUPPRESSION PHYSIQUE INTERDITE (RG-22) : archivage par statut = 'archive' via POST /tiers/{id}/archiver { motif }. Aucun SoftDeletes (aucune colonne deleted_at n'existe au schema), aucune methode supprimer() dans la Policy, aucune route DELETE. Voir ADR-L2-06."
+      ]
+    },
+    {
+      "entite": "core.historique_statut_tiers",
+      "_source": "docs/schema-donnees.md ligne 213-214.",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "moyen",
+      "attributs": ["id", "ancien_statut", "nouveau_statut", "motif", "date", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "tiers_id", "reference": "core.tiers" },
+        { "colonne": "piste_id", "reference": "core.piste" },
+        { "colonne": "devis_id", "reference": "core.devis" },
+        { "colonne": "valide_par", "reference": "core.utilisateur" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "tiers_id", "piste_id", "devis_id", "valide_par", "created_by", "updated_by", "date"],
+      "unicite": [],
+      "contraintes": [
+        "Table en AJOUT SEUL (append-only) : aucune mise a jour, aucune suppression, sauf le renseignement de valide_par a la validation de conversion — seule colonne modifiable apres insertion (ADR-L2-04).",
+        "CREATE UNIQUE INDEX uq_conversion_en_attente ON core.historique_statut_tiers (tiers_id) WHERE nouveau_statut = 'client' AND valide_par IS NULL — AJOUT : au plus UNE demande de conversion en attente par tiers. Sans lui, deux POST /tiers/{id}/convertir concurrents creent deux demandes et la seconde validation est un no-op silencieux.",
+        "INDEX (tiers_id, date DESC) — la fiche tiers affiche l'historique du plus recent au plus ancien.",
+        "piste_id et devis_id renseignes quand la transition est causee par une piste gagnee ou un devis accepte (SC-01) : ils alimentent tiers.piste_origine_id / devis_origine_id."
+      ]
+    },
+    {
+      "entite": "core.contact",
+      "_source": "docs/schema-donnees.md ligne 216-217.",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "eleve",
+      "attributs": ["id", "nom", "prenom", "fonction", "telephone", "email", "actif", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "tiers_id", "reference": "core.tiers" },
+        { "colonne": "fonction_decisionnelle_id", "reference": "core.fonction_decisionnelle" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "tiers_id", "fonction_decisionnelle_id", "created_by", "updated_by", "actif"],
+      "unicite": [],
+      "contraintes": [
+        "INDEX (tiers_id) WHERE actif = true — GET /tiers/{id}/contacts n'affiche que les contacts actifs par defaut ; c'est l'acces le plus frequent et il porte aussi la liste deroulante du destinataire de devis.",
+        "SUPPRESSION PHYSIQUE : non interdite par RG-22 (qui vise piste, activite, devis, evaluation) mais INTERDITE par construction ici — actif = false est la desactivation, et ON DELETE RESTRICT sur tiers.contact_facturation_id empeche de toute facon de supprimer un contact de facturation. Aucune route DELETE /contacts/{id} : docs/api.md ligne 63 n'en publie pas.",
+        "AUCUNE unicite sur (tiers_id, email) : le schema n'en pose pas et deux contacts peuvent partager une adresse generique de societe. Ne pas en ajouter une sans demande MOA."
+      ]
+    },
+    {
+      "entite": "core.piste",
+      "_source": "docs/schema-donnees.md lignes 219-226 et migration de reference docs/exemples/migrations/2026_09_14_000010_create_core_piste_table.php.",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "eleve",
+      "attributs": [
+        "id", "intitule", "besoin", "budget_alloue", "contraintes", "date_decision_estimee",
+        "premier_contact_nom", "premier_contact_fonction", "premier_contact_pouvoir",
+        "date_premier_contact", "statut", "concurrence", "archive", "created_at", "updated_at"
+      ],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "tiers_id", "reference": "core.tiers" },
+        { "colonne": "origine_contact_id", "reference": "core.origine_contact" },
+        { "colonne": "motif_id", "reference": "core.motif_perte" },
+        { "colonne": "porteur_id", "reference": "core.utilisateur" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": [
+        "filiale_id", "tiers_id", "origine_contact_id", "motif_id", "porteur_id",
+        "created_by", "updated_by", "statut", "date_decision_estimee"
+      ],
+      "unicite": [],
+      "contraintes": [
+        "CHECK (statut IN ('qualification','en_cours','offre_emise','negociation','gagnee','perdue','abandonnee','veille')).",
+        "CHECK (concurrence IN ('oui','non','inconnu')) DEFAULT 'inconnu'. La colonne vit dans core et non dans suivi : les DEUX modules la lisent (RG-P05, schema ligne 226).",
+        "CHECK (motif_id IS NOT NULL) si statut IN ('perdue','abandonnee') — porte par Core\\Services\\TransitionStatutPiste, PAS par la base : un CHECK de table figerait la regle au moment de la migration alors que la transition est deja validee en amont. Un test de service le verrouille.",
+        "CHECK (budget_alloue >= 0) — bigint FCFA entier, jamais de flottant (CLAUDE.md regle 6).",
+        "CHECK (premier_contact_pouvoir BETWEEN 1 AND 5) si non null.",
+        "INDEX (filiale_id, statut) WHERE archive = false — GET /pistes ?statut est l'ecran de liste principal et il exclut par defaut les pistes archivees. L'index partiel evite que la croissance des archives degrade l'ecran courant (ET-03).",
+        "INDEX (porteur_id) WHERE archive = false — « mes pistes ».",
+        "porteur_id est une valeur courante DENORMALISEE, la source de verite etant core.affectation_piste (schema lignes 263-267). Invariant a tester : piste.porteur_id vaut toujours l'utilisateur_id de l'unique ligne role='porteur' AND date_fin IS NULL. Les deux ecritures se font dans LA MEME transaction, dans Core\\Services\\AffectationPiste.",
+        "AUCUNE colonne equipe_id — elle n'existe pas et ne doit pas etre creee : ADR-L0-11 et docs/securite-droits.md lignes 54-65 et 110-112. L'equipe d'une piste se DERIVE des intervenants actifs. Une colonne equipe_id comparee a null rendrait toute piste visible par tout responsable commercial : faille d'autorisation silencieuse, deja documentee.",
+        "SUPPRESSION PHYSIQUE INTERDITE (RG-22) : archive = true. Aucun SoftDeletes, aucune route DELETE, aucune methode supprimer() dans PistePolicy."
+      ]
+    },
+    {
+      "entite": "core.historique_statut_piste",
+      "_source": "docs/schema-donnees.md lignes 228-229.",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "eleve",
+      "attributs": ["id", "ancien_statut", "nouveau_statut", "commentaire", "date", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "piste_id", "reference": "core.piste" },
+        { "colonne": "motif_id", "reference": "core.motif_perte" },
+        { "colonne": "auteur_id", "reference": "core.utilisateur" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "piste_id", "motif_id", "auteur_id", "created_by", "updated_by", "date"],
+      "unicite": [],
+      "contraintes": [
+        "Table en AJOUT SEUL : ni UPDATE ni DELETE. C'est la trace d'historisation exigee par RG-22 en contrepartie de l'absence de suppression.",
+        "INDEX (piste_id, date DESC) — la fiche piste affiche le fil des changements de statut.",
+        "Ecrite dans LA MEME TRANSACTION que la mise a jour de piste.statut, par Core\\Services\\TransitionStatutPiste. Un historique ecrit hors transaction produit un fil qui ment apres un echec partiel.",
+        "L'evenement core correspondant (PisteQualifiee, PistePerdue, PisteAbandonnee) est publie APRES le commit de cette transaction, jamais dedans : ADR-L2-01."
+      ]
+    },
+    {
+      "entite": "core.affectation_piste",
+      "_source": "docs/schema-donnees.md lignes 231-271. Bloc [A MIGRER - validation MOA requise], VALIDE MOA, attendu en L2.",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "eleve",
+      "attributs": ["id", "role", "date_debut", "date_fin", "motif", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "piste_id", "reference": "core.piste" },
+        { "colonne": "utilisateur_id", "reference": "core.utilisateur" },
+        { "colonne": "attribue_par", "reference": "core.utilisateur" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "piste_id", "utilisateur_id", "attribue_par", "created_by", "updated_by"],
+      "unicite": [],
+      "contraintes": [
+        "CHECK (role IN ('porteur','co_commercial')).",
+        "CHECK (date_fin IS NULL OR date_fin >= date_debut).",
+        "CREATE UNIQUE INDEX uq_affectation_piste_active ON core.affectation_piste (piste_id, utilisateur_id) WHERE date_fin IS NULL — un utilisateur n'a qu'un role actif par piste.",
+        "CREATE UNIQUE INDEX uq_affectation_piste_porteur ON core.affectation_piste (piste_id) WHERE role = 'porteur' AND date_fin IS NULL — EXACTEMENT un porteur actif (RG-02).",
+        "INDEX (utilisateur_id) WHERE date_fin IS NULL — « mes pistes ».",
+        "INDEX (piste_id) WHERE date_fin IS NULL — derivation de l'equipe d'une piste. C'est l'index qui rend tenable PistePolicy::view : sans lui, le whereExists de Piste::scopeVisiblePar balaye la table a chaque ligne de liste (docs/securite-droits.md lignes 100-103).",
+        "AUCUNE ligne n'est supprimee (RG-22, EF-7.6) : une reaffectation renseigne date_fin et cree une nouvelle ligne. date_fin est la SEULE colonne modifiable apres insertion.",
+        "RG-02 « tous rattaches a la filiale de la piste » : controle par Core\\Services\\AffectationPiste et un test dedie, pas par une FK composite — core.utilisateur.filiale_id est nullable (comptes groupe), le UNIQUE (id, filiale_id) requis serait donc impossible a poser (schema lignes 269-271)."
+      ]
+    },
+    {
+      "entite": "core.piste_categorie_solution",
+      "_source": "docs/schema-donnees.md lignes 273-300. Bloc [A MIGRER - validation MOA requise], VALIDE MOA, attendu en L2.",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "eleve",
+      "attributs": ["id", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "piste_id", "reference": "core.piste" },
+        { "colonne": "categorie_solution_id", "reference": "core.categorie_solution" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "piste_id", "categorie_solution_id", "created_by", "updated_by"],
+      "unicite": [],
+      "contraintes": [
+        "UNIQUE (piste_id, categorie_solution_id).",
+        "INDEX (categorie_solution_id) — sert le SENS INVERSE : trouver les lignes d'offre candidates via pilotage.ligne_offre_categorie (EF-P2.2). C'est une lecture de pilotage sur une table de core, pas une lecture de pilotage sur suivi.",
+        "ELLE VIT DANS core, PAS DANS suivi, et ce placement est une condition de la regle 1 de CLAUDE.md : pilotage doit la lire pour proposer la ligne d'offre (EF-P2.3). La placer dans suivi creerait exactement la dependance interdite. Toute proposition de l'y deplacer est a rejeter.",
+        "Ne se confond pas avec suivi.solution_existante (solutions EN PLACE chez le tiers, propres au CRM, lot L3) : l'une decrit ce qui est VISE, l'autre ce qui EST INSTALLE.",
+        "AUCUNE colonne 'principale' : EF-7.8 n'en demande pas, et la ligne d'offre principale d'une piste vit dans pilotage.entree_pipeline.ligne_offre_id (RG-P02)."
+      ]
+    },
+    {
+      "entite": "core.activite",
+      "_source": "docs/schema-donnees.md lignes 302-306.",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "eleve",
+      "_volume": "TABLE LA PLUS VOLUMINEUSE DE L2 : plusieurs lignes par piste et par semaine, jamais purgees (RG-22). C'est elle qui dimensionne l'ecran d'historique et le comptage de RDV qualifies de pilotage (RG-P12).",
+      "attributs": [
+        "id", "date_heure", "duree_minutes", "objet", "compte_rendu",
+        "latitude", "longitude", "created_at", "updated_at"
+      ],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "piste_id", "reference": "core.piste" },
+        { "colonne": "tiers_id", "reference": "core.tiers" },
+        { "colonne": "type_activite_id", "reference": "core.type_activite" },
+        { "colonne": "auteur_id", "reference": "core.utilisateur" },
+        { "colonne": "correctif_de_id", "reference": "core.activite" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": [
+        "filiale_id", "piste_id", "tiers_id", "type_activite_id", "auteur_id",
+        "correctif_de_id", "created_by", "updated_by", "date_heure"
+      ],
+      "unicite": [],
+      "contraintes": [
+        "date_heure JAMAIS dans le futur (RG-10) — porte par la FormRequest et par Core\\Services\\EnregistrementActivite, PAS par un CHECK : now() n'est pas immutable, PostgreSQL refuse un CHECK qui l'appelle. 422 si date future (docs/api.md ligne 71). C'est un cas ou la base ne PEUT PAS etre le filet : le test l'est.",
+        "Modification libre pendant delai_modification_activite_heures (parametre filiale, defaut 48 — schema ligne 150), puis 403 et POST /activites/{id}/correctif. Le correctif est une NOUVELLE ligne portant correctif_de_id ; la ligne d'origine n'est jamais ecrasee (RG-22).",
+        "type_activite_id est NOT NULL — AJOUT DU 17/09/2026 (ARB-L2-02). Seuls piste_id, duree_minutes, compte_rendu, latitude, longitude et correctif_de_id sont nullables sur cette table ; ce bloc ne le disait pas et API-L2 avait declare type_activite_id nullable en ecriture, donc plus permissif que la base — un client conforme au contrat recevait un 500 sur violation de contrainte (meme defaut que BUG-L1-05 en L1). La base a raison et ne bouge pas : docs/schema-donnees.md ligne 305 ne marque PAS NULL sur type_activite_id alors qu'il le marque sur les voisins, et RG-P12 fait dependre le comptage des RDV qualifies du type transporte par ActiviteEnregistree, dont la charge utile declare type_activite_id en int NON nullable (ADR-L2-01 point 3.b). Une activite sans type ne serait pas une donnee manquante visible : elle serait un RDV qui n'existe pas dans le chiffre de pilotage. API-L2 a ete aligne, AUCUNE migration n'a ete creee ni modifiee.",
+        "CHECK (correctif_de_id IS NULL OR correctif_de_id <> id) — une activite n'est pas son propre correctif.",
+        "CHECK (duree_minutes > 0) si non null.",
+        "CHECK ((latitude IS NULL) = (longitude IS NULL)) — une demi-coordonnee ne localise rien.",
+        "INDEX (piste_id, date_heure DESC) — fil d'activites d'une piste, ecran le plus consulte. INDEX (filiale_id, date_heure DESC) — GET /activites ?du&au.",
+        "INDEX (tiers_id, date_heure DESC) — l'activite peut exister SANS piste (piste_id NULL : prospection amont, EF-5.7) ; l'acces par tiers ne peut donc pas passer par la piste.",
+        "SUPPRESSION PHYSIQUE INTERDITE (RG-22). Aucun SoftDeletes, aucune route DELETE, aucune methode supprimer() dans ActivitePolicy."
+      ]
+    },
+    {
+      "entite": "core.participant_activite",
+      "_source": "docs/schema-donnees.md lignes 308-309.",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "eleve",
+      "attributs": ["id", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "activite_id", "reference": "core.activite" },
+        { "colonne": "contact_id", "reference": "core.contact" },
+        { "colonne": "utilisateur_id", "reference": "core.utilisateur" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "activite_id", "contact_id", "utilisateur_id", "created_by", "updated_by"],
+      "unicite": [],
+      "contraintes": [
+        "CHECK ((contact_id IS NOT NULL)::int + (utilisateur_id IS NOT NULL)::int = 1) — « l'un des deux » (schema ligne 309), donc exactement un, jamais zero ni les deux. Une ligne a deux nuls serait un participant sans identite et passerait silencieusement.",
+        "CREATE UNIQUE INDEX uq_participant_contact ON core.participant_activite (activite_id, contact_id) WHERE contact_id IS NOT NULL — pas deux fois le meme participant.",
+        "CREATE UNIQUE INDEX uq_participant_utilisateur ON core.participant_activite (activite_id, utilisateur_id) WHERE utilisateur_id IS NOT NULL.",
+        "INDEX (contact_id) — alimente le spectre de decision de L3 (quels decideurs ont ete vus) SANS que suivi ait besoin d'une table a lui : suivi lit core.participant_activite, il ne la duplique pas.",
+        "filiale_id present malgre le caractere de table de liaison : convention commune du schema (lignes 3-7) et regle 2 de CLAUDE.md. Une table de liaison sans filiale_id est une table sans Global Scope, donc une fuite possible par jointure."
+      ]
+    },
+    {
+      "entite": "core.devis",
+      "_source": "docs/schema-donnees.md lignes 317-326. EN-TETE SEUL en L2 : les lignes (suivi.ligne_devis) sont L4.",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "moyen",
+      "attributs": [
+        "id", "numero", "version", "date_emission", "date_validite", "date_acceptation",
+        "total_ht", "total_tva", "total_ttc", "total_recurrent_mensuel_ht",
+        "duree_engagement_mois", "devise", "remise_globale", "statut", "pdf_path",
+        "mode_remise", "externe", "created_at", "updated_at"
+      ],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "piste_id", "reference": "core.piste" },
+        { "colonne": "parent_id", "reference": "core.devis" },
+        { "colonne": "contact_destinataire_id", "reference": "core.contact" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": [
+        "filiale_id", "piste_id", "parent_id", "contact_destinataire_id",
+        "created_by", "updated_by", "statut", "numero", "date_emission"
+      ],
+      "unicite": [],
+      "contraintes": [
+        "UNIQUE (filiale_id, numero) WHERE numero IS NOT NULL — « numero varchar(30) NULL UNIQUE par filiale » (schema ligne 318). Le partiel est indispensable : en L2 la quasi-totalite des devis ont numero NULL, et un UNIQUE non partiel sur PostgreSQL les accepterait tous (NULL distinct) mais l'index serait inutilement gros.",
+        "CHECK (statut IN ('brouillon','en_validation','valide','emis','accepte','refuse','expire','remplace')) — l'enum COMPLET est pose des L2. Les etats 'en_validation', 'valide' et 'remplace' sont INATTEIGNABLES sans le module suivi : ils ne sont pas retires de l'enum pour autant, sans quoi l'installation d'un second produit exigerait une migration de type. Voir ADR-L2-05.",
+        "CHECK (total_ht >= 0 AND total_tva >= 0 AND total_ttc >= 0 AND total_recurrent_mensuel_ht >= 0) — bigint FCFA ENTIERS, jamais de flottant (CLAUDE.md regle 6).",
+        "CHECK (remise_globale BETWEEN 0 AND 100) — decimal(5,2), pourcentage.",
+        "CHECK (devise = 'XOF') n'est PAS pose : ADR-L0-06, mono-devise XOF en v1 mais la colonne reste char(3) et aucune regle de conversion n'est cablee. Un CHECK figerait une dette deja nommee (docs/decisions.md).",
+        "CHECK (date_validite IS NULL OR date_emission IS NULL OR date_validite >= date_emission).",
+        "CHECK (mode_remise IN ('email','main_propre')) si non null.",
+        "CHECK (parent_id IS NULL OR parent_id <> id).",
+        "INDEX (piste_id, version DESC) — la fiche piste liste les devis et leurs versions.",
+        "INDEX (filiale_id, statut) — GET /devis filtre par statut.",
+        "LES TOTAUX SONT STOCKES SUR L'EN-TETE ET FONT AUTORITE. Qui les ecrit depend du module installe : en L2 / mode autonome Pilocom (EF-P1.6) ils sont SAISIS via la FormRequest ; en L4 ils sont RECALCULES et ecrases par Suivi\\Services\\CalculDevis a partir de suivi.ligne_devis. core ne lit JAMAIS suivi.ligne_devis — c'est ce qui rend l'en-tete autonome. Voir ADR-L2-05.",
+        "AUCUNE numerotation en L2 : RG-32 (sequence par filiale et par annee, sans trou) et core.compteur_devis sont L4. En L2, numero reste NULL, sauf devis externe (externe = true) ou il est saisi. Point signale en ambiguites_moa_a_trancher.",
+        "SUPPRESSION PHYSIQUE INTERDITE (RG-22) : un devis sort par statut ('refuse', 'expire', 'remplace'). Aucun SoftDeletes, aucune route DELETE, aucune methode supprimer() dans DevisPolicy."
+      ]
+    },
+
+    {
+      "entite": "core.filiale",
+      "_statut": "RAPPEL — livree en L0/L1. AUCUNE modification en L2 : ni colonne, ni index, ni contrainte, ni migration. ARCHI-L0 et ARCHI-L1 font foi sur sa structure complete ; les attributs listes sont reduits a ce que L2 lit.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "libelle", "actif"],
+      "cles_etrangeres": [],
+      "index": ["actif"],
+      "unicite": [],
+      "contraintes": ["Cible de la colonne filiale_id de TOUTES les tables de L2 (regle 2 de CLAUDE.md). Aucune table metier de L2 n'existe sans cette FK."]
+    },
+    {
+      "entite": "core.utilisateur",
+      "_statut": "RAPPEL — livree en L1, amendee par ARCHI-L1-ADDENDUM (accesseurs derives, aucune colonne). AUCUNE modification en L2.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "nom", "prenom", "email", "actif"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "equipe_id", "reference": "core.equipe" }
+      ],
+      "index": ["filiale_id", "equipe_id", "actif"],
+      "unicite": ["email"],
+      "contraintes": [
+        "L'index core.utilisateur (equipe_id) est celui que la derivation d'equipe d'une piste emprunte (docs/securite-droits.md ligne 103). Il existe deja : L2 n'en cree pas.",
+        "RG-23 : la desactivation reste bloquee tant que l'utilisateur est porteur de pistes actives ou titulaire de comptes. L2 rend cette regle EXECUTABLE pour la premiere fois (core.piste et core.tiers existent enfin). Le controle appartient a UtilisateurPolicy/Service de L1 et doit etre COMPLETE en L2, pas reecrit."
+      ]
+    },
+    {
+      "entite": "core.equipe",
+      "_statut": "RAPPEL — livree en L1, nature Structure. AUCUNE modification en L2.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "libelle"],
+      "cles_etrangeres": [{ "colonne": "filiale_id", "reference": "core.filiale" }],
+      "index": ["filiale_id"],
+      "unicite": [],
+      "contraintes": ["Cible indirecte des Policies commerciales via core.utilisateur.equipe_id. Jamais referencee directement par une table de L2."]
+    },
+    {
+      "entite": "core.origine_contact",
+      "_statut": "RAPPEL — referentiel livre en L1, nature Structure. AUCUNE modification en L2.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "libelle", "ordre", "actif"],
+      "cles_etrangeres": [{ "colonne": "filiale_id", "reference": "core.filiale" }],
+      "index": ["filiale_id", "actif"],
+      "unicite": [],
+      "contraintes": ["Cible de core.piste.origine_contact_id."]
+    },
+    {
+      "entite": "core.motif_perte",
+      "_statut": "RAPPEL — referentiel livre en L1, nature Structure. AUCUNE modification en L2.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "libelle", "ordre", "actif"],
+      "cles_etrangeres": [{ "colonne": "filiale_id", "reference": "core.filiale" }],
+      "index": ["filiale_id", "actif"],
+      "unicite": [],
+      "contraintes": ["Cible de core.piste.motif_id et de core.historique_statut_piste.motif_id. Son id voyage dans la charge utile des evenements PistePerdue / PisteAbandonnee (ADR-L2-01)."]
+    },
+    {
+      "entite": "core.fonction_decisionnelle",
+      "_statut": "RAPPEL — referentiel livre en L1, nature Structure. AUCUNE modification en L2.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "libelle", "ordre", "actif"],
+      "cles_etrangeres": [{ "colonne": "filiale_id", "reference": "core.filiale" }],
+      "index": ["filiale_id", "actif"],
+      "unicite": [],
+      "contraintes": ["Cible de core.contact.fonction_decisionnelle_id. C'est elle qui rendra le spectre de decision calculable en L3, sans que suivi ait a dupliquer un referentiel."]
+    },
+    {
+      "entite": "core.type_activite",
+      "_statut": "RAPPEL — referentiel livre en L1, nature Structure. AUCUNE modification en L2.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "libelle", "ordre", "compte_rdv", "actif"],
+      "cles_etrangeres": [{ "colonne": "filiale_id", "reference": "core.filiale" }],
+      "index": ["filiale_id", "actif"],
+      "unicite": [],
+      "contraintes": ["compte_rdv : ce type compte comme rendez-vous qualifie (RG-P12). C'est pilotage qui l'interprete, a la reception de ActiviteEnregistree — core ne connait pas la regle, il transporte le type_id (ADR-L2-01)."]
+    },
+    {
+      "entite": "core.categorie_solution",
+      "_statut": "RAPPEL — referentiel livre en L1, nature Structure. AUCUNE modification en L2.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "libelle", "ordre", "actif"],
+      "cles_etrangeres": [{ "colonne": "filiale_id", "reference": "core.filiale" }],
+      "index": ["filiale_id", "actif"],
+      "unicite": [],
+      "contraintes": ["Cible de core.piste_categorie_solution.categorie_solution_id, et pivot de lecture de pilotage vers core (EF-P2.2). Ne jamais la deplacer dans suivi."]
+    }
+  ],
+
+  "conventions": {
+    "_prolonge": "Les conventions d'ARCHI-L0, d'ARCHI-L1 et d'ARCHI-L1-ADDENDUM restent en vigueur SANS EXCEPTION : espaces de noms Modules\\..., logique metier dans les Services et jamais dans les controleurs, toute entree par une FormRequest et toute sortie par une Resource, francais au singulier pour les tables et colonnes, snake_case sans accent, identifiants du CDC (EF-5.6, RG-P08) cites en commentaire au-dessus de toute methode qui implemente une regle, nommage des trois ensembles de filiales (filialesAutorisees / perimetreDeSupervision / perimetreCommercial) et interdiction du mot « perimetre » seul. Ce qui suit les COMPLETE sur ce que L2 apporte de nouveau, et fait autorite sur eux en cas de contradiction — sauf face a ARCHI-L1-ADDENDUM, qui prime.",
+
+    "nature_de_cloisonnement_des_dix_tables_de_L2": "LES DIX SONT DE NATURE COMMERCIALE, sans exception : tiers, historique_statut_tiers, contact, piste, historique_statut_piste, affectation_piste, piste_categorie_solution, activite, participant_activite, devis. Chacune porte le trait AppartientAFiliale ET DECLARE natureCloisonnement() DANS SA PROPRE CLASSE (le defaut ::Commerciale du trait est un filet, pas une dispense — ARCHI-L1-ADDENDUM, test d'architecture 2). Consequence directe et voulue : leur Global Scope lit perimetreCommercial(), donc un compte admin_groupe SEUL obtient l'ensemble vide, donc whereIn('filiale_id', []) donc ZERO ligne sur les dix. C'est la premiere fois que CA-19 devient verifiable sur du contenu commercial reel : jusqu'ici aucun modele de nature Commerciale n'existait.",
+
+    "tables_de_liaison_et_d_historique": "Elles portent filiale_id et le trait, comme les autres. Une table de liaison ou d'historique sans filiale_id est une table sans Global Scope : elle se lit par jointure et la jointure ne rattrape pas ce que le scope n'a pas filtre. Cela vaut nommement pour participant_activite, historique_statut_tiers, historique_statut_piste et piste_categorie_solution. Convention commune du schema (lignes 3-7) et regle 2 de CLAUDE.md ; ce n'est pas une interpretation.",
+
+    "structure_des_services_de_L2": {
+      "regle": "Un service par TRANSITION D'ETAT ou par OPERATION METIER, pas un service par entite. Un TiersService generique deviendrait le fourre-tout du lot et depasserait tous les seuils de complexite au troisieme ajout.",
+      "services_imposes": [
+        "Core\\Services\\DetectionDoublonTiers — RG-21, ADR-L2-03. Rend des candidats, ne decide pas.",
+        "Core\\Services\\ConversionTiers — RG-25, EF-4.2, EF-4.3, ADR-L2-04. Methodes demander() et valider().",
+        "Core\\Services\\TransitionStatutTiers — carte des transitions de statut de tiers, irreversibilite de la conversion.",
+        "Core\\Services\\TransitionStatutPiste — carte des transitions de piste, ecriture de l'historique, publication des evenements PisteQualifiee / PistePerdue / PisteAbandonnee.",
+        "Core\\Services\\AffectationPiste — RG-02, EF-7.2, EF-7.6. Ecrit affectation_piste ET piste.porteur_id dans LA MEME transaction.",
+        "Core\\Services\\EnregistrementActivite — RG-10, delai de modification, correctif, publication d'ActiviteEnregistree.",
+        "Core\\Services\\EmissionDevis et Core\\Services\\ReponseDevis — ADR-L2-05, publication de DevisEmis et DevisAccepte.",
+        "Core\\Services\\TransitionStatutDevis — carte complete des transitions, ecrite en entier des L2 (ADR-L2-05 point 4).",
+        "Core\\Services\\PublicationEvenement — ADR-L2-01 point 5, couche 2. SEUL point d'emission d'evenement du projet."
+      ],
+      "interdiction": "Aucun appel a event() ni a Event::dispatch() hors de PublicationEvenement. Verifie par commande (voir seuils_qualite). Un service qui emet directement contourne le try/catch qui garantit le non-blocage."
+    },
+
+    "transactions_et_evenements": "Ordre impose, sans exception : (1) ouvrir la transaction, (2) ecrire l'entite ET sa ligne d'historique, (3) COMMIT, (4) publier l'evenement via PublicationEvenement. L'evenement implemente de surcroit ShouldDispatchAfterCommit — les deux mecanismes sont cumules volontairement (ADR-L2-01 point 4) : le premier protege de l'oubli du second, le second rend le code lisible sans connaitre le premier. Une entite et son historique ecrits dans deux transactions distinctes produisent un fil qui ment apres un echec partiel ; un evenement publie dans la transaction produit une course entre le COMMIT et le worker, donc un defaut intermittent.",
+
+    "ordre_de_realisation_impose": "1. Migrations core de L2, dans la plage 000001-000199, dans l'ordre tiers -> contact -> piste -> affectation_piste -> piste_categorie_solution -> historiques -> activite -> participant_activite -> devis, PUIS une migration ALTER distincte pour tiers.piste_origine_id et tiers.devis_origine_id (cycle de references, voir modele_donnees). 2. Modeles + declaration explicite de natureCloisonnement() + scopes de visibilite. 3. Les six evenements et l'interface SortieDePiste. 4. PublicationEvenement. 5. Services, avec leurs tests ECRITS AVANT. 6. Policies selon le squelette d'ADR-L2-02. 7. FormRequests et Resources. 8. Controleurs. 9. Tests d'architecture et gardes. Les tests de service precedent les controleurs : c'est deja la consigne de docs/lots.md et elle est reprise parce que RG-25, RG-10 et l'irreversibilite de la conversion n'ont AUCUN filet en base — le test de service EST le filet.",
+
+    "gestion_erreurs": "Enveloppe { message, code } d'ARCHI-L1, inchangee. Codes metier nouveaux en L2, a publier dans API-L2 : 'doublon_nom_identique' (409, non confirmable), 'doublon_rccm_probable' (409, confirmable par confirmer_doublon=true), 'transition_statut_interdite' (409), 'conversion_deja_validee' (409), 'conversion_sans_demande' (409), 'activite_hors_delai_modification' (403), 'date_activite_future' (422), 'totaux_calcules_par_le_module_suivi' (422), 'contact_hors_tiers' (422), 'motif_requis' (422), 'reponse_devis_invalide' (422). Un 409 se distingue d'un 422 : le 409 signale un conflit d'ETAT (l'objet ne peut pas faire cette transition maintenant), le 422 une entree invalide. Cette distinction n'est pas cosmetique — le front rejoue apres correction sur un 422, il propose un arbitrage sur un 409.\n\nCORRECTION DU 17/09/2026 (ARB-L2-04) — 'motif_requis' et 'reponse_devis_invalide' sont AJOUTES a cette liste. Ils etaient implementes, testes et publies dans API-L2 (Modules\\Core\\Services\\TransitionStatutPiste pour le premier, Modules\\Core\\Services\\ReponseDevis pour le second) mais absents d'ici : une liste fermee qui ignore deux codes rendus en production n'est plus fermee, elle est fausse, et un developpeur qui s'y fie pour verifier qu'il n'invente pas de code aurait conclu a tort que ces deux-la etaient a supprimer. 'motif_requis' etait deja decrit dans le corps d'ADR-L2-01 (correction du 16/09/2026) sans y etre remonte : une decision ecrite dans un ADR mais absente de la convention executable n'est appliquee que par ceux qui lisent l'ADR en entier.\n\nUN 422 N'EST PAS TOUJOURS PORTEUR D'UN CODE. Un refus de FORME (champ absent, valeur hors enum d'un schema OpenAPI) est rendu par la validation de la FormRequest, en 422 SANS code metier ; un refus METIER est rendu par le Service, en 422 AVEC code. Les deux partagent le statut HTTP et se distinguent par la presence du champ 'code'. Corollaire impose : un service NE doit PAS voir sa regle dupliquee en regle de forme dans la FormRequest, sinon le code metier disparait au profit d'un 422 muet — c'est un affaiblissement du contrat, pas un renfort.",
+
+    "strategie_tests": {
+      "_principe": "Les tests de ce lot s'ecrivent contre PostgreSQL REEL, port 5433. Les doublures Mockery ne prouvent pas le cloisonnement (ARCHI-L1, rappele par l'ADDENDUM). Un test de cloisonnement qui passe sur SQLite en memoire ne prouve rien d'un index partiel ni d'un scope.",
+      "test_discriminant_par_policy": "REPRIS D'ARCHI-L1-ADDENDUM, obligatoire sur les CINQ Policies de L2 : compte cumulant admin_groupe ET dirigeant_groupe, perimetre_supervision = [filiale A] seule, un objet en A et un en B. Attendu true sur A, FALSE sur B. Miroir obligatoire : admin_groupe SEUL obtient false sur A comme sur B. Le premier cas echoue si l'on ecrit un return anticipe, le second si l'on oublie l'ensemble vide.",
+      "test_de_monotonie": "NOUVEAU, ADR-L2-02 garde 2. Generique, alimente par un dataset : pour chaque Policy commerciale enregistree, chaque methode publique, chaque PAIRE de roles parmi les cinq — si decide({r1}) est vrai alors decide({r1, r2}) est vrai, et symetriquement. C'est le test qui aurait attrape BUG-L1-14 sur N'IMPORTE QUEL couple de roles, et pas seulement sur celui qu'on avait en tete. Ecrit une fois, il couvre automatiquement les Policies de L3, L5 et L6.",
+      "test_du_composeur": "NOUVEAU. Porte sur RolesCumules::unAuMoins lui-meme, independamment de toute Policy : avec deux roles dont le premier refuse et le second accorde, il rend true ; et le resultat est IDENTIQUE quel que soit l'ordre rendu par getRoleNames(). L'ordre des roles ne doit jamais changer une decision. C'est la propriete (iii) d'ADR-L2-02, verrouillee plutot que lue.",
+      "test_de_forme_des_policies": "NOUVEAU, ADR-L2-02 garde 1. Aucun `if (`, `else`, `?:`, `??`, `foreach` dans app/Modules/*/Policies/*Policy.php ; exactement UN return par methode publique. Ecrit en Pest (parcours de fichiers), pas en grep de revue. LIMITE A RECOPIER DANS LE TEST : la garde ne voit ni les methodes privees ni les predicats du modele.",
+      "test_de_liste": "REPRIS. C'est au niveau HTTP que la fuite de L1 s'est vue, pas au niveau unitaire. Les cinq listes de L2 (GET /tiers, /pistes, /activites, /devis, /tiers/{id}/contacts) portent un test avec le compte cumule : seuls des elements de la filiale A sortent, TOTAL COMPRIS. Un total juste sur une page filtree est le defaut le plus facile a laisser passer.",
+      "test_d_architecture_evenements_1": "Toute classe de Modules\\Core\\Events n'expose que des proprietes scalaires promues public readonly, implemente ShouldDispatchAfterCommit, et n'utilise PAS SerializesModels. Verifie par reflexion.",
+      "test_d_architecture_evenements_2": "Tout ecouteur de Modules/Suivi/Listeners et Modules/Pilotage/Listeners est enregistre sur une classe ou une interface de Modules\\Core\\Events. Vide en L2 (aucun ecouteur n'existe encore) et VOLONTAIREMENT ECRIT EN L2 : ecrit apres coup, il serait ecrit pour valider ce qui existe deja.",
+      "test_d_isolation_pilocom_seul": "docs/tests.md § 2, etendu par ADR-L2-05 : migrer ['core','pilotage'] uniquement, puis derouler creation de tiers -> contact -> piste -> activite -> devis (en-tete, totaux saisis) -> emission -> acceptation. Tout doit passer sans que le schema suivi existe. C'est LE test qui prouve EF-P1.6 et la vendabilite separee de Pilocom.",
+      "tests_de_non_suppression": "ADR-L2-06 : (a) aucune methode delete/supprimer dans les cinq Policies et Gate::allows('delete', ...) rend false pour les cinq roles ; (b) aucune route DELETE sur les cinq prefixes ; (c) aucun SoftDeletes ; (d) aucune FK ON DELETE CASCADE ou SET NULL vers tiers, piste, activite, devis — lue dans information_schema, contre PostgreSQL reel.",
+      "tests_de_regles_sans_filet_en_base": "RG-10 (date d'activite jamais future), irreversibilite de la conversion, exigence des cinq champs de facturation, coherence piste.porteur_id / affectation_piste active, unicite du porteur actif. Ces regles N'ONT AUCUNE CONTRAINTE DE BASE qui les porte — pour certaines parce que PostgreSQL ne le peut pas (now() non immutable), pour d'autres parce que le schema l'a explicitement refuse (import initial). Leur test de service est donc leur SEUL filet, et il est bloquant.",
+      "test_de_concurrence_doublon": "Deux creations simultanees du meme nom dans la meme filiale : une seule reussit, la seconde rend 409 'doublon_nom_identique' et JAMAIS un 500. Verifie que la violation d'index unique est bien attrapee et traduite.",
+      "test_de_cloisonnement_de_la_detection": "Un tiers homonyme en filiale B ne declenche aucune alerte en filiale A et n'expose aucun identifiant. La recherche de doublons est une lecture soumise au Global Scope : sans ce test, elle serait un canal de fuite inter-filiales (CA-22).",
+      "assertQueryCount": "Sur les cinq ecrans de liste, a par_page=1 puis 100 : au plus 12 requetes, et EXACTEMENT 1 lecture de core.perimetre_supervision (seuil requetes_max_resolution_perimetre, inchange et non negociable). C'est sur GET /pistes que le risque est le plus eleve : la derivation d'equipe doit passer par le whereExists du scope, jamais par la Policy ligne a ligne."
+    },
+
+    "tracabilite": "Toute methode implementant une regle cite son identifiant en commentaire : RG-21, RG-22, RG-25, RG-10, RG-02, EF-4.2, EF-7.6, EF-P1.6, ADR-L2-0x. Un lecteur de L5 doit pouvoir remonter d'une ligne de code a la decision qui l'a produite. Cela vaut nommement pour les exceptions nommees de ce lot — valide_par modifiable sur une table append-only, carte de transitions contenant des etats inatteignables — qui seront prises pour des defauts si elles ne portent pas leur justification a l'endroit ou elles s'appliquent."
+  },
+
+  "adr": [
+    {
+      "id": "ADR-L2-01",
+      "objet": "Les six evenements core : charge utile, moment d'emission, et non-blocage de l'action d'origine",
+      "contexte": "docs/architecture.md lignes 41-55 pose le principe — « core publie, les modules ecoutent ; un ecouteur ne bloque jamais l'action d'origine : s'il echoue, il est rejoue via la file default » — et donne un tableau de six lignes. Ce tableau nomme les evenements et esquisse leur charge utile. Il ne dit NI ce que la charge contient exactement, NI quand l'evenement part, NI ce qui garantit le non-blocage. Ces trois points sont ce qui fait qu'un evenement tient ou non sa promesse, et L2 est le lot ou ils se figent : les quatre ecouteurs de pilotage (L5-L6) et l'emetteur SpectreMisAJour de suivi (L3) s'ecriront contre ce que je decide ici.\n\nCE QUI EST EN JEU, exigence par exigence. Regle 1 de CLAUDE.md : aucune dependance directe entre suivi et pilotage, ils ne se parlent QUE par les evenements du core. Autrement dit, ce canal n'est pas un confort d'architecture : c'est la condition pour que les deux produits restent vendables separement (docs/lots.md : L3-L4 livrent le CRM vendable seul, L5-L6 livrent Pilocom vendable seul). Si la charge utile d'un evenement oblige un ecouteur a relire une table de l'autre module, la regle 1 tombe sans qu'aucune cle etrangere n'ait ete ecrite — la violation serait invisible au test d'isolation de docs/tests.md § 2, qui ne cherche que les chaines 'Modules\\\\Suivi' et les FK croisees.\n\nDEUX PIEGES CONCRETS, non hypothetiques, que la formulation actuelle laisse ouverts.\n\n(1) LE MODELE SERIALISE. Le reflexe Laravel est de transporter l'objet : new PisteQualifiee($piste). Avec le trait SerializesModels, seule la cle est mise en file et le modele est RECHARGE par le worker. Or le worker n'a AUCUN utilisateur authentifie : Auth::user() est null. Le Global Scope FiltragePerimetreFiliale d'ARCHI-L1-ADDENDUM ne filtre alors pas (cas console, motive et inchange) — l'ecouteur lirait donc la piste HORS cloisonnement. Et dans le cas symetrique ou le scope s'appliquerait avec un ensemble vide, le rechargement rendrait null et l'ecouteur planterait sur un ModelNotFoundException a chaque tentative. Les deux issues sont mauvaises, et aucune n'est visible a la lecture du code appelant.\n\n(2) L'EMISSION DANS LA TRANSACTION. Le second reflexe est d'emettre au moment ou l'on ecrit, donc a l'interieur du DB::transaction() du service. Le worker Redis tourne sur une AUTRE connexion PostgreSQL : il peut consommer le message avant le COMMIT et ne pas voir la ligne. C'est une course, donc un defaut intermittent, donc un defaut qui passe les tests et se manifeste en production sous charge.",
+      "option_a": {
+        "nom": "Evenements transportant le modele Eloquent (SerializesModels), emis dans la transaction, ecouteurs synchrones",
+        "avantages": [
+          "Forme la plus courte a ecrire : new PisteQualifiee($piste), et l'ecouteur a tout l'objet sous la main",
+          "Aucune duplication d'information : la charge utile ne peut pas diverger de la ligne en base, puisqu'elle EST la ligne",
+          "Un ecouteur synchrone est trivial a tester : pas de file, pas de worker, pas de temporalite",
+          "Zero infrastructure : ni Redis ni table failed_jobs ne sont sur le chemin"
+        ],
+        "inconvenients": [
+          "VIOLE LE NON-BLOCAGE exige par docs/architecture.md ligne 43 : un ecouteur synchrone qui leve remonte l'exception au service appelant. Un defaut de pilotage ferait echouer une qualification de piste du CRM — le CRM deviendrait non vendable seul en pratique, alors qu'il l'est sur le papier",
+          "Rechargement hors cloisonnement ou rechargement null (piege 1 ci-dessus) : une faille de cloisonnement ou un ecouteur mort, selon le cote ou l'on tombe",
+          "L'ecouteur recoit un objet COMPLET : rien ne l'empeche de lire $piste->tiers->contacts et de se coupler a tout le modele de core. La surface de couplage devient l'integralite de l'entite, alors que le contrat n'en promet que quatre champs",
+          "Course transaction/worker (piege 2) des que l'on voudra passer en asynchrone plus tard : le passage se fera sous pression, donc mal"
+        ]
+      },
+      "option_b": {
+        "nom": "Evenements a charge utile scalaire, immuables, emis apres commit, ecouteurs en file 'default'",
+        "avantages": [
+          "TIENT LE NON-BLOCAGE LITTERALEMENT : l'ecouteur est un job ; son echec remplit failed_jobs (table creee par anticipation en L1, schema ligne 691) et ne touche jamais l'appelant",
+          "La charge utile est un CONTRAT LISIBLE : quatre a cinq scalaires nommes, typés, que l'on peut lire dans le fichier d'evenement sans ouvrir le modele. Le couplage entre modules est borne a ces scalaires",
+          "Aucun rechargement implicite : la question du Global Scope sans utilisateur authentifie ne se pose pas, parce que rien n'est recharge par le framework. Ce que l'ecouteur relit, il le relit explicitement et sous sa propre responsabilite",
+          "Emission apres commit : la course transaction/worker disparait par construction, pas par vigilance",
+          "filiale_id voyage dans CHAQUE evenement : l'ecouteur sait dans quelle filiale ecrire sans avoir a relire quoi que ce soit, donc sans dependre d'un scope inactif",
+          "Verifiable par commande : un test d'architecture asserte que tout Core\\Events\\* n'a que des proprietes scalaires promues readonly et n'implemente pas SerializesModels"
+        ],
+        "inconvenients": [
+          "Duplication assumee : la charge utile recopie des valeurs qui existent en base. Si la piste change entre l'emission et la consommation, l'ecouteur travaille sur la valeur du moment de l'emission — ce qui est voulu (un evenement est un FAIT date) mais surprendra qui attend l'etat courant",
+          "Cout d'ecriture : une classe par evenement, avec ses proprietes explicites, la ou SerializesModels tenait en une ligne",
+          "Dependance operationnelle a Redis et a un worker : sans worker lance, les entrees de pipeline ne sont jamais creees et RIEN NE LE DIT cote CRM. Il faut une supervision, qui est du ressort de l'ingenieur-devops et qui n'existe pas encore",
+          "L'emission apres commit doit etre respectee a chaque appel : c'est une discipline, et une discipline se contourne. Le filet est un test, pas un type",
+          "Un evenement emis puis perdu (Redis indisponible au moment du push) n'est pas rejoue automatiquement : il n'y a pas de boite d'envoi transactionnelle. Voir dette_assumee"
+        ]
+      },
+      "option_c_examinee_et_ecartee": {
+        "nom": "Boite d'envoi transactionnelle (outbox) : l'evenement est ecrit en base dans la meme transaction, puis relaye par un demon",
+        "pourquoi_ecartee": "C'est la reponse rigoureuse au seul inconvenient que l'option B ne couvre pas (evenement perdu si Redis tombe entre le commit et le push). Elle coute une table, un demon de relais, une gestion d'idempotence et une supervision propre. AUCUNE exigence ne la porte : ET-04 demande 99,5 % de disponibilite en heures ouvrees, pas une garantie de livraison exactement-une-fois ; aucun des six evenements ne porte de mouvement financier irreversible — le plus sensible, DevisAccepte, alimente une prevision recalculable. Ajouter une brique dont on ne peut pas nommer l'exigence est precisement ce que je m'interdis. La fenetre de perte est nommee dans dette_assumee avec sa condition de reouverture ; si la MOA exige un jour une garantie de livraison, cet ADR se rouvre AVEC un besoin, ce qui est la seule bonne raison de le rouvrir."
+      },
+      "grille_de_notation": {
+        "_axes": "Adequation / Competence de l'equipe / Cout de sortie / Maturite — note de 1 a 5",
+        "option_a": { "adequation": 1, "competence": 5, "cout_de_sortie": 2, "maturite": 4, "_lecture": "Adequation 1 : elle ne tient pas l'exigence de non-blocage, qui est l'exigence NOMMEE du canal. Cout de sortie 2 : une fois quatre ecouteurs ecrits contre un modele complet, le passage a une charge scalaire est une reecriture des quatre." },
+        "option_b": { "adequation": 5, "competence": 4, "cout_de_sortie": 4, "maturite": 5, "_lecture": "Competence 4 : les files Laravel sont standard et Redis est deja dans la pile depuis L0 ; ce qui demande de l'attention est la discipline afterCommit, pas la mecanique." },
+        "option_c": { "adequation": 3, "competence": 3, "cout_de_sortie": 3, "maturite": 4, "_lecture": "Adequation 3 et non 5 : elle repond a un besoin de fiabilite que personne n'a formule. Une option qui repond au besoin GENERAL plutot qu'au besoin PRECIS." },
+        "arbitrage_a_score_proche": "Les scores ne sont pas proches entre A et B. Entre B et C, l'ordre securite > fiabilite > performance > delai ne departage pas sur la securite ; c'est la regle de moindre complexite qui tranche, et elle tranche pour B."
+      },
+      "decision": "OPTION B. Six evenements, charge utile scalaire immuable, emission apres commit, ecouteurs en file 'default'.\n\nCE QUE dev-backend DOIT IMPLEMENTER.\n\n(1) EMPLACEMENT — app/Modules/Core/Events/. LES SIX Y VIVENT, Y COMPRIS SpectreMisAJour QUE core N'EMET PAS. C'est le point le plus important de cet ADR et celui qu'on aura le plus envie de defaire : SpectreMisAJour est publie par suivi (docs/architecture.md ligne 53) et consomme par pilotage. Le loger dans Modules\\Suivi\\Events obligerait Modules\\Pilotage a ecrire `use Modules\\Suivi\\Events\\SpectreMisAJour` — violation directe de la regle 1 de CLAUDE.md, et le test d'isolation de docs/tests.md § 2 la detecterait, ce qui est la bonne nouvelle. Declare dans core, il devient un CONTRAT de core que suivi remplit et que pilotage consomme, exactement comme Core\\Contracts\\FournisseurCouvertureDecisionnelle (architecture.md lignes 57-75). Aucun module ne possede un evenement : core les possede tous.\n\n(2) FORME D'UNE CLASSE D'EVENEMENT — final, proprietes promues public readonly, SCALAIRES UNIQUEMENT (int, string, ?int). Implemente Illuminate\\Contracts\\Events\\ShouldDispatchAfterCommit. N'utilise PAS SerializesModels. N'expose AUCUN modele Eloquent, AUCUNE collection, AUCUN objet Carbon (les dates voyagent en chaine ISO 8601 UTC, standard d'ARCHI-L0 inchange).\n\n(3) LES SIX CHARGES UTILES, EXACTES. Le socle commun des six, non negociable : filiale_id (int) et declencheur_utilisateur_id (?int). Le tableau d'architecture.md ne donne filiale_id que sur PisteQualifiee ; je l'IMPOSE sur les six, et voici pourquoi : l'ecouteur s'execute sans utilisateur authentifie, donc sans Global Scope utilisable ; sans filiale_id dans la charge, il devrait soit relire la ligne hors cloisonnement, soit deviner. Un ecouteur qui devine une filiale est une fuite inter-filiales differee. declencheur_utilisateur_id est nullable parce qu'un evenement peut naitre d'une commande systeme (expiration de devis) : il alimente created_by cote ecouteur et le journal d'audit, qui sans lui attribuerait l'ecriture a personne.\n\n  a. PisteQualifiee — { piste_id: int, filiale_id: int, tiers_id: int, qualifiee_le: string (date ISO 8601, date seule), declencheur_utilisateur_id: ?int }. Emis par Core\\Services\\TransitionStatutPiste APRES COMMIT de la transition vers 'en_cours' depuis 'qualification', une seule fois par piste (une repasse par 'qualification' ne re-emet pas : voir idempotence, point 6). Ecouteur pilotage OuvrirEntreePipeline, RG-P03. tiers_id est AJOUTE au tableau d'architecture.md : sans lui, l'ecouteur relit core.piste pour un champ, et cette relecture est precisement ce que l'option B evite.\n\n  b. ActiviteEnregistree — { activite_id: int, filiale_id: int, piste_id: ?int, tiers_id: int, type_activite_id: int, date_heure: string (ISO 8601 UTC), declencheur_utilisateur_id: ?int }. Emis par Core\\Services\\EnregistrementActivite apres commit de la creation, ET apres commit d'un correctif (le correctif est une activite : il vaut enregistrement). piste_id est NULLABLE et doit l'etre — core.activite.piste_id est nullable au schema (prospection amont sans piste). L'ecouteur EvaluerRdvQualifie de pilotage DOIT traiter le cas null en ne faisant rien, sans lever : une activite sans piste n'a pas d'entree de pipeline. core ne resout PAS compte_rdv : il transporte type_activite_id, et c'est pilotage qui lit core.type_activite.compte_rdv (RG-P12). Si core resolvait la regle, il porterait une regle de pilotage.\n\n  c. DevisEmis — { devis_id: int, filiale_id: int, piste_id: int, montant_ht: int, devise: string(3), emis_le: string (date ISO 8601), declencheur_utilisateur_id: ?int }. Emis par Core\\Services\\EmissionDevis apres commit de POST /devis/{id}/emettre. montant_ht est un ENTIER FCFA (CLAUDE.md regle 6) et vaut core.devis.total_ht au moment de l'emission — pas une valeur recalculee a la consommation : RG-P11 remplace le montant ESTIME par le montant du devis EMIS, c'est un fait date. devise voyage bien que l'on soit mono-devise (ADR-L0-06) : un ecouteur qui suppose XOF sans le lire sera faux le jour ou la dette de devise sera levee, et rien ne le signalera.\n\n  d. DevisAccepte — { devis_id: int, filiale_id: int, piste_id: int, montant_ht: int, devise: string(3), accepte_le: string (date ISO 8601), declencheur_utilisateur_id: ?int }. Emis par Core\\Services\\ReponseDevis apres commit de POST /devis/{id}/reponse avec reponse = 'accepte'. accepte_le est la DATE D'ACCEPTATION SAISIE (core.devis.date_acceptation), jamais la date du traitement : RG-P15 impute le CA signe AU MOIS D'ACCEPTATION. Un ecouteur rejoue trois jours plus tard doit imputer le meme mois — c'est exactement ce que le transport de la date, plutot que son calcul cote ecouteur, garantit.\n\n  e. PistePerdue et PisteAbandonnee — DEUX CLASSES DISTINCTES, pas une avec un drapeau. Charge identique : { piste_id: int, filiale_id: int, motif_id: ?int, sortie_le: string (date ISO 8601), declencheur_utilisateur_id: ?int }. Les deux implementent une interface commune Modules\\Core\\Events\\Contracts\\SortieDePiste. L'ecouteur SortirDuPipeline de pilotage s'enregistre SUR L'INTERFACE : le dispatcher de Laravel resout les ecouteurs des classes parentes et des interfaces implementees, un seul ecouteur couvre donc les deux evenements sans les confondre. Deux classes parce que le metier les distingue (motif de perte contre abandon) et que L7 devra les compter separement ; une interface parce que RG-P09 les traite identiquement. motif_id reste declare ?int DANS LA CHARGE UTILE, pour une raison de TRANSPORT et une seule : un job rejoue est reconstruit depuis sa serialisation, et une propriete non nullable transformerait un incident de file en erreur fatale. CETTE NULLABILITE N'AUTORISE AUCUNE ECRITURE SANS MOTIF.\n\n  CORRECTION DU 16/09/2026 — ARBITRAGE RENDU PAR LA MOA. La redaction initiale de ce point disait : « motif_id est nullable : l'abandon peut n'en porter aucun, alors que la perte en exige un ». Elle CONTREDISAIT RG-16 de SPEC-L2 — « Le statut gagnee exige un devis accepte. Perdue et abandonnee exigent un motif. » — qui exige un motif pour LES DEUX statuts, sans exception. RG-16 PRIME. MOTIF DE L'ARBITRAGE : une regle de gestion documentee l'emporte sur une note d'architecture technique quand les deux divergent, parce que la premiere porte le besoin metier et la seconde n'en est qu'une mise en oeuvre ; c'est aussi la seule hierarchie qui empeche une decision technique de redefinir silencieusement le perimetre fonctionnel. dev-backend a suivi RG-16 et a eu raison : Core\\Services\\TransitionStatutPiste refuse en 422, code 'motif_requis', tout passage a 'perdue' OU a 'abandonnee' sans motif_id (const STATUTS_EXIGEANT_MOTIF = ['perdue', 'abandonnee']). Le controle vit dans le service et non dans la base, conformement au modele_donnees de core.piste, et un test de service le verrouille. API-L2 publie la meme regle : motif_id conditionnellement requis sur POST /pistes/{id}/statut. Aucune ecriture de ce depot ne doit plus se reclamer de la formulation corrigee.\n\n  f. SpectreMisAJour — { piste_id: int, filiale_id: int, couverture: string, calcule_le: string (ISO 8601 UTC) }. DECLARE DANS core, EMIS PAR suivi (L3), CONSOMME PAR pilotage (L5, MajCritereSpectre, RG-P06). couverture est une CHAINE decimale a quatre decimales ('0.7100'), jamais un float PHP : elle alimente une valeur decimal(5,4) dans [0,1] et CLAUDE.md regle 6 interdit le flottant. Un float traverserait json_encode et reviendrait avec une derive de representation — sur une probabilite multipliee par un montant, la derive devient un ecart de CA. PAS de declencheur_utilisateur_id obligatoire ici : le spectre est recalcule par un service, pas saisi. Il reste dans la charge, nullable, pour l'audit.\n\n(4) MOMENT D'EMISSION — TOUJOURS APRES COMMIT, JAMAIS DEDANS. Deux mecanismes cumules, et les deux sont exiges : l'evenement implemente ShouldDispatchAfterCommit, ET le service appelle la publication APRES la fermeture du DB::transaction(), pas a l'interieur. Le premier protege si quelqu'un oublie le second ; le second rend le code lisible sans connaitre le premier. Ceinture et bretelles, sur un defaut qui serait intermittent donc tres couteux a diagnostiquer.\n\n(5) NON-BLOCAGE — TROIS COUCHES, chacune couvrant ce que la precedente ne couvre pas.\n  - Couche 1, l'ecouteur est un JOB : tout ecouteur de suivi ou de pilotage implemente ShouldQueue, connexion 'redis', file 'default' (nommee par docs/architecture.md ligne 44 et par schema ligne 411). public int $tries = 5 ; public function backoff(): array { return [10, 60, 300, 900]; } — repli exponentiel borne, pour qu'une indisponibilite de quelques minutes se rattrape seule. Son echec definitif remplit failed_jobs et ne remonte JAMAIS a l'appelant HTTP.\n  - Couche 2, la PUBLICATION elle-meme ne peut pas faire echouer l'action. Si Redis est indisponible, le push en file leve — apres le commit, donc l'action metier est deja durable, mais l'appelant recevrait un 500 pour une action REUSSIE. Toute emission passe donc par Core\\Services\\PublicationEvenement::publier(object $evenement): void, qui entoure le dispatch d'un try/catch(Throwable), journalise en CRITICAL avec la charge utile COMPLETE serialisee, et NE RELEVE PAS. Un evenement perdu est alors rejouable a la main depuis le journal — c'est la contrepartie de l'absence d'outbox, et elle est nommee. AUCUN service n'appelle event() ou Event::dispatch() directement : verifie par commande (voir seuils_qualite).\n  - Couche 3, l'ecouteur qui echoue ne corrompt rien : il est IDEMPOTENT (point 6). Rejouer cinq fois doit produire le meme etat qu'une fois.\n\n(6) IDEMPOTENCE — exigee de tout ecouteur, cote module consommateur. Un job de file peut etre livre plus d'une fois (c'est une propriete des files, pas un defaut) et sera rejoue jusqu'a cinq fois. Regle imposee : un ecouteur ne fait jamais un INSERT nu ; il fait un upsert ou un firstOrCreate sur une cle naturelle qu'il possede dans SON schema (par exemple pilotage.entree_pipeline.piste_id). Cette cle et sa contrainte d'unicite sont a declarer dans ARCHI-L5 ; L2 ne les pose pas, mais L2 pose l'EXIGENCE, faute de quoi L5 la decouvrira en recette. Corollaire cote core : la RE-emission d'un evenement n'est pas un defaut a corriger cote core, c'est un cas que l'ecouteur doit absorber.\n\n(7) SENS UNIQUE — pilotage n'emet AUCUN evenement (architecture.md ligne 55) : il EXPOSE des valeurs lues par le front. Aucun evenement de core n'est ecoute par core lui-meme pour declencher une ecriture metier : core publie et ne s'ecoute pas. La seule exception autorisee est l'observer d'audit (docs/securite-droits.md ligne 135), qui n'est pas un ecouteur d'evenement metier mais un observer de modele, et qui reste SYNCHRONE — une ecriture metier non auditee est un defaut de securite, elle doit echouer avec l'action.\n\n(8) ISOLATION POUR L3 A L8 — CE CANAL EST LE SEUL. Trois filets, tous executables :\n  - test d'isolation existant (docs/tests.md § 2) : aucun fichier de Modules/Pilotage ne contient 'Modules\\\\Suivi', et reciproquement. Il ne suffit pas : il ne voit pas un couplage passant par une table.\n  - NOUVEAU test d'architecture : tout ecouteur declare dans Modules/Suivi/Listeners ou Modules/Pilotage/Listeners est enregistre sur une classe ou une interface de Modules\\\\Core\\\\Events. Un ecouteur branche sur un evenement d'un autre module fait echouer la suite.\n  - NOUVEAU test d'architecture : toute classe de Modules\\\\Core\\\\Events n'expose que des proprietes scalaires promues readonly, implemente ShouldDispatchAfterCommit et n'utilise pas SerializesModels. Verifie par reflexion, pas par relecture.\n\n(9) MODE AUTONOME — un evenement sans ecouteur n'est PAS une erreur. En installation « CRM Groupe seul », les cinq evenements de core partent et personne ne les consomme. En installation « Pilocom seul », SpectreMisAJour n'est jamais emis et MajCritereSpectre ne tourne jamais : le critere de spectre est saisi manuellement (architecture.md lignes 69-71, EF-P1.5). Aucun code de core ne verifie qu'un ecouteur existe, et aucun ne doit le faire : ce serait core prenant connaissance de ses consommateurs.",
+      "justification_besoin": "Regle 1 de CLAUDE.md et docs/architecture.md lignes 5-7 : « aucune dependance directe entre suivi et pilotage, ils ne se parlent que par les evenements du core ». C'est l'exigence qui porte la vendabilite separee des deux produits (docs/lots.md lignes 18-19) et elle est structurante, pas cosmetique. — docs/architecture.md ligne 43-44, littéralement : « un ecouteur ne bloque jamais l'action d'origine : s'il echoue, il est rejoue via la file default ». C'est cette phrase qui disqualifie l'option A, et c'est elle qui impose ShouldQueue, la file nommee 'default' et le try/catch de la publication. — ET-03 (ecran courant < 2 s, 200 utilisateurs simultanes) : un ecouteur synchrone ajouterait le temps de traitement de pilotage au temps de reponse d'une action de CRM ; la file l'en sort entierement. — CLAUDE.md regle 6 (montants entiers, probabilites decimal, jamais de float) : elle porte le type de montant_ht et celui de couverture, et ce n'est pas un detail de serialisation — une probabilite qui derive multiplie un montant. — RG-P15 (CA signe impute au mois d'acceptation) : elle porte le transport de la date metier plutot que son calcul a la consommation, sans quoi un rejeu changerait le mois d'imputation. — ET-04 (99,5 % en heures ouvrees) : elle porte la tolerance de cinq tentatives avec repli, et elle ne porte PAS l'outbox, qui repondrait a une exigence de livraison garantie que personne n'a formulee.",
+      "consequences_acceptees": "La charge utile est une DUPLICATION datee de l'etat : un ecouteur travaille sur la valeur du moment de l'emission, pas sur l'etat courant. C'est la definition d'un evenement, et c'est ce qui rend le rejeu correct ; cela surprendra tout de meme le premier developpeur de L5 qui attendra l'etat courant. — Six classes d'evenements et une interface a ecrire, la ou SerializesModels tenait en une ligne. Cout paye une fois, en L2. — DEPENDANCE OPERATIONNELLE A UN WORKER : sans `php artisan queue:work` lance, aucune entree de pipeline n'est creee et LE CRM NE S'EN APERCOIT PAS. C'est le prix du non-blocage, et il se paie en supervision. La supervision du worker et l'alerte sur failed_jobs sont du ressort de l'ingenieur-devops et doivent etre exigees au plus tard a L5, quand le premier ecouteur existera. Je le nomme ici pour qu'il ne soit pas decouvert alors. — FENETRE DE PERTE NON NULLE : si Redis tombe entre le commit et le push, l'evenement est journalise en critical et perdu pour le systeme. Pas d'outbox, pas de rejeu automatique. Consigne dans dette_assumee avec sa condition de reouverture. — L'idempotence est exigee des ecouteurs mais N'EST PAS VERIFIABLE EN L2, puisqu'aucun ecouteur n'existe encore : c'est une exigence portee a ARCHI-L5 et ARCHI-L3, et elle doit y etre reprise, sinon elle se perdra. — declencheur_utilisateur_id est nullable : un ecouteur qui l'utilise pour created_by ecrira parfois null. Les tables de L5-L6 doivent donc accepter created_by NULL, ce qui est deja la convention (bigint NULL au schema). — Enfin, le choix de loger SpectreMisAJour dans core sera conteste : il ressemble a un evenement de suivi. Il est declare dans core parce que le DECLARANT n'est pas l'EMETTEUR, et c'est la seule maniere de le rendre consommable par pilotage sans violer la regle 1."
+    },
+    {
+      "id": "ADR-L2-02",
+      "objet": "Squelette des Policies commerciales : rendre BUG-L1-14 impossible par construction, et pas seulement interdit",
+      "contexte": "L2 apporte les QUATRE PREMIERES Policies commerciales du projet — TiersPolicy, PistePolicy, ActivitePolicy, DevisPolicy — plus ContactPolicy. Aucun modele de nature Commerciale n'existait en L1 (ARCHI-L1-ADDENDUM standards.nature_de_cloisonnement_d_un_modele.natures_en_L1). Ce que j'ecris ici sera recopie cinq fois en L2, puis a nouveau en L3 (portefeuille, action, spectre), en L5 (evaluation, ligne_offre) et en L6 (jeu_hypotheses). Une forme fautive ici se propage a une douzaine de classes.\n\nDEUX DEFAUTS DEJA MESURES, de MEME FAMILLE, et c'est leur parente qui commande la decision.\n\nDEFAUT 1 — CONTAMINATION (BUG-L1-... / CA-19, mesure le 16/09/2026, arbitre par ADR-L1-11). Une branche de role lisait un ensemble deja UNI entre tous les roles portes : la branche 'dirigeant_groupe' appelait filialesAutorisees(). Un compte cumulant admin_groupe et dirigeant_groupe a perimetre [A] obtenait true sur la filiale B. Corrige par ADR-L1-11 : trois ensembles nommes, branche 'dirigeant_groupe' => superviseFiliale(), branche 'admin_groupe' => false DANS le match. ADR-L1-11 EST GELE ET NE SE ROUVRE PAS ICI : cet ADR s'appuie dessus, il ne le renegocie pas.\n\nDEFAUT 2 — NON-MONOTONIE (BUG-L1-14, avere et corrige en L1). Un `return` anticipe sur une branche mono-filiale fermait la methode avant d'atteindre la branche 'dirigeant_groupe'. Consequence mesuree, et c'est la formulation qui doit rester : AJOUTER UN ROLE A UN COMPTE LUI RETIRAIT UN ACCES. Le correctif retenu est que chaque branche est un OCTROI CONDITIONNEL — `if (...) return true;`, jamais un refus prononce au nom d'un autre role porte.\n\nCE QUE LES DEUX ONT EN COMMUN : dans les deux cas, LE RESULTAT D'UNE BRANCHE DEPEND D'UN AUTRE ROLE PORTE PAR LE MEME COMPTE. Dans le defaut 1 par la lecture d'un ensemble deja uni ; dans le defaut 2 par un court-circuit qui empeche l'evaluation des branches suivantes. C'est la MEME propriete qui manque, et c'est elle que je nomme et que je fais verifier : l'independance des branches.\n\nCE QUE ADR-L1-11 A DEJA POSE ET CE QU'IL NE COUVRE PAS. Son squelette (standards.forme_imposee_des_policies_commerciales) est juste et je le reprends sans y toucher. Mais il decrit une FORME SOUHAITEE : rien n'empeche techniquement un developpeur d'ecrire trois lignes avant le match. Sa propre lecture le dit : « un return anticipe, lui, aurait ferme la methode avant d'interroger dirigeant_groupe ». L'interdiction est ecrite ; ce qui manque, c'est ce qui la rend INFRANCHISSABLE plutot que deconseillee. Or BUG-L1-14 a ete ecrit par quelqu'un qui avait le contrat sous les yeux. Une regle que la relecture seule protege a deja echoue une fois sur ce projet.",
+      "option_a": {
+        "nom": "Reprendre le squelette d'ADR-L1-11 tel quel, verifie par le test discriminant par Policy",
+        "avantages": [
+          "Cout nul : la forme est deja ecrite, deja arbitree, deja comprise par dev-backend qui vient de l'appliquer",
+          "Le test discriminant (cumul admin_groupe + dirigeant_groupe, perimetre [A] : true sur A, false sur B) attrape effectivement le defaut 1, et il est deja exige a 100 % des Policies commerciales",
+          "Aucune abstraction nouvelle : la Policy reste lisible par quelqu'un qui connait Laravel et rien d'autre",
+          "Ne rouvre pas un contrat gele"
+        ],
+        "inconvenients": [
+          "N'ATTRAPE PAS LE DEFAUT 2 DE FACON GENERALE. Le test discriminant fixe UN couple de roles (admin_groupe + dirigeant_groupe). BUG-L1-14 peut se reproduire a l'identique sur dg_filiale + dirigeant_groupe, ou responsable_commercial + dirigeant_groupe, et aucun test ne le dirait",
+          "La forme reste une CONVENTION : le contrat dit d'ecrire un match et rien ne l'impose. Un `if` de garde ajoute six mois plus tard pour un cas particulier reintroduit exactement BUG-L1-14, et la suite reste verte",
+          "Cinq Policies a ecrire en L2 puis une douzaine ensuite : la probabilite qu'aucune ne derive est faible, et elle decroit a chaque lot",
+          "Le defaut serait a nouveau decouvert par un audit, c'est-a-dire tard et par hasard"
+        ]
+      },
+      "option_b": {
+        "nom": "Meme squelette, plus une PROPRIETE NOMMEE (monotonie de l'octroi) verifiee par un test generique sur toutes les paires de roles, plus deux gardes de forme executables",
+        "avantages": [
+          "Attrape le defaut 2 DANS SA GENERALITE et non sur un couple choisi : la monotonie se teste sur toutes les paires de roles, y compris celles auxquelles personne n'a pense",
+          "La propriete est enoncable en une phrase que n'importe qui verifie a la relecture : ajouter un role ne retire jamais un acces. Un enonce court se transmet, une forme imposee se contourne",
+          "Les gardes de forme sont des COMMANDES, pas des consignes : zero occurrence de 'if (' dans les Policies commerciales, un seul return par methode. Un standard qu'aucune commande ne verifie n'est pas un standard",
+          "Le test de monotonie est GENERIQUE : ecrit une fois, il s'applique automatiquement a toute Policy commerciale ajoutee en L3, L5, L6, sans qu'on ait a y penser. Le cout marginal par lot est nul",
+          "Il couvre AUSSI le defaut 1 : un ensemble contamine viole la monotonie des qu'un role l'elargit. Une seule propriete, les deux defauts",
+          "Ne rouvre pas ADR-L1-11 : il l'outille"
+        ],
+        "inconvenients": [
+          "Un test generique de plus a ecrire et a maintenir, avec un jeu de donnees a construire (un objet commercial en filiale A, un en filiale B, un compte par sous-ensemble de roles). Ce n'est pas gratuit en temps de suite",
+          "L'interdiction du mot-cle `if` dans une Policy est brutale et sera vecue comme arbitraire : elle interdit aussi des `if` parfaitement innocents. Le cout est un contournement par ternaire ou par methode privee, moins lisible",
+          "Une methode privee appelee depuis une branche du match peut, elle, contenir un `if` : la garde ne couvre donc pas tout, et croire qu'elle couvre tout serait pire que de ne pas l'avoir",
+          "Le test de monotonie est quadratique en nombre de roles (5 roles -> 10 paires) et lineaire en Policies et en methodes : la suite s'allonge, et sur un projet a 200 utilisateurs cela reste negligeable, mais ce n'est pas nul",
+          "Enoncer une propriete supplementaire ajoute une notion a retenir a celles d'ADR-L1-11 (trois ensembles, non-contamination). Cela fait beaucoup pour un nouvel arrivant"
+        ]
+      },
+      "option_c_examinee_et_ecartee": {
+        "nom": "Rendre la forme structurellement impossible a violer : classe de base abstraite PolicyCommerciale dont les sous-classes n'implementent que des predicats par role (methodes finales, le squelette etant dans le parent)",
+        "pourquoi_ecartee": "C'est la seule option qui rend vraiment le defaut IMPOSSIBLE plutot que detecte : le developpeur n'ecrit plus de flot de controle du tout, il fournit cinq predicats et le parent les compose. Elle est ecartee pour deux raisons. D'abord le cout de sortie : une hierarchie d'heritage sur les Policies fige la forme pour tout le projet, et le jour ou une Policy a besoin d'une composition differente (le valideur de devis qui ne peut pas valider son propre devis, docs/securite-droits.md ligne 119, ou le regime particulier de commentaire_supervision reporte en L3), il faut soit la contorsionner, soit sortir de la hierarchie — et on sort alors SANS filet, ce qui est exactement le scenario ou le defaut revient. Ensuite l'adequation au besoin PRECIS : le defaut mesure est un court-circuit dans un flot de controle ; il est suffisamment couvert par une propriete testee et deux gardes, sans imposer une abstraction a douze classes. Entre deux architectures viables, la plus simple a maintenir gagne. Je note qu'elle redevient la bonne reponse si, malgre l'option B, un troisieme defaut de la meme famille est mesure : ce serait alors la preuve que la discipline ne suffit pas, et ce serait un besoin, pas une preference."
+      },
+      "grille_de_notation": {
+        "_axes": "Adequation / Competence de l'equipe / Cout de sortie / Maturite — note de 1 a 5",
+        "option_a": { "adequation": 2, "competence": 5, "cout_de_sortie": 5, "maturite": 4, "_lecture": "Adequation 2 : elle couvre le defaut 1, deja arbitre, et laisse le defaut 2 sans filet general alors que c'est celui que la mission nomme." },
+        "option_b": { "adequation": 5, "competence": 4, "cout_de_sortie": 5, "maturite": 4, "_lecture": "Cout de sortie 5 : ce sont des tests et des greps, on les retire sans toucher au code de production. C'est ce qui la distingue de l'option C." },
+        "option_c": { "adequation": 4, "competence": 3, "cout_de_sortie": 2, "maturite": 3, "_lecture": "Cout de sortie 2 : une hierarchie d'heritage sur douze Policies ne se defait pas. Et l'echappatoire necessaire au cas particulier annule la garantie." },
+        "arbitrage_a_score_proche": "A et B ne sont pas proches sur l'adequation. B et C sont proches sur l'adequation (5 contre 4) : c'est le cout de sortie et la moindre complexite qui tranchent pour B, et l'ordre de priorite securite > fiabilite ne les departage pas — les deux tiennent la securite."
+      },
+      "decision": "OPTION B. Le squelette d'ADR-L1-11 est repris SANS MODIFICATION et il est OUTILLE par une propriete nommee et deux gardes executables.\n\nSQUELETTE IMPOSE, forme exacte, valable pour les cinq Policies de L2 :\n\n  public function view(Utilisateur $u, Piste $piste): bool\n  {\n      // RG-06, CA-19, ADR-L1-11, ADR-L2-02 — une seule instruction, aucun flot de controle.\n      return RolesCumules::unAuMoins($u, fn (string $role): bool => match ($role) {\n          'commercial'             => $piste->porteur_id === $u->id || $piste->estCoCommercial($u),\n          'responsable_commercial' => $piste->releveDeLequipe($u->equipe_id),\n          'dg_filiale'             => $u->filiale_id !== null && $u->filiale_id === $piste->filiale_id,\n          'dirigeant_groupe'       => $u->superviseFiliale($piste->filiale_id),\n          'admin_groupe'           => false,\n          default                  => false,\n      });\n  }\n\nPOURQUOI CETTE FORME REND BUG-L1-14 IMPOSSIBLE — quatre proprietes, a lire ensemble :\n\n  (i) LE CORPS EST UNE INSTRUCTION UNIQUE. Il n'y a rien AVANT le return, donc rien qui puisse fermer la methode avant l'evaluation des roles. BUG-L1-14 est precisement du code place avant ou entre : cette forme n'offre pas d'endroit ou l'ecrire. Ce n'est pas une garantie du langage, c'est une garantie de la GARDE 1 ci-dessous, qui refuse toute Policy commerciale contenant plus d'un return ou un `if`.\n\n  (ii) `match` SUR LE ROLE COURANT, PAS SUR LE COMPTE. Chaque branche ne s'evalue que pour SON role et ne voit que $role. Une branche ne peut donc pas prononcer un refus au nom d'un autre role porte : elle n'a aucun moyen de savoir quels autres roles existent. C'est l'independance des branches, et c'est ce qui manquait aux deux defauts.\n\n  (iii) unAuMoins() EST UN OU QUI COURT-CIRCUITE SUR true, JAMAIS SUR false. Le code livre en L1 (app/Modules/Core/Policies/Concerns/RolesCumules.php lignes 34-43) boucle sur getRoleNames() et rend true des qu'un role satisfait le predicat, false apres epuisement. Un `false` rendu par une branche ne termine RIEN : il passe au role suivant. C'est l'inverse exact du return anticipe. Cette propriete du composeur est desormais VERROUILLEE PAR UN TEST qui lui est propre, et pas seulement par sa lecture (voir conventions.strategie_tests.test_du_composeur) : avec deux roles dont le premier refuse et le second accorde, unAuMoins rend true, ET le resultat est le meme quel que soit l'ORDRE de getRoleNames(). L'ordre des roles ne doit jamais changer une decision.\n\n  (iv) 'admin_groupe' => false EST UNE BRANCHE, PAS UNE GARDE. Elle n'est evaluee que si le compte porte ce role, et seulement pour lui. Elle traduit une ABSENCE D'OCTROI (le tiret de la matrice du CDC section 6), element neutre de l'union, jamais un element absorbant. C'est ADR-L1-11 mot pour mot et cela reste vrai.\n\nPROPRIETE NOMMEE, imposee a toute Policy commerciale du projet :\n\n  MONOTONIE DE L'OCTROI. Pour toute methode de Policy commerciale, pour tout ensemble de roles S et tout role r : si la methode accorde a un compte portant S, elle accorde aussi a un compte portant S union {r}. AJOUTER UN ROLE NE RETIRE JAMAIS UN ACCES. La reciproque n'est pas exigee : ajouter un role PEUT en accorder un nouveau, c'est meme l'objet du cumul.\n\n  Cette propriete n'est pas une reformulation elegante : c'est l'enonce que BUG-L1-14 viole, et c'est le seul enonce qui couvre AUSSI le defaut 1 — un ensemble contamine viole la monotonie des qu'un role l'elargit. Une propriete, deux defauts, un test generique.\n\nDEUX GARDES EXECUTABLES, a cabler par l'ingenieur-devops dans la CI et a verifier par l'ingenieur-qa :\n\n  GARDE 1 — FORME. Aucune occurrence de `if (`, `else`, `?:`, `??` ni `foreach` dans un fichier de app/Modules/*/Policies/*Policy.php ; exactement UN `return` par methode publique. Ecrite comme test Pest parcourant les fichiers (et non comme un grep de revue), pour qu'elle tourne dans `php artisan test`. LIMITE NOMMEE, et elle doit etre nommee sous peine d'etre plus dangereuse qu'utile : une methode privee de la Policy, ou une methode du MODELE appelee depuis une branche (estCoCommercial, releveDeLequipe), peut contenir un `if` et la garde ne le voit pas. La garde protege le COMPOSEUR de roles, pas le predicat metier. Elle est suffisante pour BUG-L1-14, qui est un defaut du composeur.\n\n  GARDE 2 — MONOTONIE. Test Pest generique, alimente par un dataset : pour chaque Policy commerciale enregistree, pour chaque methode publique, pour chaque PAIRE de roles (r1, r2) parmi les cinq, sur un objet commercial en filiale A et un en filiale B, avec perimetre_supervision = [A] : assertion decide({r1}) implique decide({r1, r2}), et symetriquement. Le test est ecrit UNE FOIS et se decouvre automatiquement les Policies des lots suivants par reflexion sur les Gate::policy() enregistres. Contre PostgreSQL reel, port 5433 — les doublures Mockery ne prouvent pas le cloisonnement (ARCHI-L1).\n\nCE QUI RESTE EN VIGUEUR SANS CHANGEMENT, repris d'ADR-L1-11 et rappele parce qu'un contrat doit se lire seul :\n  - AUCUN appel a filialesAutorisees() dans une Policy, directement ou par un helper. Seuil chiffre : zero occurrence, verifie par commande.\n  - La branche 'dirigeant_groupe' passe par $u->superviseFiliale(), qui ne lit que core.perimetre_supervision.\n  - AUCUNE Policy ne lit $u->role : cette colonne n'existe pas (EC-03). Le pseudo-code de docs/securite-droits.md ligne 42 `match ($u->role)` est FAUX et ne doit pas etre recopie.\n  - dirigeant_groupe est en LECTURE SEULE sur le contenu commercial (RG-06, RG-P01) : les methodes d'ECRITURE des cinq Policies de L2 n'ont PAS de branche 'dirigeant_groupe'. Son absence est un refus par `default => false`, ce qui est correct et monotone.\n  - Le refus pour cause de perimetre passe par Modules\\Core\\Policies\\Concerns\\VerifiePerimetre, jamais par une journalisation a la main (RGL1-03).\n\nLES CINQ POLICIES DE L2 ET LEURS METHODES. Nommage repris de L1, ou il est deja etabli et mesure conforme : verbes Laravel en anglais pour les operations CRUD (viewAny, view, create, update), verbes metier en francais pour le reste (archiver, convertir...). Ne pas renommer les premieres : la resolution automatique du Gate en depend et L1 les utilise deja.\n  - TiersPolicy : viewAny, view, create, update, archiver, convertir, validerConversion.\n  - ContactPolicy : viewAny, view, create, update, desactiver.\n  - PistePolicy : viewAny, view, create, update, changerStatut, changerPorteur, archiver.\n  - ActivitePolicy : viewAny, view, create, update, corriger.\n  - DevisPolicy : viewAny, view, create, update, emettre, repondre.\n  AUCUNE methode delete/supprimer dans les cinq (RG-22, voir ADR-L2-06). Une methode absente refuse par defaut, ce qui est le bon sens du defaut.\n\nDEUX MECANISMES, JAMAIS UN SEUL — rappel imposé de docs/securite-droits.md lignes 81-103, parce que L2 est le lot ou il devient couteux. view() est appelee UNE FOIS PAR LIGNE sur un ecran de liste : l'evaluer par requete, c'est 25 requetes par page. Donc, pour les cinq entites : (1) les LISTES filtrent EN BASE via un scope de visibilite (Piste::scopeVisiblePar et ses equivalents), la Policy ne faisant que confirmer ; (2) les FICHES chargent par anticipation (with/loadMissing) et la Policy travaille EN MEMOIRE, sans requete. Garde-fou : assertQueryCount sur GET /tiers, /pistes, /activites, /devis, seuil requetes_max_ecran_liste = 12 (inchange).",
+      "justification_besoin": "ET-06 : le controle d'acces porte sur role ET filiale ET perimetre, a chaque requete, y compris les listes et les exports. C'est l'exigence qui rend une non-monotonie inacceptable : un acces legitime refuse est un controle d'acces FAUX, au meme titre qu'un acces illegitime accorde. — CDC section 6 et cas limite n.7 de SPEC-L1 : le cumul de roles sur un meme compte est PREVU par le metier. Une forme qui ne compose pas correctement les roles ne tient donc pas le besoin, elle le contredit. — RG-06 : « un dirigeant groupe consulte uniquement les filiales de son perimetre » — c'est exactement la branche que BUG-L1-14 rendait inatteignable. — CA-22 : aucune ligne d'une filiale B ne sort pour un utilisateur de la filiale A, listes et exports compris. — CLAUDE.md regle 3 : l'autorisation est cote serveur, le filtrage dans le front n'est jamais une protection. — Enfin, exigence de MAINTENABILITE VERIFIABLE, la meme qui a tranche ADR-L1-12 : une regle de securite que seule la relecture protege a DEJA echoue deux fois sur ce projet, sur des contrats corrects. Ce n'est pas une supposition, c'est une mesure repetee.",
+      "consequences_acceptees": "Une notion de plus (la monotonie) s'ajoute aux trois ensembles nommes d'ADR-L1-11 : cela fait beaucoup pour un nouvel arrivant, et c'est le prix de deux defauts mesures. — La GARDE 1 interdit le mot-cle `if` dans une Policy commerciale, y compris des usages innocents : elle sera vecue comme arbitraire et poussera parfois vers une methode privee moins lisible. J'accepte ce cout parce que la lisibilite perdue est locale et que le defaut evite est global. — La GARDE 1 NE COUVRE PAS les methodes privees ni les predicats du modele : croire qu'elle couvre tout serait plus dangereux que de ne pas l'avoir, d'ou son enonce de limite, qui doit etre recopie dans le code. — La GARDE 2 est quadratique en roles : 5 roles, 10 paires, 5 Policies, environ 30 methodes — quelques centaines de cas, contre PostgreSQL reel. La suite s'allonge de facon mesurable ; c'est acceptable aujourd'hui et a surveiller a partir de L5. — Le test de monotonie constate un ECHEC sans dire OU : il indiquera « ajouter dg_filiale a un compte responsable_commercial retire l'acces a la piste X » sans pointer la ligne. Le diagnostic reste manuel. — L'option C n'est pas ecartee pour toujours : si un troisieme defaut de cette famille est mesure malgre ces gardes, c'est que la discipline ne suffit pas, et la classe de base deviendra justifiee par un besoin plutot que par une preference. — Enfin, ADR-L1-11 n'est ni rouvert ni amende : si une contradiction apparaissait entre lui et cet ADR, c'est LUI qui fait autorite, et cet ADR serait a corriger."
+    },
+    {
+      "id": "ADR-L2-03",
+      "objet": "Detection de doublons de tiers (RG-21) : une contradiction entre « index unique » et « alerte sans blocage », et comment elle se tranche",
+      "contexte": "CONTRADICTION APPARENTE, a nommer avant de decider, parce qu'elle est la vraie difficulte de ce point.\n\nD'un cote docs/schema-donnees.md ligne 186 : « Index unique partiel sur (filiale_id, lower(raison_sociale)) pour la detection de doublon (RG-21) ». Un index UNIQUE ne detecte pas, il INTERDIT : il fait echouer l'INSERT avec une erreur PostgreSQL 23505.\nDe l'autre, l'exigence portee par la mission et par docs/api.md ligne 57 : « 409 si doublon probable » — un 409 est un conflit METIER, presente a l'utilisateur, pas une erreur de base ; et la consigne est explicitement « alerte SANS BLOCAGE ».\n\nLes deux ne peuvent pas etre vraies du meme objet : soit le doublon est refuse par la base, soit il est signale et l'utilisateur tranche. Le schema dit aussi « partiel » sans jamais donner le PREDICAT du partiel, ce qui est la deuxieme lacune.\n\nCE QUE JE NE FAIS PAS : choisir en silence. Une ambiguite MOA se signale. Ce qui suit est donc une decision ARCHITECTURALE qui reconcilie les deux textes de la maniere la moins destructrice, assortie d'une question ecrite en ambiguites_moa_a_trancher. Si la MOA tranche autrement, seul le predicat d'un index change — pas le modele.\n\nCE QUE RG-21 DEMANDE, dans les termes de la mission : « nom normalise + RCCM, index unique partiel (filiale_id, lower(raison_sociale)), alerte sans blocage -> 409 ». Deux CRITERES de rapprochement (le nom, le RCCM) et un seul index cite. Cette dissymetrie est la cle de la lecture retenue : le nom exact est verrouille en base, le RCCM ne l'est pas.\n\nCONTRAINTE TECHNIQUE QUI PESE SUR LA DETECTION. core.tiers est a volume ELEVE et la detection tourne a CHAQUE POST /tiers. Toute comparaison qui n'utilise pas d'index balaye la table entiere a chaque creation. lower(raison_sociale) est indexable (index fonctionnel, deja prevu au schema). unaccent(lower(...)) ne l'est PAS avec cet index : il faudrait un second index fonctionnel et l'extension unaccent. Une correspondance approchee (fautes de frappe, abreviations) exigerait pg_trgm et un index GIN.",
+      "option_a": {
+        "nom": "Un seul mecanisme : index unique strict, le doublon est refuse par la base, le 409 traduit l'erreur 23505",
+        "avantages": [
+          "Respecte litteralement la ligne 186 du schema, y compris le mot « unique »",
+          "Garantie absolue : aucun doublon exact ne peut exister, quel que soit le chemin d'ecriture — import, seed, commande systeme, API",
+          "Cout nul : l'index est deja specifie, le service n'a qu'a traduire la violation en 409",
+          "Aucune fenetre de concurrence : deux POST simultanes sur le meme nom, un seul passe, et c'est la base qui l'arbitre"
+        ],
+        "inconvenients": [
+          "CONTREDIT « alerte sans blocage » : l'utilisateur ne peut jamais passer outre, meme quand il a raison. Deux societes homonymes dans deux villes existent reellement, et le CDC ne les interdit pas",
+          "Ne couvre PAS le RCCM, qui est pourtant nomme par RG-21 comme second critere. Deux fiches au meme RCCM et aux raisons sociales differentes passeraient sans un mot — c'est le doublon le plus couteux, puisqu'il designe la MEME entite juridique",
+          "Un 409 derive d'une exception SQL est fragile : il faut inspecter le code d'erreur et le nom de la contrainte, ce qui couple le service au nom d'un index",
+          "L'import initial de la base clients du groupe (CDC § 4.3) echouerait ligne par ligne sur des homonymes legitimes, sans possibilite d'arbitrage"
+        ]
+      },
+      "option_b": {
+        "nom": "Deux mecanismes distincts et nommes : blocage dur sur le nom strictement identique (index unique partiel), alerte confirmable sur le RCCM",
+        "avantages": [
+          "Reconcilie les deux textes SANS en contredire aucun : le mot « unique » de la ligne 186 est honore, et « alerte sans blocage » l'est aussi — sur le critere qui n'a pas d'index unique, le RCCM",
+          "Couvre les DEUX criteres nommes par RG-21, la ou l'option A n'en couvre qu'un",
+          "Les deux legs sont INDEXES : lower(raison_sociale) par l'index unique fonctionnel, rccm par un index dedie. La detection reste a cout constant sur une table a volume eleve",
+          "Le 409 est produit par le SERVICE apres une recherche explicite, avant l'INSERT : le message liste les fiches candidates avec leur id et leur raison sociale, ce qui est utilisable par le front. Il ne derive pas d'une exception SQL",
+          "L'index unique reste le filet de dernier recours si la recherche prealable est contournee (import, seed, course entre deux requetes) : la base ne depend pas de la discipline du service",
+          "Le predicat du partiel (statut <> 'archive') redonne un nom a la reutilisation : un tiers archive ne bloque pas eternellement la creation d'un homonyme"
+        ],
+        "inconvenients": [
+          "DEUX comportements pour une meme notion de « doublon » : un 409 confirmable et un 409 non confirmable. Le front doit les distinguer, donc l'enveloppe d'erreur doit porter un code distinct — sans quoi l'utilisateur verra deux messages identiques dont l'un se force et l'autre non",
+          "La decision du predicat `WHERE statut <> 'archive'` N'EST PAS DOCUMENTEE : c'est une interpretation. Si la MOA voulait un autre predicat, une migration d'index est necessaire",
+          "Un doublon au RCCM identique peut donc EXISTER en base apres confirmation. C'est voulu, et cela deplace le probleme vers la fusion de fiches, qui n'est prevue nulle part dans le CDC",
+          "Le parametre `force` qui autorise a passer outre est un pouvoir donne a l'utilisateur : rien ne trace aujourd'hui qui a force et pourquoi, sauf le journal d'audit generique",
+          "Deux legs a tester au lieu d'un, et une course residuelle sur le leg RCCM : deux creations simultanees au meme RCCM passent toutes les deux, puisque rien ne les verrouille en base"
+        ]
+      },
+      "option_c_examinee_et_ecartee": {
+        "nom": "Detection approchee : extension pg_trgm, index GIN sur la raison sociale normalisee, similarite au-dela d'un seuil",
+        "pourquoi_ecartee": "C'est la reponse qui attraperait les vrais doublons de terrain — « SOCIETE GENERALE CI » contre « Ste Generale Cote d'Ivoire ». Elle est ecartee au titre de la regle d'admission d'une brique : je ne peux nommer AUCUNE exigence qui la porte. RG-21, tel que documente, dit « nom normalise + RCCM », pas « similarite ». Aucun volume de doublons n'a ete mesure, aucun seuil de similarite n'est fixe par la MOA, et un seuil mal choisi produit soit du bruit que l'utilisateur apprendra a ignorer — ce qui detruit la valeur de l'alerte — soit des silences. pg_trgm est de surcroit une extension PostgreSQL a installer, donc a auditer, a maintenir et a reinstaller sur chaque environnement : une dependance ajoutee sans besoin nomme. Elle est consignee en dette_assumee avec sa condition de reouverture : un taux de doublons residuels MESURE en recette. Une mesure, pas une intuition."
+      },
+      "grille_de_notation": {
+        "_axes": "Adequation / Competence de l'equipe / Cout de sortie / Maturite — note de 1 a 5",
+        "option_a": { "adequation": 2, "competence": 5, "cout_de_sortie": 4, "maturite": 5, "_lecture": "Adequation 2 : elle tient la moitie de RG-21 (le nom) et ignore l'autre moitie (le RCCM), tout en contredisant « sans blocage »." },
+        "option_b": { "adequation": 4, "competence": 5, "cout_de_sortie": 4, "maturite": 5, "_lecture": "Adequation 4 et non 5 : elle repose sur une interpretation du mot « partiel » que la MOA n'a pas confirmee. Tant que la reponse n'est pas venue, je ne peux pas me noter 5." },
+        "option_c": { "adequation": 2, "competence": 2, "cout_de_sortie": 3, "maturite": 4, "_lecture": "Adequation 2 : elle repond a un besoin plausible mais non formule. Competence 2 : personne dans l'equipe n'a calibre un seuil de trigrammes sur des raisons sociales ivoiriennes." },
+        "arbitrage_a_score_proche": "A et B sont proches sur trois axes et se separent sur l'adequation. L'ordre de priorite securite > fiabilite > performance > delai ne tranche pas — aucune des deux n'est une question de securite. C'est la couverture du besoin NOMME (les deux criteres de RG-21) qui tranche pour B."
+      },
+      "decision": "OPTION B. Deux mecanismes nommes, un seul point d'entree.\n\nCE QUE dev-backend DOIT IMPLEMENTER.\n\n(1) NORMALISATION A L'ECRITURE, PAS A LA LECTURE. La FormRequest de creation et de modification normalise raison_sociale AVANT persistance : trim, reduction de toute suite d'espaces a un espace unique. La valeur stockee est la valeur normalisee — l'utilisateur voit ce qui est compare. Ce choix est ce qui rend l'index lower(raison_sociale) UTILISABLE : si la normalisation etait faite a la lecture, la comparaison porterait sur une expression non indexee et balayerait une table a volume eleve a chaque creation. La casse, elle, est preservee en stockage et neutralisee par lower() dans l'index. AUCUNE colonne normalisee n'est ajoutee : ce serait inventer une colonne hors schema.\n\n(2) UN SEUL SERVICE — Core\\Services\\DetectionDoublonTiers, appele par le service de creation AVANT l'INSERT, dans la meme transaction. Il execute exactement DEUX requetes indexees, jamais davantage :\n   - LEG NOM : WHERE filiale_id = :f AND lower(raison_sociale) = lower(:saisie) AND statut <> 'archive'. Utilise l'index unique fonctionnel.\n   - LEG RCCM : si rccm est fourni et non vide, WHERE filiale_id = :f AND rccm = :rccm. Utilise l'index partiel sur rccm.\n   Le service rend une liste de candidats { id, raison_sociale, rccm, statut, critere } ou critere vaut 'nom' ou 'rccm'. Il ne decide pas : il rapporte.\n\n(3) DEUX ISSUES, DEUX CODES D'ERREUR DISTINCTS — c'est le point que le front doit pouvoir distinguer, et l'enveloppe d'erreur { message, code } d'ARCHI-L1 le permet sans changer de format :\n   - candidat trouve par le LEG NOM -> 409, code 'doublon_nom_identique', NON CONFIRMABLE. La creation est refusee. L'index unique la refuserait de toute facon : le service ne fait que rendre le refus lisible plutot que de laisser remonter une 23505.\n   - candidat trouve par le seul LEG RCCM -> 409, code 'doublon_rccm_probable', CONFIRMABLE. La reponse liste les candidats. L'appelant rejoue le POST avec confirmer_doublon = true (booleen, dans le corps) et la creation passe.\n   - `confirmer_doublon = true` ne desactive JAMAIS le leg nom. Un drapeau qui desactive tous les controles est un drapeau qui finira par etre envoye systematiquement par le front.\n\n(4) L'INDEX RESTE LE FILET DE DERNIER RECOURS. Le service verifie avant, la base garantit apres. Deux POST concurrents au meme nom : la verification prealable peut passer pour les deux (aucun verrou n'est pose), l'INSERT du second echoue sur l'index unique. Ce cas est ATTRAPE et traduit en 409 'doublon_nom_identique' — meme code, meme message, chemin different. Un test de concurrence est exige : deux insertions simultanees du meme nom, une seule reussit, la seconde rend 409 et non 500.\n\n(5) PREDICAT DU PARTIEL — `WHERE statut <> 'archive'`. Justification : un tiers archive (RG-22, archivage et non suppression) est sorti du referentiel actif ; il ne doit pas interdire eternellement la creation d'un homonyme, sans quoi l'archivage deviendrait une condamnation du nom. CECI EST UNE DECISION DE CE CONTRAT, pas une lecture du schema : le schema dit « partiel » sans dire de quoi. Signalee en ambiguites_moa_a_trancher, point 1.\n\n(6) CE QUI N'EST PAS FAIT, explicitement : aucune comparaison approchee, aucune suppression d'accents, aucun retrait des formes juridiques ('SARL', 'SA', 'Ste'), aucune extension PostgreSQL. « SOCIETE X SARL » et « Societe X » sont DEUX fiches et personne n'est alerte. C'est une limite connue, chiffree nulle part, consignee en dette_assumee.\n\n(7) LA DETECTION EST AUSSI UN POINT D'ENTREE DE LECTURE — la recherche de candidats doit respecter le Global Scope de nature Commerciale : elle ne regarde QUE la filiale du contexte. Un doublon dans une autre filiale n'est pas un doublon (l'unicite est par filiale, schema ligne 179) et ne doit surtout pas etre revele : ce serait une fuite inter-filiales par canal auxiliaire, exactement ce que CA-22 interdit. A tester explicitement : creer un tiers homonyme dans la filiale B ne declenche AUCUNE alerte en filiale A, et ne divulgue aucun identifiant.\n\n(8) CONFIRMATION DU 16/09/2026 — LA QUESTION EST CLOSE, ELLE NE SE ROUVRE PAS. CA-31 de SPEC-L2 ecrit « j'en cree un au nom TRES PROCHE ou au meme RCCM ». Cette formulation est plus VAGUE que le present ADR, qui tranche pour le nom STRICTEMENT IDENTIQUE apres normalisation (trim, espaces reduits) et mise en minuscules. ARBITRAGE CONFIRME SANS CHANGEMENT DE FOND : ADR-L2-03 PRIME sur CA-31, et AUCUNE DETECTION FLOUE N'EST A AJOUTER — ni distance d'edition, ni suppression d'accents, ni retrait des formes juridiques ('SARL', 'SA', 'Ste'), ni extension PostgreSQL (pg_trgm, unaccent, fuzzystrmatch). MOTIF : « tres proche » n'est pas une specification, c'est une intention ; aucun seuil n'est chiffre nulle part, et une detection approchee sans seuil opposable produit soit des faux positifs qui apprennent a l'utilisateur a cliquer « creer quand meme » — ce qui detruit la valeur de l'alerte — soit des faux negatifs indetectables. Un critere exact est verifiable par un test ; un critere flou ne l'est pas. De plus, seul le critere exact est porte par un index : une comparaison approchee sur core.tiers, table a volume attendu ELEVE, balaierait la table a chaque creation, sans exigence de performance pour l'autoriser. LA LIMITE EST ASSUMEE ET RESTE ECRITE : « SOCIETE X SARL » et « Societe X » demeurent deux fiches et personne n'est alerte (voir dette_assumee). Si la MOA veut un rapprochement approche, c'est une DEMANDE NOUVELLE, chiffree, avec un seuil ecrit et un lot d'affectation — pas une lecture de CA-31.",
+      "justification_besoin": "RG-21, qui nomme les deux criteres de rapprochement : le nom normalise ET le RCCM. C'est l'exigence qui disqualifie l'option A, laquelle n'en couvre qu'un. — docs/api.md ligne 57 et ligne 15 : « 409 conflit metier (doublon...) » — le 409 est un conflit METIER presente a l'utilisateur, ce qui impose qu'il soit produit par le service avec des candidats exploitables, et non derive d'une violation d'index. — CA-22 et ET-06 : la recherche de doublons est une LECTURE et elle est soumise aux memes filtres que les ecrans ; c'est ce qui impose le point (7) et en fait une question de securite, pas d'ergonomie. — CDC § 4.3 (« les clients deja existants sont repris directement au statut Client lors de l'import initial ») : l'import doit pouvoir passer sur des homonymes legitimes apres arbitrage, ce qui pese contre un blocage sans echappatoire. — ET-03 (ecran courant < 2 s) et volume_attendu eleve de core.tiers : c'est l'exigence qui impose que les deux legs soient INDEXES et qui, faute de mesure de volume de doublons, ecarte pg_trgm.",
+      "consequences_acceptees": "DEUX 409 pour une meme notion, dont un seul se force : le front doit lire le code, pas le message. Si l'API-L2 ne publie pas ces deux codes, le front les confondra — c'est une exigence a reporter dans la mission API-L2, et je la nomme ici parce qu'elle se perdrait sinon. — Le predicat `statut <> 'archive'` est une INTERPRETATION non validee. Si la MOA le refuse, la correction est une migration d'index, sans reprise de donnees : c'est le cout le plus faible auquel je pouvais ramener cette ambiguite, et c'est pourquoi je tranche plutot que d'attendre. — Des doublons au RCCM identique EXISTERONT en base apres confirmation, et AUCUNE fonction de fusion de fiches n'est prevue au CDC. La dette est reelle : elle se paiera en saisie manuelle ou en developpement ulterieur. Signalee en ambiguites_moa_a_trancher, point 2. — Les doublons par faute de frappe ou abreviation ne sont PAS detectes. C'est la limite la plus visible pour l'utilisateur final et c'est celle qu'on me reprochera en recette. Je l'ecris d'avance plutot que de la decouvrir : dette_assumee, reouverture sur mesure. — `confirmer_doublon` donne un pouvoir a l'utilisateur sans tracer sa justification : seul le journal d'audit generique garde la trace de la creation. Si la MOA veut un motif obligatoire, il faudra une colonne, donc une demande — et je ne l'invente pas."
+    },
+    {
+      "id": "ADR-L2-04",
+      "objet": "Conversion prospect -> client (RG-25, EF-4.2) : ou vit l'etat « conversion demandee, en attente de validation »",
+      "contexte": "CE QUI EST EXIGE, et qui n'est pas en question : la conversion est IRREVERSIBLE ; elle exige RCCM, compte contribuable, adresse de facturation, contact de facturation et conditions de paiement ; une validation par le responsable est activable par parametre de filiale (core.parametre_filiale, cle validation_conversion_active, defaut 1 — schema ligne 154, EF-4.3 et RG-25). Les routes sont deja publiees et gelees : POST /tiers/{id}/convertir puis POST /tiers/{id}/conversion/valider (docs/api.md lignes 60-62).\n\nLA DIFFICULTE EST AILLEURS, et elle est structurelle. Quand la validation est ACTIVE, il existe un etat intermediaire : le dossier de facturation est complet, la demande est soumise, le responsable n'a pas encore tranche. OU CET ETAT EST-IL STOCKE ?\n\n  - PAS dans tiers.statut : l'enum vaut (prospect, client, ancien_client, archive) — schema ligne 183. Il n'y a pas de valeur pour « en attente ». En ajouter une serait modifier un enum documente, donc inventer, donc rejet.\n  - PAS dans tiers.converti_at : la colonne existe, mais la renseigner avant validation ferait mentir son nom et fausserait toute statistique d'anciennete de client.\n  - Le schema, lignes 203-206, dit exactement ceci : « la conversion reste en attente tant que rccm, compte_contribuable, adresse_facturation, contact_facturation_id et conditions_paiement ne sont pas tous renseignes ». Cette phrase decrit un etat DERIVE de la completude des donnees. Elle couvre parfaitement le cas SANS validation. Elle ne dit RIEN du cas AVEC validation active : une fois les cinq champs remplis, plus rien ne distingue « en attente du responsable » de « converti ».\n\nUN INDICE, ET C'EST LE SEUL : core.historique_statut_tiers porte une colonne `valide_par NULL` (schema ligne 214). Aucune autre table de L2 n'a de colonne de validation. Si la validation de conversion ne s'inscrivait pas la, cette colonne n'aurait aucun usage — or le schema ne cree pas de colonnes sans emploi. Par ailleurs docs/schema-donnees.md ligne 401 liste un type de notification `conversion_a_valider` : le systeme doit donc savoir, a un instant donne, quelles conversions attendent un arbitrage.\n\nLE PIEGE A EVITER : inventer une table de demande de conversion. Elle reglerait tout proprement et elle serait un rejet immediat — aucune table de ce nom n'existe dans docs/schema-donnees.md.",
+      "option_a": {
+        "nom": "Etat purement derive : aucune trace de la demande ; la conversion s'evalue a chaque lecture d'apres la completude des cinq champs et le parametre de filiale",
+        "avantages": [
+          "Colle a la lettre de la note du schema (lignes 203-206), qui decrit exactement un etat derive",
+          "Aucune ecriture avant la validation : rien a annuler, rien a nettoyer, aucun etat fantome si la demande est abandonnee",
+          "Zero risque de divergence entre un etat stocke et les donnees dont il depend : il n'y a qu'une source",
+          "Le plus simple a implementer et a expliquer"
+        ],
+        "inconvenients": [
+          "NE SAIT PAS DISTINGUER « en attente » de « converti » quand la validation est active : une fois les cinq champs remplis, l'etat derive est le meme avant et apres l'arbitrage du responsable. Il faut donc de toute facon stocker QUELQUE CHOSE, et l'option se contredit",
+          "Ne sait pas repondre a « quelles conversions attendent ma validation ? », qui est l'ecran dont la notification conversion_a_valider est le declencheur. Il faudrait balayer tous les tiers et reevaluer la regle, sur une table a volume eleve",
+          "Ne trace NI qui a demande, NI quand : la demande de conversion disparait de l'histoire, alors que RG-22 et l'esprit d'historisation du projet veulent l'inverse",
+          "Laisse valide_par sans emploi, donc laisse une colonne documentee morte — exactement le genre de silence qui produit un doublon de regle plus tard (ADR-L1-12)"
+        ]
+      },
+      "option_b": {
+        "nom": "La demande de conversion EST une ligne core.historique_statut_tiers a valide_par NULL ; tiers.statut ne bascule qu'a la validation",
+        "avantages": [
+          "N'invente RIEN : la table, ses colonnes et sa colonne valide_par existent toutes au schema. C'est la seule option qui donne un emploi a valide_par",
+          "Un SEUL mecanisme couvre les deux modes de fonctionnement : validation active ou non, la meme ligne est ecrite ; seul le moment ou valide_par est renseigne change",
+          "Repond en une requete indexee a « quelles conversions attendent ma validation ? » : WHERE nouveau_statut = 'client' AND valide_par IS NULL. C'est ce qui alimente la notification conversion_a_valider",
+          "Trace QUI a demande (created_by), QUAND (date), QUI a valide (valide_par), et la piste ou le devis a l'origine (piste_id, devis_id) : l'historisation exigee par le projet est obtenue sans table supplementaire",
+          "L'unicite partielle (tiers_id) WHERE nouveau_statut='client' AND valide_par IS NULL empeche en base deux demandes concurrentes : le probleme de course est regle par la base, pas par le service"
+        ],
+        "inconvenients": [
+          "ETIRE LA SEMANTIQUE D'UNE TABLE D'HISTORIQUE : elle contient alors un fait QUI N'EST PAS ENCORE SURVENU. Un lecteur naif qui compte les lignes nouveau_statut='client' comptera des conversions non validees comme des conversions. C'est le defaut central de cette option et il est reel",
+          "Impose une exception a la regle « append-only » : valide_par est mis a jour apres insertion. Une table d'historique dont une colonne bouge n'est plus tout a fait un historique",
+          "Une demande refusee doit etre tracee quelque part : il n'existe pas de colonne de refus. La seule solution sans inventer de colonne est de SUPPRIMER la ligne en attente — ce qui contredit l'esprit d'append-only et perd la trace du refus",
+          "Toute lecture de l'historique doit desormais filtrer sur valide_par IS NOT NULL pour ne voir que les faits averes. Un oubli de ce filtre est silencieux",
+          "C'est une interpretation : le schema n'autorise nulle part explicitement a ecrire un historique par anticipation"
+        ]
+      },
+      "option_c_examinee_et_ecartee": {
+        "nom": "Ajouter une valeur 'conversion_en_attente' a l'enum de tiers.statut, ou une colonne tiers.conversion_demandee_at",
+        "pourquoi_ecartee": "C'est techniquement la solution la plus lisible des trois : l'etat serait la ou on le cherche. Elle est ecartee sans hesitation au titre d'une regle absolue de ce projet : ne jamais inventer une table ou une colonne absente de docs/schema-donnees.md, et ne jamais elargir un enum documente. L'enum de tiers.statut est explicitement liste ligne 183 avec ses quatre valeurs. Un 'conversion_en_attente' ajoute ici se propagerait a chaque match PHP, a chaque filtre d'API et a chaque ecran du front, et il faudrait le defaire si la MOA le refusait. Si la MOA estime que l'etat merite d'exister en propre, la demande doit LUI etre faite : c'est le point 3 de ambiguites_moa_a_trancher, et c'est la bonne facon de rouvrir — avec une demande, pas avec une migration."
+      },
+      "grille_de_notation": {
+        "_axes": "Adequation / Competence de l'equipe / Cout de sortie / Maturite — note de 1 a 5",
+        "option_a": { "adequation": 2, "competence": 5, "cout_de_sortie": 5, "maturite": 4, "_lecture": "Adequation 2 : elle ne sait pas representer l'etat intermediaire, qui est precisement le probleme a resoudre." },
+        "option_b": { "adequation": 4, "competence": 4, "cout_de_sortie": 4, "maturite": 3, "_lecture": "Maturite 3 : ecrire un historique par anticipation est un motif connu mais discutable ; il tient parce que la table porte deja valide_par. Adequation 4 et non 5 : c'est une interpretation non confirmee." },
+        "option_c": { "adequation": 5, "competence": 5, "cout_de_sortie": 2, "maturite": 5, "_lecture": "Adequation 5 sur le plan technique, et NON RETENUE : elle exige une decision qui appartient a la MOA, pas a l'architecte. Cout de sortie 2 : un enum elargi se propage partout et se retire mal." },
+        "arbitrage_a_score_proche": "B et C sont proches, et c'est le RESSORT qui tranche, pas le score : l'option C exige de modifier un enum documente, ce qui est une decision de perimetre metier. Un architecte qui la prend seul decide a la place de la MOA. B obtient le meme resultat fonctionnel avec les objets existants, et laisse la question ouverte au bon endroit."
+      },
+      "decision": "OPTION B, assortie d'une question ecrite a la MOA (ambiguites_moa_a_trancher, point 3).\n\nCE QUE dev-backend DOIT IMPLEMENTER.\n\n(1) UN SEUL SERVICE — Core\\Services\\ConversionTiers, et AUCUNE logique de conversion dans un controleur. Deux methodes : demander() et valider().\n\n(2) POST /tiers/{id}/convertir -> ConversionTiers::demander(), dans UNE transaction :\n   - Refus 409 si tiers.statut <> 'prospect' : on ne convertit ni un client, ni un ancien client, ni un tiers archive.\n   - FormRequest : rccm, compte_contribuable, adresse_facturation, contact_facturation_id, conditions_paiement TOUS requis. contact_facturation_id porte une regle exists FILTREE SUR tiers_id — un contact d'un autre tiers est un 422, jamais un 403 muet. La verification est REFAITE dans la transaction (fenetre TOCTOU entre la validation et l'ecriture).\n   - Ecrit les cinq colonnes sur core.tiers.\n   - Ecrit UNE ligne core.historique_statut_tiers : ancien_statut='prospect', nouveau_statut='client', date=maintenant, created_by=auteur, piste_id et devis_id renseignes si la demande provient d'une piste gagnee ou d'un devis accepte.\n   - SI validation_conversion_active est FAUX pour la filiale : valide_par = auteur dans la MEME ligne, tiers.statut='client', tiers.converti_at=maintenant, tiers.piste_origine_id / devis_origine_id alimentes. Un seul appel, conversion faite.\n   - SI VRAI : valide_par reste NULL, tiers.statut RESTE 'prospect', converti_at RESTE NULL. La demande attend. Notification conversion_a_valider emise au responsable.\n\n(3) POST /tiers/{id}/conversion/valider -> ConversionTiers::valider(), reserve au responsable commercial (TiersPolicy::validerConversion) :\n   - Renseigne valide_par et bascule tiers.statut='client', converti_at, piste_origine_id, devis_origine_id — MEME TRANSACTION.\n   - valide_par est la SEULE colonne de core.historique_statut_tiers modifiable apres insertion. C'est une EXCEPTION NOMMEE a la regle append-only de cette table, et elle doit etre ecrite en commentaire dans le modele, pas seulement ici.\n   - 409 si aucune demande en attente pour ce tiers, ou si elle est deja validee. Jamais 404 : le tiers existe.\n\n(4) IRREVERSIBILITE — une carte des transitions autorisees, dans Core\\Services\\TransitionStatutTiers, unique source : prospect -> client, prospect -> archive, client -> ancien_client, client -> archive, ancien_client -> client (une reprise de relation n'est pas une deconversion), ancien_client -> archive. INTERDITES et refusees en 409 : client -> prospect et ancien_client -> prospect. L'irreversibilite est portee par le SERVICE et par un test, pas par un CHECK ni par un declencheur : un CHECK ne voit pas l'ancienne valeur d'une ligne, et le projet n'utilise aucun trigger — en introduire un pour ce seul cas ajouterait un mecanisme que personne ne relit ensuite.\n\n(5) DEUX GARDES DE LECTURE, a poser des maintenant parce qu'elles seront oubliees ensuite :\n   - Toute lecture de core.historique_statut_tiers destinee a l'AFFICHAGE d'un historique filtre valide_par IS NOT NULL. Un scope local nomme `valides()` porte ce filtre, et c'est LUI qui doit etre utilise, jamais un where ecrit a la main.\n   - Toute statistique comptant des conversions (L7) compte les lignes valide_par IS NOT NULL. Ecrit ici parce que L7 lira cette table sans avoir lu cet ADR.\n\n(6) REFUS D'UNE DEMANDE — la ligne en attente est SUPPRIMEE (seul DELETE autorise sur cette table), et rien n'en garde trace hors du journal d'audit generique, qui enregistre deja toute ecriture sur core.tiers (docs/securite-droits.md ligne 135). Ce n'est pas satisfaisant et je ne le maquille pas : tracer proprement un refus demanderait une colonne de motif qui n'existe pas. Point 4 de ambiguites_moa_a_trancher.\n\n(7) PAS DE CHECK DE TABLE sur les cinq colonnes de facturation au statut 'client', et le schema le motive lui-meme (lignes 199-206) : l'import initial reprend des clients existants sans dossier de facturation. La regle vit dans le service et dans un TEST DE SERVICE. Ce test est le seul filet : il doit donc exister avant le controleur (ordre de realisation impose).\n\n(8) EVENEMENTS — la conversion n'emet AUCUN evenement core. Les six sont fixes par ADR-L2-01 et aucun ne porte la conversion ; pilotage n'en a pas besoin (il raisonne sur la piste et le devis, pas sur le statut du tiers). Ne pas en ajouter un « au cas ou » : un evenement sans consommateur nomme est un couplage prepare d'avance.",
+      "justification_besoin": "RG-25 et EF-4.2 : la conversion exige les cinq elements du dossier de facturation — c'est l'exigence qui impose la FormRequest et le test de service, faute de CHECK possible. — EF-4.3 et le parametre validation_conversion_active (schema ligne 154) : la validation par le responsable est ACTIVABLE, donc les deux modes doivent coexister sans deux chemins de code distincts ; c'est ce qui fait preferer un mecanisme unique a deux traitements paralleles. — docs/schema-donnees.md ligne 401, notification conversion_a_valider : le systeme doit pouvoir ENUMERER les conversions en attente, ce que l'option A ne sait pas faire a cout raisonnable sur une table a volume eleve. — CDC § 4.3 (import initial au statut Client sans dossier de facturation) : c'est l'exigence qui interdit le CHECK de table, et elle est deja arbitree au schema. — Regle 4 de CLAUDE.md et RG-22 (archivage et historisation, jamais de suppression) : c'est elle qui pese pour que la demande laisse une trace plutot que de n'exister nulle part. — Enfin, contrainte de non-invention (CLAUDE.md, « ne jamais inventer une table ou une colonne absente de docs/schema-donnees.md ») : c'est elle, et elle seule, qui ecarte l'option C, techniquement superieure.",
+      "consequences_acceptees": "core.historique_statut_tiers contient des faits NON ENCORE SURVENUS quand la validation est active. Toute lecture naive surestime le nombre de clients. Le filet est le scope valides() et la garde ecrite au point (5) ; il ne protege que ceux qui l'utilisent, et L7 devra s'en souvenir. C'est le cout principal de cette decision et je ne le minimise pas. — La regle append-only de cette table admet une exception nommee (valide_par). Une exception non motivee est un defaut de revue ; celle-ci est motivee, datee, et doit etre recopiee en commentaire dans le modele. — Le REFUS d'une demande n'est trace que par le journal d'audit : la question « pourquoi cette conversion a-t-elle ete refusee en mars ? » n'aura pas de reponse dans l'application. Signale a la MOA. — L'irreversibilite repose sur un service et un test, jamais sur la base : une ecriture directe en SQL, un seed ou une commande systeme peuvent deconvertir un tiers sans rien declencher. C'est le meme mode d'echec que RG-10 sur les dates d'activite, et il est assume pour la meme raison — la base ne peut pas exprimer une regle de transition sans trigger, et le projet n'en a aucun. — Si la MOA repond que l'etat intermediaire merite sa propre valeur d'enum, la reprise est reelle mais bornee : une migration d'enum, la carte de transitions, et le remplacement du filtre valide_par par un filtre de statut. Aucune donnee perdue, puisque la trace existe deja."
+    },
+    {
+      "id": "ADR-L2-05",
+      "objet": "core.devis en-tete seul : qui ecrit les totaux, et comment l'en-tete existe sans ses lignes",
+      "contexte": "core.devis est livre en L2 avec ses colonnes de TOTAUX (total_ht, total_tva, total_ttc, total_recurrent_mensuel_ht) alors que suivi.ligne_devis n'arrivera qu'en L4. La question n'est pas de savoir si c'est possible — le schema le prevoit — mais QUI FAIT AUTORITE sur ces totaux, et ce qui se passe quand les deux modes coexistent.\n\nTROIS CONFIGURATIONS DOIVENT FONCTIONNER (docs/architecture.md lignes 78-83) :\n  - Pilocom seul : migrations core + pilotage. suivi.ligne_devis N'EXISTE PAS EN BASE. Un devis est saisi en mode simplifie (EF-P1.6) : l'utilisateur entre un montant, sans lignes.\n  - CRM seul : core + suivi. Les lignes existent, les totaux se calculent.\n  - Les deux : les ecrans simplifies de Pilocom sont DESACTIVES (EF-P1.7), le devis se saisit par ses lignes.\n\nLE PIEGE, et il est double. (1) Si core CALCULE ses totaux a partir des lignes, core lit suivi : violation de la regle 1 de CLAUDE.md, et plantage pur et simple en installation Pilocom seul, ou la table n'existe pas. (2) Si les totaux sont librement modifiables par l'API dans TOUTES les configurations, alors en presence de suivi un appelant peut poser un total_ht qui ne correspond a aucune ligne — le devis imprime en PDF (L4) et le montant transporte par l'evenement DevisEmis divergeraient, sans qu'aucune erreur ne soit levee.\n\nCE QUE architecture.md pose deja et qui cadre la reponse (lignes 57-75) : quand un module a besoin d'une capacite qu'un autre fournit, il declare une INTERFACE dans Core/Contracts et le conteneur injecte l'implementation disponible. FournisseurOffres et FournisseurActivites sont nommes sur ce modele, et — phrase decisive — « les deux ecrivent dans LES MEMES TABLES core ».",
+      "option_a": {
+        "nom": "Les totaux sont toujours saisis par l'API ; suivi les met a jour apres chaque modification de ligne",
+        "avantages": [
+          "core ignore totalement l'existence des lignes : l'isolation est parfaite et ne repose sur rien de subtil",
+          "Un seul chemin d'ecriture cote core : la FormRequest valide, le service persiste, quelle que soit la configuration",
+          "L'installation Pilocom seul fonctionne sans aucun cas particulier",
+          "L'evenement DevisEmis lit toujours la meme colonne, dans les trois configurations"
+        ],
+        "inconvenients": [
+          "EN PRESENCE DE suivi, RIEN N'EMPECHE un appelant de poser un total incoherent avec les lignes. Le PDF et la prevision divergeraient silencieusement — et c'est un ecart de MONTANT, donc le pire endroit ou etre silencieux",
+          "Deux ecritures concurrentes (l'API et le recalcul de suivi) sur les memes colonnes : le dernier ecrivain gagne, et l'ordre depend du hasard",
+          "L'API-L2 devrait accepter les totaux en entree, et l'API-L4 devrait cesser de les accepter : le contrat d'API change entre deux lots sur la meme route, ce qui est exactement ce qu'un contrat gele interdit",
+          "Aucune facon de dire, en lisant une ligne, si son total vient d'une saisie ou d'un calcul"
+        ]
+      },
+      "option_b": {
+        "nom": "Les totaux sont TOUJOURS des colonnes de core faisant autorite ; leur ECRITURE est reservee au mode de saisie actif, determine par l'activation du module suivi",
+        "avantages": [
+          "core ne lit JAMAIS suivi : il expose des colonnes, il n'interroge aucune ligne. L'isolation est tenue par construction et l'installation Pilocom seul n'a aucun cas particulier",
+          "Une seule source de verite pour tout lecteur — PDF, evenement DevisEmis, tableaux de bord de L7 — quel que soit le module installe. C'est ce qui rend EF-P1.6 et EF-P1.7 realisables sans dupliquer la donnee",
+          "L'incoherence de l'option A devient IMPOSSIBLE : quand suivi est actif, l'API refuse les totaux en entree (422) et seul Suivi\\Services\\CalculDevis les ecrit",
+          "Reprend litteralement le motif deja pose par architecture.md : deux implementations, les memes tables core. Aucune invention d'architecture, une application",
+          "Le contrat d'API ne change pas entre L2 et L4 : c'est la VALIDATION qui se durcit quand le module est actif, et docs/architecture.md prevoit deja que le comportement depende de l'activation d'un module"
+        ],
+        "inconvenients": [
+          "Le comportement d'une route depend de l'etat d'activation d'un module : la meme requete est acceptee sur une filiale et refusee (422) sur une autre. C'est deroutant, et cela doit etre documente dans l'API sous peine d'etre pris pour un defaut",
+          "Introduit dans core une lecture de Module::actif('suivi', $filialeId) au moment de la validation : core prend connaissance de l'EXISTENCE d'un module, meme s'il n'en lit aucune table. C'est un couplage faible mais reel",
+          "Le mode de saisie n'est pas trace sur la ligne : on ne sait pas, a posteriori, si un total a ete saisi ou calcule. La colonne externe existe mais ne recouvre pas exactement cette question",
+          "Une filiale qui active suivi APRES avoir saisi des devis en mode autonome garde des devis sans lignes dont les totaux ne seront jamais recalcules. Ils restent justes, mais ils sont inexplicables dans l'interface du CRM",
+          "Exige que L4 respecte la consigne d'ecrire par CalculDevis et pas a la main : c'est une discipline, verifiee par un test, pas par le langage"
+        ]
+      },
+      "grille_de_notation": {
+        "_axes": "Adequation / Competence de l'equipe / Cout de sortie / Maturite — note de 1 a 5",
+        "option_a": { "adequation": 2, "competence": 5, "cout_de_sortie": 4, "maturite": 4, "_lecture": "Adequation 2 : elle laisse un ecart de montant possible et silencieux, sur des donnees financieres. C'est disqualifiant, comme l'etait l'incoherence transactionnelle dans ADR-01 d'ARCHI-L0." },
+        "option_b": { "adequation": 5, "competence": 4, "cout_de_sortie": 4, "maturite": 4, "_lecture": "Adequation 5 : c'est la seule qui tienne EF-P1.6, EF-P1.7 et la regle 1 en meme temps, sans dupliquer le montant." },
+        "arbitrage_a_score_proche": "Les scores ne sont pas proches. Meme a score egal, l'ordre securite > fiabilite trancherait pour B : un montant qui peut diverger de sa justification est un probleme de fiabilite des donnees financieres, pas d'ergonomie."
+      },
+      "decision": "OPTION B.\n\nCE QUE dev-backend DOIT IMPLEMENTER EN L2.\n\n(1) core.devis EXISTE ET SE SUFFIT. Aucun modele, aucun service, aucune resource, aucune migration de core ne mentionne suivi.ligne_devis. Verifie par le test d'isolation existant (docs/tests.md § 2) et par le test « installe pilocom seul sans les tables suivi » : le parcours creation de devis -> emission -> reponse DOIT passer entierement avec les seuls schemas core et pilotage. C'est le test qui prouve EF-P1.6, et il doit etre ecrit en L2, pas en L5.\n\n(2) ECRITURE DES TOTAUX, regle unique : les quatre colonnes de totaux et remise_globale sont acceptees en entree SI ET SEULEMENT SI le module suivi est INACTIF pour la filiale du contexte (Module::actif('suivi', $filialeId) === false). Sinon 422, code 'totaux_calcules_par_le_module_suivi'. Le controle vit dans la FormRequest de core.devis. En L4, Suivi\\Services\\CalculDevis ecrira ces colonnes a chaque modification de ligne, dans la meme transaction que la ligne. AUCUN autre point d'ecriture.\n\n(3) VALIDATION DES TOTAUX EN MODE AUTONOME : entiers FCFA >= 0 (CLAUDE.md regle 6), et CHECK de coherence total_ttc >= total_ht porte par le service — pas par la base : la TVA peut etre nulle (exoneration) et un CHECK d'egalite arithmetique figerait une regle fiscale dans une migration. Aucun calcul de TVA n'est fait par core : il enregistre ce qu'on lui donne. La regle fiscale appartient a L4.\n\n(4) STATUTS ATTEIGNABLES EN L2 — la carte complete des transitions vit dans Core\\Services\\TransitionStatutDevis et elle est ECRITE EN ENTIER des L2 : brouillon -> en_validation -> valide -> emis -> (accepte | refuse | expire) ; brouillon -> emis (chemin direct, mode autonome) ; valide|emis -> remplace (versionnement). En L2 SEULES sont declenchables : brouillon -> emis (POST /devis/{id}/emettre), emis -> accepte|refuse (POST /devis/{id}/reponse), et -> expire (date_validite depassee). 'en_validation', 'valide' et 'remplace' restent inatteignables faute d'appelant — L4 apportera les appelants, PAS la carte. Ecrire la carte en entier des maintenant evite qu'elle soit reecrite en deux exemplaires, defaut deja rencontre sur ce projet (ADR-L1-12).\n\n(5) NUMEROTATION — AUCUNE en L2. RG-32 (sequence par filiale et par annee, sans trou) et core.compteur_devis sont du ressort de L4 (docs/lots.md). En L2, numero reste NULL a la creation et a l'emission, SAUF si externe = true, auquel cas il est saisi et controle unique par filiale. CONSEQUENCE A REGARDER EN FACE : en installation Pilocom seul, aucun devis ne recevra jamais de numero automatique, puisque le module qui porte la numerotation n'est pas installe. Est-ce acceptable pour un devis imprime ? Je ne peux pas en decider : point 5 de ambiguites_moa_a_trancher.\n\n(6) PDF — pdf_path existe, reste NULL en L2. La generation est L4. Aucune route de telechargement n'est ouverte en L2 : une URL signee sur un chemin nul n'est pas une fonctionnalite degradee, c'est une erreur en attente.\n\n(7) VERSIONNEMENT (version, parent_id) — les colonnes existent et sont renseignees a 1 / NULL en L2. La creation d'une version n+1 appartient a L4 (elle recopie des lignes, qui n'existent pas encore). Une route de versionnement en L2 produirait des devis vides.\n\n(8) EVENEMENTS — DevisEmis part a l'emission, DevisAccepte a la reponse 'accepte', tous deux apres commit (ADR-L2-01). Le montant transporte est core.devis.total_ht, c'est-a-dire la colonne faisant autorite : c'est precisement pourquoi elle doit etre unique et non recalculable a la lecture.",
+      "justification_besoin": "EF-P1.6 (saisie simplifiee de devis en mode Pilocom autonome) et EF-P1.5 : elles exigent qu'un devis EXISTE sans ligne, donc que l'en-tete porte ses propres totaux. — EF-P1.7 (ecrans simplifies desactives quand les deux modules sont installes) : c'est l'exigence qui impose que le mode de saisie depende de l'ACTIVATION du module, et non d'un choix laisse a l'appelant. — Regle 1 de CLAUDE.md et docs/architecture.md lignes 5-7 : core ne lit pas suivi, et pilotage encore moins. C'est ce qui interdit tout calcul de total a la lecture. — docs/architecture.md lignes 78-83 : les trois configurations de deploiement doivent fonctionner, dont « Pilocom seul » ou le schema suivi N'EXISTE PAS ; c'est verifie par un test bloquant de docs/tests.md § 2. — CLAUDE.md regle 6 : montants entiers FCFA, jamais de flottant — porte le type des quatre colonnes. — Enfin RG-P11 et RG-P15 : le montant du devis remplace le montant estime et fonde le CA signe. Un montant qui peut diverger de sa justification est un defaut de fiabilite des donnees financieres, ce qui place cette decision au-dessus d'un arbitrage d'ergonomie.",
+      "consequences_acceptees": "La meme requete POST /devis est acceptee sur une filiale sans suivi et refusee (422) sur une filiale avec suivi. C'est deroutant et cela DOIT figurer explicitement dans API-L2, sinon ce sera signale comme un defaut en recette. — core apprend l'existence du module suivi au moment de valider un devis. Ce n'est pas une lecture de table, mais c'est un couplage : je le nomme plutot que de pretendre qu'il n'existe pas. — Une filiale qui active suivi apres coup conserve des devis sans lignes : leurs totaux restent justes et l'ecran du CRM ne saura pas les expliquer. Aucune reprise n'est prevue, et aucune ne devrait l'etre sans demande MOA. — La carte des transitions contient des etats inatteignables en L2 : un lecteur de L2 verra du code mort. Il est commente comme tel et il evite une reecriture en L4. — La numerotation absente en installation Pilocom seul est une question ouverte que je ne tranche pas. — Enfin, l'exigence « seul CalculDevis ecrit les totaux » est une discipline de L4 : elle doit etre reprise dans ARCHI-L4 et verifiee par un test, faute de quoi elle se perdra entre les deux lots."
+    },
+    {
+      "id": "ADR-L2-06",
+      "objet": "Interdiction de la suppression physique (RG-22) : rendre l'absence de DELETE verifiable plutot que recommandee",
+      "contexte": "Regle 4 de CLAUDE.md et RG-22 : pas de suppression physique des pistes, activites, devis et evaluations — archivage et historisation. L2 apporte trois des quatre entites concernees, plus tiers et contact.\n\nLE PROBLEME N'EST PAS DE LE DECIDER, il est deja decide. Le probleme est qu'une INTERDICTION ne laisse aucune trace dans le code : il n'y a rien a relire. Un `->delete()` ajoute dans un service six mois plus tard ne fait echouer aucun test, ne declenche aucune analyse statique, et ne se voit que si quelqu'un relit ce fichier-la. Larastan niveau 6 ne dit rien d'un delete legitime du point de vue des types.\n\nSECOND PIEGE, plus insidieux : le reflexe Laravel face a « ne pas supprimer » est d'activer SoftDeletes. Ce serait un REJET IMMEDIAT ici — SoftDeletes exige une colonne deleted_at, et aucune des tables de L2 n'en porte au schema. L'ajouter serait inventer une colonne. Le projet a par ailleurs choisi autre chose, entite par entite : piste.archive, tiers.statut='archive', contact.actif, devis.statut, activite.correctif_de_id. Cinq mecanismes explicites et metier, la ou SoftDeletes en imposerait un seul et technique, qui de surcroit masquerait les lignes a toutes les requetes — y compris a l'historique, qu'on veut precisement conserver visible.\n\nTROISIEME POINT, et c'est celui qu'on oublie : l'interdiction doit valoir AUSSI pour les cascades. Une FK ON DELETE CASCADE vers une table supprimable ferait disparaitre des activites sans qu'aucune ligne de PHP ne soit ecrite.",
+      "option_a": {
+        "nom": "Consigne ecrite dans le contrat et revue de code",
+        "avantages": [
+          "Cout nul, effet immediat, aucune ligne a ecrire",
+          "N'ajoute aucun test a maintenir ni aucune contrainte a contourner un jour",
+          "La regle est deja dans CLAUDE.md : la repeter dans ARCHI-L2 suffit a la rendre opposable"
+        ],
+        "inconvenients": [
+          "Ne resiste pas au temps : c'est exactement le type de regle qui a produit BUG-L1-14 et le doublon d'ADR-L1-12, sur des contrats pourtant corrects. La demonstration a deja ete faite deux fois sur CE projet",
+          "Aucune commande ne la verifie : un standard qu'aucune commande ne verifie n'est pas un standard",
+          "Ne dit rien des cascades de FK, qui ne passent par aucune revue de code PHP",
+          "Le jour ou une suppression est faite, la donnee est perdue — il n'y a pas de rattrapage, contrairement a un droit mal pose"
+        ]
+      },
+      "option_b": {
+        "nom": "Quatre gardes executables : aucune methode de suppression dans les Policies, aucune route DELETE, aucun SoftDeletes, aucune FK cascadante vers une entite protegee",
+        "avantages": [
+          "Chaque garde est une COMMANDE qui rend une reponse binaire : elles sont cablables en CI et verifiables par l'ingenieur-qa sans lire le code",
+          "Elles couvrent les trois chemins reels de suppression : l'API (route), le code (Policy et modele) et la BASE (cascade). L'option A n'en couvre qu'un, et mal",
+          "L'absence de methode dans la Policy fait refuser Laravel PAR DEFAUT : le mode d'echec est ferme, et il est desormais teste plutot que suppose — meme raisonnement qu'ADR-L1-12 point (3)",
+          "Le cout est marginal : ce sont des assertions sur des listes, pas une abstraction ni une dependance",
+          "Elles se declenchent au premier lot suivant qui derogerait, donc tot"
+        ],
+        "inconvenients": [
+          "Quatre tests de plus, dont deux d'architecture, a maintenir quand la structure du projet evoluera",
+          "La garde « aucune FK cascadante » doit lire le schema reel : elle exige une requete sur information_schema, donc un test qui depend de PostgreSQL et non un simple parcours de fichiers",
+          "Interdire ON DELETE CASCADE partout est plus large que RG-22, qui ne vise que quatre entites : la garde sera parfois vecue comme excessive sur des tables de liaison",
+          "Une suppression reste possible par SQL direct, par un seed ou par une commande artisan : aucune garde ne couvre ce chemin, et pretendre le contraire serait faux",
+          "RGPD ou demande legale d'effacement : si elle survient, il faudra deroger, et la dérogation devra etre ecrite quelque part"
+        ]
+      },
+      "grille_de_notation": {
+        "_axes": "Adequation / Competence de l'equipe / Cout de sortie / Maturite — note de 1 a 5",
+        "option_a": { "adequation": 2, "competence": 5, "cout_de_sortie": 5, "maturite": 3, "_lecture": "Adequation 2 : la regle est juste, son application n'est pas verifiable. Deux precedents mesures sur ce projet montrent que cela ne suffit pas." },
+        "option_b": { "adequation": 5, "competence": 5, "cout_de_sortie": 5, "maturite": 4, "_lecture": "Cout de sortie 5 : ce sont des tests, on les retire sans toucher au code de production." },
+        "arbitrage_a_score_proche": "Pas d'ecart a arbitrer. La perte de donnee est irreversible, ce qui place la question du cote de la fiabilite, au-dessus du delai."
+      },
+      "decision": "OPTION B. Quatre gardes, chacune adossee a une commande.\n\n(1) AUCUNE METHODE DE SUPPRESSION DANS LES POLICIES de L2 : ni delete, ni forceDelete, ni restore, ni supprimer. Laravel refuse par defaut une capacite dont la Policy n'a pas de methode ; ce refus est desormais TESTE (un Gate::allows('delete', $modele) rend false pour les cinq roles, sur les cinq entites), pas suppose. Commande : test Pest par reflexion sur les methodes publiques des Policies.\n\n(2) AUCUNE ROUTE DELETE sur /tiers, /contacts, /pistes, /activites, /devis — ce qui est deja l'etat de docs/api.md, qui n'en publie aucune. Commande : `php artisan route:list --method=DELETE` ne doit rendre aucune route sur ces prefixes, ecrit comme test Pest sur la table de routage pour tourner dans `php artisan test`.\n\n(3) AUCUN SoftDeletes sur les modeles de L2. Aucune colonne deleted_at n'existe au schema et il ne faut pas en creer. Commande : test d'architecture asserant qu'aucun modele de Modules/Core/Models n'utilise le trait Illuminate\\Database\\Eloquent\\SoftDeletes.\n\n(4) AUCUNE CLE ETRANGERE `ON DELETE CASCADE` NI `ON DELETE SET NULL` POINTANT VERS core.piste, core.activite, core.devis ET core.tiers. Toutes ces FK sont en RESTRICT (comportement par defaut de PostgreSQL, a laisser explicite dans les migrations pour qu'il se lise). Une cascade viderait des tables sans qu'une ligne de PHP soit ecrite — c'est le chemin que les trois autres gardes ne voient pas. Commande : requete sur information_schema.referential_constraints dans un test d'integration, contre PostgreSQL reel.\n\nMECANISME DE SORTIE, entite par entite, tous documentes au schema, aucun invente :\n  - tiers : statut = 'archive' via POST /tiers/{id}/archiver { motif }, et une ligne d'historique_statut_tiers portant le motif.\n  - contact : actif = false. RG-22 ne vise pas le contact, mais ON DELETE RESTRICT sur tiers.contact_facturation_id l'empeche de toute facon des qu'il sert a la facturation.\n  - piste : archive = true, plus la ligne d'historique_statut_piste.\n  - activite : JAMAIS sortie. Une erreur se corrige par une nouvelle activite portant correctif_de_id ; la ligne d'origine reste. C'est la seule des cinq qui n'a aucun mecanisme de retrait, et c'est voulu : une activite est un fait date.\n  - devis : statut 'refuse', 'expire' ou 'remplace'.\n\nCOROLLAIRE SUR LES LISTES : archive = false et statut <> 'archive' sont des filtres PAR DEFAUT des ecrans de liste, portes par un scope local nomme (`actifs()`), jamais par un where recopie dans chaque controleur. Un filtre recopie diverge ; un scope se corrige en un endroit. Les index partiels declares au modele de donnees sont dimensionnes pour ce filtre par defaut.\n\nCE QUI RESTE POSSIBLE, ET QUE JE N'EMPECHE PAS : une suppression par SQL direct, par un seed ou par une commande artisan de maintenance. Aucune de ces gardes ne l'atteint. Une commande de maintenance qui supprime doit etre commentee et justifiee, au meme titre qu'un withoutGlobalScope (docs/securite-droits.md ligne 31).",
+      "justification_besoin": "RG-22 et regle 4 de CLAUDE.md : archivage et historisation, jamais de suppression physique, sur piste, activite, devis et evaluation. — ET-P10 (conservation) et l'esprit d'auditabilite du projet, qui a deja fait primer la conservation sur la purge (ADR-L0-03, aucune purge de journal_audit). — ET-06 et docs/securite-droits.md ligne 135 : toute ecriture sur piste, activite, devis, tiers passe par l'observer d'audit ; une suppression physique effacerait la ligne ET rendrait sa trace d'audit inexploitable, puisqu'elle pointerait un objet_id inexistant. — Exigence de MAINTENABILITE VERIFIABLE, la meme qui a tranche ADR-L1-12 et ADR-L2-02 : sur ce projet, deux regles de securite correctement ecrites ont ete violees par du code ecrit de bonne foi. Ce n'est pas une supposition, c'est une mesure, et elle justifie qu'on paie des gardes.",
+      "consequences_acceptees": "Aucune donnee metier de L2 ne sera jamais effacable par l'application. Les tables croissent indefiniment : core.activite et core.historique_statut_piste sont a volume eleve et sans purge. Les index partiels sur archive = false sont ce qui maintient les ecrans courants ; ils devront etre surveilles a partir de L7. — Une demande d'effacement (erreur de saisie grossiere, exigence legale) n'aura aucune reponse applicative et passera par une intervention en base, donc hors audit. C'est le prix de la regle et il est assume ; si la MOA exige un effacement encadre, il faudra un mecanisme dedie et trace, pas une route DELETE. — La garde sur les cascades est plus large que RG-22 : elle genera un jour sur une table de liaison legitime. La derogation devra etre ecrite dans un ADR, pas decidee dans une migration. — Aucune de ces gardes ne couvre le SQL direct : je le dis pour que personne ne fonde une propriete de conservation sur leur seule existence."
+    }
+  ],
+
+  "contraintes_perf": {
+    "_source": "Budgets DERIVES des exigences techniques, NON MESURES sur la cible. Je distingue explicitement ce qui est mesure de ce qui est suppose : rien dans ce bloc n'a ete mesure en L2, aucun code de L2 n'existant.",
+    "budget_reponse_api_ms": 500,
+    "_budget_reponse_api_ms": "Part serveur d'ET-03 (ecran courant < 2 s). Repris d'ARCHI-L1 sans changement et applique aux routes de L2.",
+    "requetes_sql_par_requete_http": "Perimetre : EXACTEMENT 1 (seuil non negociable). Liste paginee : 12 au maximum.",
+    "ecran_le_plus_expose": "GET /pistes pour un responsable_commercial. C'est le seul ecran de L2 dont le filtrage exige une sous-requete correlee (whereExists sur core.affectation_piste joint a core.utilisateur pour deriver l'equipe — docs/securite-droits.md lignes 87-94), sur une table a volume eleve. Les index partiels core.affectation_piste (piste_id) WHERE date_fin IS NULL et core.utilisateur (equipe_id) sont ce qui le tient. SUPPOSE, non mesure : a instrumenter des que le lot est livre, c'est le premier endroit ou ET-03 cassera.",
+    "volume_attendu": "200 utilisateurs simultanes (ET-03), 10 filiales en consolidation groupe (ET-P03). HUIT des dix tables de L2 sont a volume ELEVE, contre une seule en L1 (journal_audit). L2 est le lot ou le volume entre dans le projet : c'est pourquoi chaque index de ce contrat est adosse a un acces nomme, et pourquoi la pagination devient obligatoire et non recommandee.",
+    "table_la_plus_volumineuse": "core.activite — plusieurs lignes par piste et par semaine, jamais purgees (RG-22). Elle porte aussi l'observer d'audit, qui ecrit dans journal_audit a chaque ecriture : L2 est le lot ou la croissance de journal_audit, annoncee par ARCHI-L1 comme « a surveiller des L2 », devient reelle.",
+    "budget_traitement_ecouteur": "NON CONTRAINT, et c'est une decision : un ecouteur s'execute en file, hors du temps de reponse HTTP. Le seul budget qui le concerne est le delai ACCEPTABLE entre l'action et son effet cote pilotage — que personne n'a formule. Il ne l'est donc pas ici ; il devra l'etre en ARCHI-L5, ou il aura un sens.",
+    "disponibilite_cible": "99,5 % en heures ouvrees (ET-04). NOUVEAU en L2 : cette cible couvre desormais AUSSI le worker de file. Sans worker, l'API repond et le systeme est fonctionnellement incomplet — un mode de panne partielle que la supervision actuelle ne voit pas."
+  },
+
+  "dette_assumee": [
+    {
+      "objet": "Aucune detection approchee de doublon de tiers (fautes de frappe, abreviations, accents, formes juridiques)",
+      "raison": "RG-21 nomme deux criteres — nom normalise et RCCM — et pas la similarite. Aucun taux de doublons n'a ete mesure, aucun seuil de similarite n'est fixe par la MOA. pg_trgm est une extension PostgreSQL a installer, auditer et maintenir sur chaque environnement : une dependance sans exigence qui la porte (ADR-L2-03 option C).",
+      "revoir_si": "Un taux de doublons residuels MESURE en recette ou en exploitation depasse ce que la MOA juge acceptable — une mesure, pas une intuition.",
+      "date": "2026-09-16"
+    },
+    {
+      "objet": "Fenetre de perte d'evenement : pas de boite d'envoi transactionnelle",
+      "raison": "Si Redis est indisponible entre le COMMIT et la mise en file, l'evenement est journalise en CRITICAL avec sa charge utile complete, puis perdu pour le systeme. Aucune exigence ne demande une garantie de livraison : ET-04 demande 99,5 % de disponibilite en heures ouvrees, et aucun des six evenements ne porte de mouvement financier irreversible — DevisAccepte, le plus sensible, alimente une prevision recalculable. Une outbox couterait une table, un demon de relais, une gestion d'idempotence et une supervision propre (ADR-L2-01 option C).",
+      "revoir_si": "La MOA formule une exigence de livraison garantie, ou une perte d'evenement est CONSTATEE en exploitation.",
+      "date": "2026-09-16"
+    },
+    {
+      "objet": "Aucune commande de rejeu d'evenement depuis le journal",
+      "raison": "La charge utile perdue est journalisee en critical et donc rejouable — a la main, en reconstruisant l'appel. Une commande artisan de rejeu serait le complement naturel ; elle n'est pas ecrite en L2 parce qu'AUCUN ecouteur n'existe encore et qu'elle serait donc invérifiable.",
+      "revoir_si": "Des le premier ecouteur reel, c'est-a-dire L3 ou L5. A reprendre dans ARCHI-L3.",
+      "date": "2026-09-16"
+    },
+    {
+      "objet": "Porte de couverture toujours vacante (ni Xdebug ni PCOV sur le poste)",
+      "raison": "Herite de BUG-L1-09, non resolu. Le seuil de 85 % sur la couche metier n'est ni tenu ni infirme. C'est plus grave en L2 qu'en L1 : cinq regles de ce lot n'ont aucune contrainte de base qui les porte, leur test de service est leur seul filet, et rien ne mesure si ce filet existe.",
+      "revoir_si": "Immediatement — a traiter par l'ingenieur-devops AVANT la cloture de L2, faute de quoi le seuil restera decoratif sur le lot ou il compte le plus.",
+      "date": "2026-09-16"
+    },
+    {
+      "objet": "Aucune fusion de fiches tiers",
+      "raison": "L'alerte de doublon au RCCM etant confirmable, des doublons EXISTERONT en base. Aucune fonction de fusion n'est prevue au CDC et je n'en invente pas.",
+      "revoir_si": "La MOA confirme que la fusion est attendue — signale en ambiguites_moa_a_trancher, point 2.",
+      "date": "2026-09-16"
+    },
+    {
+      "objet": "Le refus d'une demande de conversion n'est trace que par le journal d'audit generique",
+      "raison": "Tracer proprement un refus et son motif demanderait une colonne que core.historique_statut_tiers n'a pas. Inventer une colonne est un rejet.",
+      "revoir_si": "La MOA repond au point 4 de ambiguites_moa_a_trancher.",
+      "date": "2026-09-16"
+    },
+    {
+      "objet": "Supervision du worker de file et alerte sur failed_jobs inexistantes",
+      "raison": "Hors du ressort de l'architecte et du developpeur : c'est un sujet d'exploitation. Il est nomme ici parce que le non-blocage a un prix — sans worker, le CRM fonctionne et pilotage ne recoit rien, SANS que rien ne le signale.",
+      "revoir_si": "Au plus tard a L5, quand le premier ecouteur existera. A exiger de l'ingenieur-devops.",
+      "date": "2026-09-16"
+    }
+  ],
+
+  "ambiguites_moa_a_trancher": [
+    {
+      "id": "AMB-L2-00",
+      "gravite": "procedurale",
+      "objet": "Aucun contrat SPEC-L2 n'existe",
+      "constat": "Le repertoire des contrats contient SPEC-L0 et SPEC-L1, pas SPEC-L2. Ce contrat est donc ecrit contre le cahier des charges, docs/lots.md et les contrats geles, sans criteres d'acceptation formalises pour le lot.",
+      "consequence": "Les criteres d'acceptation de L2 n'existent pas : l'ingenieur-qa n'aura rien contre quoi prononcer un verdict, sauf ce contrat. Les cas limites de L2 (cumul de roles sur du contenu commercial, conversion refusee, devis sans lignes) ne sont formalises nulle part.",
+      "demande": "Au chef de projet : produire SPEC-L2 avant le demarrage de dev-backend, ou acter explicitement que ARCHI-L2 tient lieu de reference pour la recette du lot."
+    },
+    {
+      "id": "AMB-L2-01",
+      "gravite": "bloquante pour la migration",
+      "objet": "Predicat de l'index unique partiel de RG-21",
+      "constat": "docs/schema-donnees.md ligne 186 dit « index unique PARTIEL sur (filiale_id, lower(raison_sociale)) » sans jamais donner le predicat du partiel. Par ailleurs « index UNIQUE » et « alerte SANS BLOCAGE » ne peuvent pas etre vrais du meme objet : un index unique interdit, il ne detecte pas.",
+      "decision_prise_en_attendant": "ADR-L2-03 : predicat `WHERE statut <> 'archive'` (un tiers archive ne condamne pas son nom a jamais), et deux mecanismes distincts — blocage dur sur le nom strictement identique, alerte confirmable sur le RCCM.",
+      "demande": "Confirmer le predicat, et confirmer que le doublon de NOM EXACT dans une meme filiale doit bien etre refuse sans possibilite de forcer. Si la reponse differe, le cout est une migration d'index, sans reprise de donnees."
+    },
+    {
+      "id": "AMB-L2-02",
+      "gravite": "fonctionnelle",
+      "objet": "Que fait-on des doublons confirmes ?",
+      "constat": "L'alerte au RCCM etant confirmable, deux fiches designant la meme entite juridique coexisteront. Aucune fonction de fusion de fiches n'est decrite au CDC ni au schema.",
+      "demande": "La fusion de tiers est-elle attendue, et a quel lot ? Sans reponse, elle n'est planifiee nulle part et se decouvrira en recette."
+    },
+    {
+      "id": "AMB-L2-03",
+      "gravite": "structurante",
+      "objet": "Ou vit l'etat « conversion demandee, en attente de validation » ?",
+      "constat": "tiers.statut n'a que quatre valeurs (prospect, client, ancien_client, archive) : aucune ne represente l'attente. La note du schema (lignes 203-206) decrit un etat DERIVE de la completude des donnees, ce qui suffit quand la validation est INACTIVE mais ne distingue plus rien quand elle est ACTIVE. Le seul indice disponible est la colonne valide_par de core.historique_statut_tiers, qui n'aurait sinon aucun usage.",
+      "decision_prise_en_attendant": "ADR-L2-04 : la demande EST une ligne core.historique_statut_tiers a valide_par NULL, et tiers.statut ne bascule qu'a la validation. Consequence assumee : la table d'historique contient un fait non encore survenu, et toute lecture d'affichage ou de comptage doit filtrer valide_par IS NOT NULL.",
+      "demande": "Confirmer, ou autoriser explicitement l'ajout d'une valeur d'enum ou d'une colonne dediee — ce que je ne fais pas de moi-meme : elargir un enum documente est une decision de perimetre metier, pas d'architecture."
+    },
+    {
+      "id": "AMB-L2-04",
+      "gravite": "fonctionnelle",
+      "objet": "Tracabilite du REFUS d'une demande de conversion",
+      "constat": "core.historique_statut_tiers n'a ni colonne de refus ni motif de refus. La seule option sans inventer de colonne est de supprimer la ligne en attente, ce qui perd la trace.",
+      "demande": "Le refus doit-il etre conserve et motive ? Si oui, une colonne est necessaire et je ne l'invente pas."
+    },
+    {
+      "id": "AMB-L2-05",
+      "gravite": "fonctionnelle",
+      "objet": "Numerotation des devis en installation « Pilocom seul »",
+      "constat": "RG-32 (sequence par filiale et par annee, sans trou) et core.compteur_devis relevent de L4, donc du module suivi. En installation Pilocom seul, ce module n'existe pas : aucun devis ne recevra jamais de numero automatique, alors que EF-P1.6 prevoit une saisie de devis en mode autonome.",
+      "decision_prise_en_attendant": "ADR-L2-05 : aucune numerotation en L2 ; numero reste NULL sauf devis externe (externe = true), ou il est saisi.",
+      "demande": "Un devis saisi en mode Pilocom autonome doit-il porter un numero ? Si oui, la numerotation doit descendre dans core et RG-32 doit etre reexamine — ce qui deplacerait du perimetre de L4 vers L2."
+    },
+    {
+      "id": "AMB-L2-06",
+      "gravite": "mineure, a lever avant la migration",
+      "objet": "Statut des blocs marques [A MIGRER — validation MOA requise]",
+      "constat": "docs/schema-donnees.md lignes 9-12 : les huit objets ajoutes le 14/09/2026 (ADR-L0-07) sont « specifies, pas crees », et aucune migration ne doit les porter tant que la MOA n'a pas valide. La mission indique que affectation_piste et piste_categorie_solution sont valides MOA et attendus en L2. Trois AUTRES blocs marques du meme marqueur concernent L2 : les colonnes de facturation de core.tiers (indispensables a RG-25, donc au lot), core.compteur_devis (L4, hors perimetre) et demande_attribution (L3, hors perimetre).",
+      "demande": "Confirmer que les COLONNES DE FACTURATION de core.tiers sont validees au meme titre que les deux tables. Sans elles, la conversion en client de RG-25 et EF-4.2 est irrealisable et L2 ne peut pas etre livre. Le marqueur doit etre retire du document apres validation, sinon le prochain lecteur s'arretera dessus."
+    }
+  ]
+}

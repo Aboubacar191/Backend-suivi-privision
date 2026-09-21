@@ -1,0 +1,880 @@
+{
+  "id": "ARCHI-L3",
+  "cible": "L3 — module suivi : portefeuilles, affectations de comptes, spectre de decision, couverture decisionnelle, actions a suivre",
+  "date": "2026-09-17",
+  "auteur": "tech-lead",
+  "iteration": 1,
+
+  "_exigences_non_fonctionnelles_lues": "Regle 1 de CLAUDE.md et docs/architecture.md lignes 5-7, 41-55 et 57-75 : AUCUNE dependance directe entre suivi et pilotage, ni FK, ni import de classe, ni requete croisee ; ils ne se parlent que par les evenements de core et par les interfaces de Core\\Contracts. L3 est le premier lot qui EMET du cote suivi (SpectreMisAJour) et le premier qui IMPLEMENTE un contrat d'interface (FournisseurCouvertureDecisionnelle) : c'est le lot ou la regle 1 cesse d'etre theorique. Regle 2 (filiale_id et Global Scope sur toute table metier) et CA-22 (aucune ligne d'une filiale B ne sort pour un utilisateur de A). Regle 3 et ET-06 (autorisation serveur : role ET filiale ET perimetre). Regle 4 et RG-22 (archivage, jamais de suppression physique). Regle 6 (montants entiers FCFA ; la couverture est un ratio decimal(5,4), jamais un flottant transporte). ADR-L1-11 et ARCHI-L1-ADDENDUM (GELES) sur l'autorisation, ADR-L2-02 sur la forme des Policies, BUG-L1-14 (ajouter un role retirait un acces) comme mode d'echec a rendre impossible. ET-03 (ecran courant < 2 s, 200 utilisateurs simultanes), ET-04 (99,5 % en heures ouvrees). RG-08, RG-09, RG-27, RG-28, RG-29, RG-22, RG-P06, EF-5.7, EF-5.8, EF-P1.5.",
+
+  "_ce_que_cette_decision_engage": "Elle engage TROIS choses couteuses a defaire. (1) LE SENS suivi -> pilotage du canal unique : SpectreMisAJour est le SEUL evenement emis par suivi de tout le projet ; sa charge utile, son moment d'emission et son idempotence cote consommateur sont fixes ici et lus en L5 par un ecouteur qui n'existe pas encore. Une charge utile incomplete obligerait pilotage a relire une table de suivi — rupture de la regle 1 sans qu'aucune FK n'ait ete ecrite. (2) LE PREMIER CONTRAT D'INTERFACE du projet : FournisseurCouvertureDecisionnelle, sa signature, son implementation de repli et sa regle de liaison. Le meme patron sera recopie pour FournisseurActivites et FournisseurOffres. (3) LE SCHEMA DE SIX TABLES du schema suivi, dont deux a volume eleve (spectre_piste, action_suivi) : un index oublie ici se posera plus tard en fenetre de maintenance.",
+
+  "_portee": "Ce contrat NE ROUVRE NI ARCHI-L0, NI ARCHI-L1, NI ARCHI-L1-ADDENDUM, NI ARCHI-L2 et n'en modifie aucun. ARCHI-L1-ADDENDUM et son ADR-L1-11 sont GELES et font AUTORITE sur l'autorisation. API-L3 est HORS PERIMETRE : mission separee. Sont hors perimetre et nommes comme tels : catalogue (suivi.article), lignes de devis, controle de remise, validation, numerotation et PDF (L4) ; tout pilotage (L5, L6) ; tableaux de bord et consolidation (L7). Aucun code n'est ecrit par ce contrat : ni app/, ni database/, ni config/, ni tests/.",
+
+  "_methode_d_ecriture": "Contrat ecrit PAR SECTIONS SUCCESSIVES, sauvegarde apres chacune : squelette, puis modele_donnees, puis les ADR un par un, puis conventions, puis standards et seuils_qualite. Aucune section n'est tenue en memoire avant d'etre ecrite.",
+
+  "stack": {
+    "_inchangee": "AUCUNE dependance ajoutee en L3 : ni package Composer, ni extension PostgreSQL, ni service d'infrastructure. Les quatre points structurants de ce lot — emission d'un evenement, contrat d'interface avec repli, calcul d'un ratio, invariant d'unicite — se traitent tous avec ce qui est deja la. Aucune brique nouvelle ne les resoudrait mieux, et une brique ajoutee est une brique a auditer, a mettre a jour et a retirer un jour.",
+    "langage": "PHP 8.5.9 sur le poste (contrainte composer.json ^8.3) — repris d'ARCHI-L1 et L2",
+    "framework": "laravel/framework 13.31.0 (contrainte ^13.17)",
+    "bdd": "PostgreSQL 16, schemas core, suivi, pilotage + public. L3 EST LE PREMIER LOT QUI ECRIT DANS LE SCHEMA suivi : jusqu'ici ce schema n'existait que par sa migration de creation (L0).",
+    "cache_files": "Redis — cache, sessions, file 'default'. L3 rend la file bidirectionnelle : jusqu'ici core publiait et pilotage aurait ecoute ; desormais suivi ecoute AUSSI (ActiviteEnregistree) et emet (SpectreMisAJour).",
+    "auth_api": "laravel/sanctum ^4.0, garde 'sanctum'",
+    "droits": "spatie/laravel-permission ^6.0 — ROLES SEULS, aucune permission granulaire",
+    "tests": "pestphp/pest ^4.7.8 — 297 tests verts a l'entree de L3, couverture metier mesuree 87,79 %",
+    "analyse_statique": "larastan/larastan ^3.12, niveau 6",
+    "style": "laravel/pint 1.32.1",
+    "complexite": "phpmd/phpmd ^2.15, cable en CI depuis L0",
+    "couverture": "PCOV — DISPONIBLE ET MESURE (BUG-L1-09 requalifie « corrige » : le constat d'absence etait errone, php -m confirme PCOV). Le seuil de 85 % cesse d'etre une porte vacante en L3 : il est mesurable et il sera mesure.",
+    "_ce_que_L3_sollicite_pour_la_premiere_fois": "LE CONTENEUR D'INJECTION COMME FRONTIERE DE MODULE. Jusqu'ici les liaisons de Core\\Contracts pointaient toutes vers des replis. En L3, deux d'entre elles sont remplacees par un module tiers depuis son propre ServiceProvider (FournisseurCouvertureDecisionnelle, FournisseurComptesDetenus) : c'est le mecanisme qui permet a pilotage d'appeler une capacite de suivi sans jamais le nommer. Si ce mecanisme est mal cable — liaison en boot() plutot qu'en register(), ou repli non enregistre — le defaut ne se voit pas en CRM complet et casse en Pilocom seul, c'est-a-dire chez le client qui n'a achete qu'un produit."
+  },
+
+  "standards": {
+    "_prolonge": "Les standards d'ARCHI-L0, L1, L1-ADDENDUM et L2 restent en vigueur et sont recopies ici quand L3 s'y appuie, parce qu'un contrat doit se lire seul. En cas de contradiction avec ARCHI-L1-ADDENDUM sur l'autorisation, c'est l'ADDENDUM qui prime.",
+    "style_api": "REST — inchange. Aucune sur-recuperation constatee, un seul client. GraphQL ajouterait un moteur de resolution qu'aucune exigence ne porte et rendrait le cloisonnement par filiale plus difficile a garantir : un resolveur imbrique contourne les scopes Eloquent sans le dire.",
+    "format_contrat": "OpenAPI 3.1 JSON. API-L3 est une mission SEPAREE ; les codes d'erreur metier a y publier sont listes dans conventions.gestion_erreurs et ne sont pas negociables par les developpeurs.",
+    "identifiants": "bigserial, entier auto-incremente, expose tel quel. Inchange : aucune fusion de bases prevue, exposition authentifiee. Aucune raison nouvelle en L3, et une raison de ne pas changer : suivi.spectre_piste et suivi.action_suivi sont a volume eleve.",
+    "format_date": "ISO 8601, stockage UTC, timestamptz. Les dates METIER sans heure restent des `date` : affectation_compte.echeance, action_suivi.echeance, solution_existante.date_acquisition. cloture_at et decide_at sont des timestamptz (moments systeme). Dans les charges d'evenements, les dates voyagent en CHAINE ISO 8601.",
+    "casse_json": "snake_case, identique aux colonnes. Aucune transformation entre la base et l'API.",
+    "montants": "ENTIER FCFA sans centimes : affectation_compte.montant_potentiel est un bigint. LA COUVERTURE N'EST PAS UN MONTANT mais un RATIO dans [0,1] : elle voyage en CHAINE DECIMALE A QUATRE DECIMALES ('0.7100') dans l'evenement, dans le contrat d'interface et dans le JSON, et JAMAIS en float PHP (regle 6 de CLAUDE.md, ADR-L3-02). Les poids du spectre sont des smallint dans 0..4.",
+    "pagination": {
+      "defaut": 25,
+      "maximum": 100,
+      "forme": "page + total (inchange depuis ARCHI-L0)",
+      "_obligatoire_sur": "Les listes de L3 sans exception : GET /suivi/affectations, GET /suivi/actions, GET /suivi/demandes-attribution, GET /suivi/portefeuilles/charge. Quatre des six tables de L3 sont a volume attendu ELEVE. GET /suivi/actions est la liste la plus exposee du module : elle filtre sur responsable, statut et retard, sur une table qui ne se purge jamais (RG-22).",
+      "_non_paginees_et_pourquoi": "GET /suivi/tiers/{id}/spectre et GET /suivi/pistes/{id}/spectre rendent un spectre ENTIER, non pagine : c'est un ensemble borne par nature (quelques lignes), et le paginer rendrait le calcul de couverture incomprehensible pour le client, qui verrait un denominateur partiel. La borne est posee cote serveur : un spectre au-dela de 50 lignes est refuse en 422 a l'ecriture, pas tronque a la lecture.",
+      "_regle_du_total": "Le total rendu est le total APRES Global Scope et scope de visibilite, jamais le total de la table (CA-19bis)."
+    },
+    "enveloppe_erreur": { "message": "string", "code": "string", "erreurs": "object (422 uniquement)" },
+    "regle_du_code_d_erreur": "IMPOSEE A API-L3, issue de la troisieme occurrence du meme defaut (conventions.correction_api_l2_le_409_impossible) : tout code d'erreur publie est adosse SOIT a une regle de FormRequest — et c'est alors un 422 DE FORME, sans champ 'code' — SOIT a un jet d'exception metier identifiable dans un Service, et c'est alors un 409, 403 ou 422 AVEC code. Un code d'erreur dont on ne peut nommer ni le fichier ni la ligne qui le produit n'entre pas dans le contrat. Un 409 promis mais impossible fait ecrire au client une branche morte dans son chemin d'erreur.",
+    "evenement_emis_par_suivi": {
+      "_autorite": "ADR-L3-01 fait foi. Ce bloc est le resume opposable a pilotage (L5) et a API-L3.",
+      "classe": "Modules\\Core\\Events\\SpectreMisAJour — DECLAREE DANS core, ECRITE EN L2, NON MODIFIEE PAR L3. Le declarant n'est pas l'emetteur : la loger dans suivi obligerait pilotage a referencer Modules\\Suivi.",
+      "charge": "{ pisteId: int, filialeId: int, couverture: string (decimale a 4 decimales), calculeLe: string (ISO 8601), declencheurUtilisateurId: ?int }",
+      "emetteur_unique": "Suivi\\Services\\PublicationCouverture, via Core\\Services\\PublicationEvenement. Zero occurrence d'emission ailleurs, verifie par commande.",
+      "deux_declencheurs": "(1) PUT du spectre d'une PISTE ; (2) ecouteur sur Core\\Events\\ActiviteEnregistree — parce que le NUMERATEUR de RG-09 change quand une activite est enregistree, sans que suivi soit appele. Sans ce second declencheur, la valeur recue par pilotage est perimee des le premier rendez-vous, et rien ne le signale.",
+      "non_emission": "AUCUNE emission si la couverture est indefinie (spectre vide ou somme des poids nulle) — la charge declare `string` non nullable — ni si l'activite n'a pas de piste (piste_id est nullable dans ActiviteEnregistree).",
+      "consommation": "L'ecouteur de pilotage (L5) implemente ShouldQueue, connexion redis, file 'default', tries = 5, backoff [10, 60, 300, 900], et EST IDEMPOTENT : upsert sur une cle naturelle de SON schema. L3 emet plus souvent que strictement necessaire (ADR-L3-01) : l'idempotence cote consommateur n'est pas une precaution, c'est la contrepartie de ce choix."
+    },
+    "contrats_d_interface_fournis_par_suivi": {
+      "_autorite": "ADR-L3-02 et ADR-L3-07.",
+      "FournisseurCouvertureDecisionnelle": "Modules\\Core\\Contracts — pourPiste(int $pisteId): ?string. CREEE PAR L3. Implementation reelle Suivi\\Services\\SpectreDecisionProvider ; repli Modules\\Core\\Services\\Repli\\CouvertureIndisponible (rend null). null = module absent, module inactif pour la filiale, ou couverture indefinie : dans les trois cas le critere RG-P06 est SAISI MANUELLEMENT, jamais devine. CORRECTION DOCUMENTAIRE EXIGEE : docs/architecture.md ligne 65 ecrit `?float`, ce qui contredit la regle 6 de CLAUDE.md et la representation retenue partout ailleurs — a corriger en `?string` par dev-backend en meme temps que l'interface.",
+      "FournisseurComptesDetenus": "Modules\\Core\\Contracts — EXISTE DEJA, liee au repli depuis L1. L3 REMPLACE LA LIAISON par Suivi\\Services\\ComptesDetenus (RG-23, ADR-L3-07). Le repli rendait null, ce qui etait vrai tant que suivi.affectation_compte n'existait pas et devient FAUX des la premiere migration de ce lot.",
+      "regle_de_liaison": "Le remplacement se fait dans SuiviServiceProvider::register(), JAMAIS dans boot(). Une liaison posee en boot() arrive apres les resolutions faites pendant l'amorcage : le comportement depend alors de l'ordre des fournisseurs, c'est-a-dire de rien de stable."
+    },
+    "forme_imposee_des_policies_commerciales": {
+      "_autorite": "ARCHI-L1-ADDENDUM standards.forme_imposee_des_policies_commerciales, GELE, outille par ADR-L2-02, applique sans amenagement par ADR-L3-06.",
+      "squelette": "return RolesCumules::unAuMoins($u, fn (string $role): bool => match ($role) { 'commercial' => <predicat sur $u->id et l'objet ou son parent>, 'responsable_commercial' => <predicat sur $u->equipe_id>, 'dg_filiale' => $u->filiale_id !== null && $u->filiale_id === $objet->filiale_id, 'dirigeant_groupe' => $u->superviseFiliale($objet->filiale_id), 'admin_groupe' => false, default => false, });",
+      "instruction_unique": "Le corps de la methode est CETTE SEULE INSTRUCTION. Rien avant, rien apres : c'est ce qui ne laisse aucun endroit ou ecrire le return anticipe de BUG-L1-14. L'octroi conditionnel — `if (predicat) return true;` — vit UNE FOIS, a l'interieur de RolesCumules::unAuMoins, et nulle part ailleurs. Ecrire des `if` dans une Policy respecterait la semantique en violant la forme, et rouvrirait l'endroit exact ou le defaut est ne.",
+      "propriete_nommee": "MONOTONIE DE L'OCTROI — ajouter un role a un compte ne lui retire jamais un acces. Verifiee sur TOUTES les paires de roles, pour toutes les Policies commerciales, par un test generique qui decouvre les Policies par reflexion : les cinq de L3 y entrent sans une ligne de plus.",
+      "interdictions": [
+        "Aucun appel a filialesAutorisees() dans une Policy, directement ou via un helper. Zero occurrence, verifie par commande.",
+        "Aucune lecture de $u->role : la colonne n'existe pas (EC-03). Le pseudo-code de docs/securite-droits.md ligne 42 est FAUX.",
+        "Aucun `if hasRole(admin_groupe) return false` en tete : transformation d'une absence d'octroi en interdiction, casse le cumul.",
+        "Aucune branche 'dirigeant_groupe' sur une methode d'ECRITURE (RG-06, RG-P01). Son absence refuse par default => false, ce qui est monotone.",
+        "Aucune methode delete / supprimer dans les cinq Policies de L3 (RG-22)."
+      ],
+      "deux_mecanismes_jamais_un_seul": "Les LISTES filtrent en base par un scope de visibilite ; les FICHES chargent le parent par anticipation et la Policy travaille EN MEMOIRE. Aucune Policy de L3 n'emet de requete — le droit sur un spectre derive de la piste qui le porte (ADR-L3-06), ce qui serait un N+1 garanti sans chargement anticipe."
+    },
+    "suppression_physique": "INTERDITE sur les six tables (RG-22, regle 4 de CLAUDE.md). Aucun SoftDeletes, aucune route DELETE, aucune methode de suppression dans les Policies, aucune FK ON DELETE CASCADE ou SET NULL vers core.tiers, core.piste, core.activite ni vers suivi.affectation_compte. Les sorties sont : affectation -> statut 'cloturee_*' ou 'reaffectee' avec cloture_at ; demande -> 'refusee' avec motif ; action -> 'annulee' avec motif. UNE EXCEPTION NOMMEE ET BORNEE : le remplacement du spectre d'une piste ou d'un tiers par PUT supprime physiquement les lignes retirees de suivi.spectre_piste / spectre_decision. Ce sont des lignes de PARAMETRAGE d'un ensemble, pas des faits commerciaux historises — RG-22 nomme limitativement pistes, activites, devis et evaluations. Le remplacement se fait dans UNE transaction, et l'evenement part apres commit."
+  },
+
+  "seuils_qualite": {
+    "_repris": "Les seuils d'ARCHI-L1, de son ADDENDUM et d'ARCHI-L2 restent en vigueur A L'IDENTIQUE, recopies parce qu'un contrat doit se lire seul. Les seuils NOUVEAUX de L3 sont marques. Tous sont exprimes en nombre ou en pourcentage, et tous sont verifiables par une commande. Un seuil qu'aucune commande ne verifie n'est pas un seuil.",
+    "couverture_couche_metier": 85,
+    "_perimetre_couche_metier": "app/Modules/*/Services et app/Modules/*/Policies. LA PORTE N'EST PLUS VACANTE : PCOV est disponible (BUG-L1-09 corrige) et la couverture metier a ete MESUREE a 87,79 % (1021/1163) en L2. Le seuil s'applique donc reellement a L3, et il est d'autant plus critique que quatre regles de ce lot n'ont aucune contrainte de base qui les porte : l'appel a Core\\Services\\AffectationPiste plutot qu'un INSERT direct, l'approbation qui ne cree rien, l'interdiction de decider de sa propre demande, le rattachement d'une action.",
+    "couverture_globale_plancher": 60,
+    "complexite_cyclomatique_max": 10,
+    "longueur_fonction_max": 50,
+    "profondeur_imbrication_max": 3,
+    "niveau_analyse_statique": 6,
+    "style_bloquant": true,
+    "requetes_max_ecran_liste": 12,
+    "requetes_max_resolution_perimetre": 1,
+    "_requetes_max_resolution_perimetre": "INCHANGE. core.perimetre_supervision est lue AU PLUS UNE FOIS par requete HTTP. RESERVE HONNETE : BUG-L1-12 (ouvert) mesure 2 sur le chemin X-Filiale-Id — c'est l'affirmation « non negociable » du contrat L1 qui est prise en defaut, pas le code de L3. Je ne declare pas ce seuil tenu sur ce chemin ; je le maintiens comme cible et je ne l'utilise pas pour bloquer L3.",
+    "requetes_max_calcul_couverture_pour_N_pistes": 1,
+    "_requetes_max_calcul_couverture_pour_N_pistes": "NOUVEAU SEUIL L3, ADR-L3-03. Afficher la couverture de N pistes coute UNE requete d'agregation, pas N. Verifie par assertQueryCount sur l'ecran qui affiche la couverture en liste, a N=1 puis N=25. C'est le N+1 le plus previsible du lot : le service est unitaire par nature et sera appele dans une boucle par le premier developpeur presse.",
+    "emissions_de_SpectreMisAJour_hors_PublicationCouverture": 0,
+    "_emissions_de_SpectreMisAJour_hors_PublicationCouverture": "NOUVEAU SEUIL L3, ADR-L3-01. Commande : grep -rn \"SpectreMisAJour\" app/Modules/ --include=*.php | grep -v \"PublicationCouverture.php\" | grep -v \"Modules/Core/Events\" — attendu : AUCUNE ligne. Deux declencheurs, un seul emetteur : sans ce seuil, les deux chemins divergeront au premier correctif.",
+    "appels_directs_a_event_ou_dispatch_hors_PublicationEvenement": 0,
+    "_appels_directs_a_event_ou_dispatch_hors_PublicationEvenement": "REPRIS D'ARCHI-L2, et L3 est le premier lot ou il porte sur du code EMETTEUR reel. Commande : grep -rnE \"(^|[^a-zA-Z])event\\(|Event::dispatch\\(\" app/Modules/ --include=*.php | grep -v PublicationEvenement.php — attendu : AUCUNE ligne.",
+    "references_croisees_suivi_pilotage": 0,
+    "_references_croisees_suivi_pilotage": "REPRIS ET DEVENU REEL. Trois commandes, toutes a zero ligne : (a) grep -rn \"Modules\\\\\\\\Pilotage\" app/Modules/Suivi/ ; (b) grep -rn \"Modules\\\\\\\\Suivi\" app/Modules/Pilotage/ ; (c) aucune FK croisant les schemas suivi et pilotage, lue dans information_schema contre PostgreSQL reel. Vide par construction jusqu'ici ; a partir de L3 il garde du code qui existe. C'EST LE SEUIL DONT LA VIOLATION EST UN MOTIF DE REJET IMMEDIAT DU LOT.",
+    "ecritures_directes_de_suivi_dans_une_table_core": 0,
+    "_ecritures_directes_de_suivi_dans_une_table_core": "NOUVEAU SEUIL L3. suivi lit core par ses modeles, mais n'y ECRIT que par les Services de core. Commandes : aucune migration de database/migrations/suivi/ ne fait Schema::table('core....') ; aucun insert/update/delete de app/Modules/Suivi/ ne nomme une table core. Un INSERT de suivi dans core.affectation_piste contournerait RG-02 sans qu'aucun test de core ne le voie.",
+    "tables_de_L3_sans_filiale_id": 0,
+    "_tables_de_L3_sans_filiale_id": "NOUVEAU SEUIL L3. Les SIX tables portent filiale_id NOT NULL, le trait AppartientAFiliale et une declaration explicite de natureCloisonnement(). Lu dans information_schema.columns contre PostgreSQL reel. Une table metier sans filiale_id est une table sans Global Scope, donc une fuite par jointure.",
+    "occurrences_de_withoutGlobalScope_dans_suivi": 1,
+    "_occurrences_de_withoutGlobalScope_dans_suivi": "NOUVEAU SEUIL L3, et c'est un seuil EXACT, pas un maximum mou : EXACTEMENT UNE occurrence, dans Suivi\\Services\\ComptesDetenus (ADR-L3-07), commentee et justifiee sur place. Commande : grep -rn \"withoutGlobalScope\" app/Modules/Suivi/ — attendu : UNE ligne, dans ce fichier. Toute seconde occurrence est a rejeter en revue, meme bien intentionnee. Un test verifie de surcroit que cette derogation ne rend QU'UN ENTIER, jamais une ligne.",
+    "occurrences_de_filialesAutorisees_dans_les_policies": 0,
+    "_occurrences_de_filialesAutorisees_dans_les_policies": "REPRIS D'ARCHI-L1-ADDENDUM. Commande : grep -rn \"filialesAutorisees(\" app/Modules/*/Policies/ — attendu : AUCUNE ligne.",
+    "occurrences_de_flot_de_controle_dans_les_policies": 0,
+    "_occurrences_de_flot_de_controle_dans_les_policies": "REPRIS D'ADR-L2-02 garde 1, etendu aux cinq Policies de L3. Aucun `if (`, `else`, `?:`, `??` ni `foreach` dans app/Modules/*/Policies/*Policy.php, exactement UN return par methode publique.",
+    "policies_commerciales_couvertes_par_le_test_de_monotonie": 100,
+    "_policies_commerciales_couvertes_par_le_test_de_monotonie": "REPRIS. Les cinq Policies de L3 sont couvertes AUTOMATIQUEMENT par le test generique de L2, qui decouvre par reflexion les Policies enregistrees. L3 est le premier lot ou ce filet s'exerce sur du code qu'il n'a pas vu naitre. RESERVE : BUG-L1-15 (en correction) etablit que les deux gardes de l'addendum ne peuvent pas echouer sur le defaut qu'elles visent. Tant qu'il n'est pas clos, ce 100 % mesure une couverture, pas une garantie — a verifier par injection de defaut, comme l'a fait CumulRolesPolicyTest.",
+    "modeles_commerciaux_declarant_leur_nature": 100,
+    "_modeles_commerciaux_declarant_leur_nature": "REPRIS. Verifie par reflexion : (new ReflectionMethod($modele, 'natureCloisonnement'))->getDeclaringClass()->getName() === $modele, pour les six modeles de L3.",
+    "routes_DELETE_sur_les_entites_de_L3": 0,
+    "_routes_DELETE_sur_les_entites_de_L3": "NOUVEAU SEUIL L3, RG-22. Commande : php artisan route:list --method=DELETE — aucune route sur /suivi/affectations, /suivi/demandes-attribution, /suivi/actions. Les sorties passent par un changement de statut. LIMITE ASSUMEE : PUT /suivi/{tiers|pistes}/{id}/spectre remplace un ensemble et supprime physiquement les lignes retirees — exception nommee dans standards.suppression_physique, ce n'est pas une route DELETE et ce n'est pas un fait commercial.",
+    "fk_cascadantes_vers_entites_protegees": 0,
+    "_fk_cascadantes_vers_entites_protegees": "REPRIS ET ETENDU. Aucune FK ON DELETE CASCADE ni SET NULL pointant vers core.tiers, core.piste, core.activite, core.devis NI vers suivi.affectation_compte. Lu dans information_schema.referential_constraints. C'est le chemin de suppression que ni la revue de code ni les routes ne voient.",
+    "vulnerabilites_tolerees": {
+      "critique": 0,
+      "haute": 0,
+      "moyenne": "a arbitrer et a consigner dans dette_assumee avec sa date",
+      "_commande": "composer audit --abandoned=report + node ~/.claude/equipe/outils/scanner-secrets.mjs ."
+    },
+    "_commandes_de_verification": [
+      "./vendor/bin/pint --test",
+      "./vendor/bin/phpstan analyse --level=6",
+      "./vendor/bin/phpmd app text phpmd.xml",
+      "php artisan test",
+      "php artisan test --coverage --min=60",
+      "grep -rn \"Modules\\\\\\\\Pilotage\" app/Modules/Suivi/                                   (attendu : aucune ligne)",
+      "grep -rn \"Modules\\\\\\\\Suivi\" app/Modules/Pilotage/                                   (attendu : aucune ligne)",
+      "grep -rn \"filialesAutorisees(\" app/Modules/*/Policies/                              (attendu : aucune ligne)",
+      "grep -rnE \"if \\(|else|foreach\" app/Modules/*/Policies/*Policy.php                   (attendu : aucune ligne)",
+      "grep -rn \"SpectreMisAJour\" app/Modules/Suivi/ | grep -v PublicationCouverture       (attendu : aucune ligne)",
+      "grep -rn \"withoutGlobalScope\" app/Modules/Suivi/                                    (attendu : EXACTEMENT une ligne, ComptesDetenus.php)",
+      "grep -rn \"SoftDeletes\" app/Modules/Suivi/Models/                                    (attendu : aucune ligne)",
+      "php artisan route:list --method=DELETE                                               (attendu : aucune route /suivi/*)",
+      "composer audit --abandoned=report",
+      "node ~/.claude/equipe/outils/scanner-secrets.mjs ."
+    ]
+  },
+
+  "_note_modele_donnees": "SIX tables du schema suivi sont migrees en L3, dans la plage de numerotation 000200-000399 (docs/schema-donnees.md lignes 31-40). AUCUNE table n'est inventee : chacune figure nommement dans docs/schema-donnees.md lignes 437-527. AUCUNE colonne n'est ajoutee a ce que le document declare — les seules additions sont les colonnes COMMUNES imposees a toute table metier par les lignes 3-7 du meme document (id, filiale_id, created_by, updated_by, created_at, updated_at). Les contraintes et index qui ne figurent pas au document sont marques « DERIVE » : ils relevent de l'architecture, pas du dictionnaire, et chacun est adosse a une regle de gestion ou a un acces nomme. AUCUNE cle etrangere de ce modele ne vise le schema pilotage, et aucune ne peut le viser : les cibles sont exclusivement core.filiale, core.tiers, core.piste, core.contact, core.activite, core.utilisateur, core.fonction_decisionnelle, core.categorie_solution et suivi.affectation_compte. suivi.commentaire_supervision (schema ligne 526) N'EST PAS MIGREE en L3 : voir ambiguites_moa_a_trancher, point 1. suivi.article, suivi.ligne_devis, suivi.validation_devis, suivi.modele_devis et suivi.texte_type relevent de L4 et ne sont pas migrees ici. Les entites prefixees core.* sont RAPPELEES pour la resolution des cles etrangeres : elles sont definies par ARCHI-L1 et ARCHI-L2, et L3 N'EN MODIFIE AUCUNE — ni colonne, ni index, ni contrainte.",
+
+  "modele_donnees": [
+    {
+      "entite": "suivi.affectation_compte",
+      "_source": "docs/schema-donnees.md lignes 439-444. Table maitresse du portefeuille de comptes (EF-5.x).",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "eleve",
+      "_volume": "Au moins une ligne par tiers, plus une par reaffectation, et AUCUNE n'est jamais supprimee (RG-22). core.tiers est deja a volume eleve en L2 : sa table d'affectation l'est necessairement aussi. Declarer « moyen » ici serait une sous-estimation par optimisme.",
+      "attributs": [
+        "id",
+        "objectif",
+        "montant_potentiel",
+        "echeance",
+        "priorite",
+        "consignes",
+        "statut",
+        "motif_cloture",
+        "cloture_at",
+        "created_at",
+        "updated_at"
+      ],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "tiers_id", "reference": "core.tiers" },
+        { "colonne": "commercial_id", "reference": "core.utilisateur" },
+        { "colonne": "affecte_par", "reference": "core.utilisateur" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "tiers_id", "commercial_id", "affecte_par", "created_by", "updated_by"],
+      "unicite": [],
+      "contraintes": [
+        "objectif text NOT NULL, CHECK (btrim(objectif) <> '') — RG-28. echeance date NOT NULL — RG-28. CES DEUX CONTRAINTES SONT EN BASE, pas seulement dans la FormRequest, et c'est une difference assumee avec les cinq champs de facturation d'ADR-L2-04 : ceux-la etaient exemptes parce que l'import initial les ignore legitimement. Ici il n'existe AUCUN chemin legitime de creation d'une affectation sans objectif ni echeance — RG-28 est une regle d'ouverture, pas de reprise. Une regle qui n'a pas d'exception se pose en base.",
+        "CHECK (priorite IN ('basse','normale','haute')) — schema ligne 441.",
+        "CHECK (statut IN ('affectee','en_prospection','piste_ouverte','cloturee_succes','cloturee_sans_suite','reaffectee')) — schema ligne 442.",
+        "DERIVE — RG-27, LA CONTRAINTE CENTRALE DE CETTE TABLE : CREATE UNIQUE INDEX uq_affectation_compte_titulaire_actif ON suivi.affectation_compte (tiers_id) WHERE statut IN ('affectee','en_prospection','piste_ouverte'). « Un seul titulaire actif par tiers » n'est pas une regle de service : c'est un invariant de donnees, et deux requetes concurrentes de reaffectation le violeraient sans index unique partiel, exactement comme le porteur unique de core.affectation_piste (ADR-L2). La PARTITION des six statuts en actifs / terminaux est une lecture de ma part, et elle est nommee comme telle : les trois statuts prefixes 'cloturee_' plus 'reaffectee' sont terminaux, les trois autres sont actifs. Aucune autre lecture ne rend RG-27 verifiable.",
+        "DERIVE — CHECK ((statut IN ('cloturee_succes','cloturee_sans_suite','reaffectee')) = (cloture_at IS NOT NULL)). Une cloture a toujours sa date, et une ligne active n'en a jamais. Meme forme que le CHECK de decision de suivi.demande_attribution (schema ligne 470), pour la meme raison : un etat terminal sans horodatage rend tout audit et tout calcul d'anciennete faux sans qu'aucune requete n'echoue.",
+        "montant_potentiel bigint NULL — ENTIER FCFA (regle 6 de CLAUDE.md). Jamais un decimal, jamais un float, ni en base ni en JSON.",
+        "motif_cloture varchar(255) NULL. Non exige par une regle : 'resultat' seul est obligatoire a la cloture (docs/api.md ligne 87, motif?).",
+        "DERIVE — INDEX (filiale_id, commercial_id, statut) : sert GET /suivi/affectations?commercial_id&statut ET GET /suivi/portefeuilles/charge (docs/api.md lignes 83 et 88), qui agrege par commercial sur les seules lignes actives. Sans lui, la charge d'un portefeuille balaye la table a chaque affichage.",
+        "AUCUNE SUPPRESSION PHYSIQUE (RG-22, regle 4 de CLAUDE.md) : une reaffectation cloture la ligne en statut 'reaffectee' et en cree une nouvelle. Aucune route DELETE, aucun SoftDeletes, aucune methode de suppression dans la Policy, aucune FK ON DELETE CASCADE ou SET NULL vers core.tiers.",
+        "AUCUNE FK vers le schema pilotage, et aucune n'est concevable : le portefeuille est une notion du CRM."
+      ]
+    },
+    {
+      "entite": "suivi.demande_attribution",
+      "_source": "docs/schema-donnees.md lignes 446-489. Bloc [A MIGRER], VALIDE MOA LE 14/09/2026 (lignes 9-14 : le marqueur documente un etat d'avancement, pas une validation en attente), attendu en L3. Sert EF-5.7 (Should) et RG-29 (Must).",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "moyen",
+      "attributs": [
+        "id",
+        "type",
+        "role_demande",
+        "justification",
+        "statut",
+        "motif_decision",
+        "decide_at",
+        "created_at",
+        "updated_at"
+      ],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "tiers_id", "reference": "core.tiers" },
+        { "colonne": "demandeur_id", "reference": "core.utilisateur" },
+        { "colonne": "decideur_id", "reference": "core.utilisateur" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "tiers_id", "demandeur_id", "decideur_id", "created_by", "updated_by"],
+      "unicite": [],
+      "contraintes": [
+        "type varchar(20) NOT NULL DEFAULT 'attribution_compte', CHECK (type IN ('attribution_compte','ouverture_piste')) — schema ligne 457.",
+        "role_demande varchar(15) NULL, CHECK (role_demande IN ('porteur','co_commercial')) — RG-29, schema ligne 458.",
+        "CHECK (type <> 'ouverture_piste' OR role_demande IS NOT NULL) — RG-29 exige de dire a quel titre.",
+        "CHECK (type <> 'attribution_compte' OR role_demande IS NULL).",
+        "statut varchar(12) NOT NULL DEFAULT 'en_attente', CHECK (statut IN ('en_attente','approuvee','refusee')). AUCUN statut 'annulee' ni 'caduque' : une demande sans objet est REFUSEE AVEC MOTIF, jamais effacee (schema lignes 485-486).",
+        "CHECK ((statut = 'en_attente') = (decideur_id IS NULL AND decide_at IS NULL)) — une decision a toujours un decideur et une date.",
+        "CREATE UNIQUE INDEX uq_demande_attribution_en_attente ON suivi.demande_attribution (tiers_id, demandeur_id, type) WHERE statut = 'en_attente' — une seule demande ouverte a la fois pour un meme couple.",
+        "INDEX (filiale_id, statut) — file d'attente du responsable commercial (schema ligne 474).",
+        "L'APPROBATION NE CREE RIEN PAR ELLE-MEME : elle autorise. La creation de l'affectation de compte ou de la piste reste un acte explicite, trace separement (schema lignes 488-489). Un service qui creerait l'affectation dans la foulee de l'approbation rendrait RG-27 dependant d'un chemin cache.",
+        "Le corps publie { tiers_id, justification } (docs/api.md ligne 89) reste valide sans changement : type a une valeur par defaut en base."
+      ]
+    },
+    {
+      "entite": "suivi.spectre_decision",
+      "_source": "docs/schema-donnees.md lignes 491-492. Spectre de decision DU TIERS — le modele de reference, copie vers la piste (RG-08).",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "eleve",
+      "_volume": "Trois a huit lignes par tiers, sur une table de tiers deja a volume eleve. C'est aussi la table SOURCE de la copie RG-08 : elle est lue a chaque creation de piste.",
+      "attributs": ["id", "poids", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "tiers_id", "reference": "core.tiers" },
+        { "colonne": "fonction_decisionnelle_id", "reference": "core.fonction_decisionnelle" },
+        { "colonne": "contact_id", "reference": "core.contact" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "tiers_id", "fonction_decisionnelle_id", "contact_id", "created_by", "updated_by"],
+      "unicite": [],
+      "contraintes": [
+        "poids smallint NOT NULL, CHECK (poids BETWEEN 0 AND 4) — schema ligne 492.",
+        "contact_id NULL AUTORISE, et ce n'est pas un detail : une fonction decisionnelle peut etre identifiee sans que la personne le soit (« il y a un directeur financier, on ne sait pas qui »). CONSEQUENCE DIRECTE SUR RG-09, a inscrire dans le service : une ligne sans contact_id ne peut JAMAIS etre comptee au numerateur de la couverture — on ne rencontre pas une fonction, on rencontre une personne — mais elle compte au denominateur. C'est la propriete qui fait baisser la couverture quand le spectre est mal renseigne, et c'est le comportement voulu.",
+        "DERIVE — CREATE UNIQUE INDEX uq_spectre_decision_contact ON suivi.spectre_decision (tiers_id, contact_id) WHERE contact_id IS NOT NULL : un meme contact ne figure qu'une fois dans le spectre d'un tiers. Sans lui, un PUT rejoue deux fois double le poids d'un decideur et fausse RG-09 sans qu'aucune erreur n'apparaisse.",
+        "DERIVE — CREATE UNIQUE INDEX uq_spectre_decision_fonction_anonyme ON suivi.spectre_decision (tiers_id, fonction_decisionnelle_id) WHERE contact_id IS NULL : une seule ligne anonyme par fonction. AUCUNE unicite sur (tiers_id, fonction_decisionnelle_id) au cas general — deux personnes peuvent porter la meme fonction decisionnelle (un comite d'achat a deux membres), et l'interdire serait une regle metier que le CDC n'ecrit pas.",
+        "AUCUNE FK vers suivi.spectre_piste : la copie RG-08 est une COPIE DE VALEURS, pas une reference. Une FK rendrait la piste dependante du tiers et interdirait l'ajustement « sans impact » que RG-08 exige.",
+        "AUCUNE FK vers le schema pilotage. pilotage ne lit JAMAIS cette table : il recoit la couverture par l'evenement SpectreMisAJour (ADR-L3-02)."
+      ]
+    },
+    {
+      "entite": "suivi.spectre_piste",
+      "_source": "docs/schema-donnees.md lignes 494-496. Spectre DE LA PISTE, copie du tiers a la creation, ajustable sans impact sur le tiers (RG-08).",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "eleve",
+      "_volume": "Trois a huit lignes par piste, core.piste etant a volume eleve. C'est la table LUE a chaque calcul de couverture (RG-09), donc a chaque affichage de fiche de piste dans le CRM.",
+      "attributs": ["id", "poids", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "piste_id", "reference": "core.piste" },
+        { "colonne": "fonction_decisionnelle_id", "reference": "core.fonction_decisionnelle" },
+        { "colonne": "contact_id", "reference": "core.contact" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "piste_id", "fonction_decisionnelle_id", "contact_id", "created_by", "updated_by"],
+      "unicite": [],
+      "contraintes": [
+        "poids smallint NOT NULL, CHECK (poids BETWEEN 0 AND 4) — schema ligne 495.",
+        "DERIVE — CREATE UNIQUE INDEX uq_spectre_piste_contact ON suivi.spectre_piste (piste_id, contact_id) WHERE contact_id IS NOT NULL, et CREATE UNIQUE INDEX uq_spectre_piste_fonction_anonyme ON suivi.spectre_piste (piste_id, fonction_decisionnelle_id) WHERE contact_id IS NULL. Memes raisons que sur spectre_decision, et une de plus : c'est ce qui rend la copie RG-08 IDEMPOTENTE, donc rejouable sans doubler les poids.",
+        "INDEX (piste_id) — c'est l'acces de RG-09 et celui de GET /suivi/pistes/{id}/spectre. Il est deja couvert par la FK indexee ; il est nomme ici parce qu'il porte le calcul le plus frequent du module.",
+        "AUCUNE FK vers suivi.spectre_decision (RG-08, voir spectre_decision). La ligne copiee ne sait pas de quelle ligne source elle vient, et n'a pas a le savoir : le spectre du tiers peut changer apres la copie sans que la piste bouge, et reciproquement.",
+        "AUCUNE FK vers le schema pilotage."
+      ]
+    },
+    {
+      "entite": "suivi.solution_existante",
+      "_source": "docs/schema-donnees.md lignes 498-499. Solutions EN PLACE chez le tiers. A ne jamais confondre avec core.piste_categorie_solution, qui decrit ce qui est VISE (ARCHI-L2, note de cette entite).",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "moyen",
+      "attributs": ["id", "detail", "date_acquisition", "fournisseur", "created_at", "updated_at"],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "tiers_id", "reference": "core.tiers" },
+        { "colonne": "categorie_solution_id", "reference": "core.categorie_solution" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": ["filiale_id", "tiers_id", "categorie_solution_id", "created_by", "updated_by"],
+      "unicite": [],
+      "contraintes": [
+        "date_acquisition date NULL — une date metier sans heure, comme les autres dates metier du projet (ARCHI-L2 standards.format_date).",
+        "AUCUNE UNICITE sur (tiers_id, categorie_solution_id) : un tiers peut detenir deux solutions de la meme categorie achetees a deux fournisseurs differents. La contrainte inverse serait une regle metier absente du CDC.",
+        "AUCUNE FK vers le schema pilotage. En particulier, elle ne pointe PAS vers pilotage.ligne_offre : le rapprochement solution installee / offre passe par core.categorie_solution, qui est la table pivot voulue (ARCHI-L2, note de core.piste_categorie_solution).",
+        "SIGNALE POUR API-L3 : docs/api.md n'expose AUCUNE route pour cette table (verifie, aucune occurrence de « solution » dans le fichier). La table est migree en L3 parce qu'ARCHI-L2 l'y rattache nommement et qu'une table a volume moyen ajoutee plus tard coute une migration sur donnees ; ses routes restent a publier. Voir ambiguites_moa_a_trancher, point 2."
+      ]
+    },
+    {
+      "entite": "suivi.action_suivi",
+      "_source": "docs/schema-donnees.md lignes 501-505. Actions a suivre — le « quoi ensuite » du CRM.",
+      "_nature_cloisonnement": "Commerciale.",
+      "volume_attendu": "eleve",
+      "_volume": "Plusieurs actions par piste et par affectation, jamais purgees (RG-22). Avec spectre_piste, c'est l'une des deux tables a forte croissance du module.",
+      "attributs": [
+        "id",
+        "libelle",
+        "echeance",
+        "priorite",
+        "statut",
+        "nb_reports",
+        "motif",
+        "created_at",
+        "updated_at"
+      ],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "piste_id", "reference": "core.piste" },
+        { "colonne": "affectation_id", "reference": "suivi.affectation_compte" },
+        { "colonne": "activite_origine_id", "reference": "core.activite" },
+        { "colonne": "activite_realisation_id", "reference": "core.activite" },
+        { "colonne": "responsable_id", "reference": "core.utilisateur" },
+        { "colonne": "assigne_par", "reference": "core.utilisateur" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": [
+        "filiale_id",
+        "piste_id",
+        "affectation_id",
+        "activite_origine_id",
+        "activite_realisation_id",
+        "responsable_id",
+        "assigne_par",
+        "created_by",
+        "updated_by"
+      ],
+      "unicite": [],
+      "contraintes": [
+        "echeance date NOT NULL — schema ligne 503. C'est la seule colonne de date obligatoire : une action sans echeance ne peut jamais etre en retard, donc n'est jamais rappelee, donc n'existe pas.",
+        "CHECK (statut IN ('a_faire','en_cours','realisee','annulee')) — schema ligne 504.",
+        "DERIVE — CHECK (priorite IN ('basse','normale','haute')) : le document ecrit `priorite` sans enumerer, et suivi.affectation_compte enumere ces trois valeurs a la ligne 441. Reprendre la meme liste evite deux vocabulaires de priorite dans un meme module. SI LA MOA EN VEUT UNE AUTRE, c'est une correction d'une ligne de CHECK avant migration, pas apres.",
+        "nb_reports smallint NOT NULL DEFAULT 0, CHECK (nb_reports >= 0) — schema ligne 505. Un compteur qui peut devenir negatif est un compteur qu'on ne peut plus lire.",
+        "AUCUN CHECK n'impose activite_realisation_id quand statut = 'realisee' : docs/api.md ligne 97 rend activite_id FACULTATIF a la realisation. Poser ce CHECK contredirait un contrat deja publie.",
+        "AUCUN CHECK n'impose piste_id OU affectation_id : les deux sont declarees NULL au schema. Voir ambiguites_moa_a_trancher, point 3 — une action rattachee a rien est-elle admise ? En attendant l'arbitrage, la contrainte est portee par le SERVICE et la FormRequest (au moins l'un des deux), pas par la base : une regle non tranchee ne se grave pas dans une contrainte de table, qu'une migration seule pourra defaire.",
+        "DERIVE — CREATE INDEX idx_action_suivi_a_faire ON suivi.action_suivi (filiale_id, responsable_id, echeance) WHERE statut IN ('a_faire','en_cours') : c'est l'index de GET /suivi/actions?responsable_id&statut&en_retard (docs/api.md ligne 95), c'est-a-dire l'ecran le plus consulte du module, et le filtre « en retard » est un simple echeance < CURRENT_DATE sur cet index. Index PARTIEL parce que les actions realisees et annulees s'accumulent indefiniment et ne sont jamais dans cet ecran : l'index reste petit alors que la table grossit.",
+        "AUCUNE SUPPRESSION PHYSIQUE : une action abandonnee passe en statut 'annulee' avec motif (RG-22, coherent avec le reste du projet).",
+        "AUCUNE FK vers le schema pilotage. activite_origine_id et activite_realisation_id visent core.activite, jamais une table d'un autre module."
+      ]
+    },
+
+    {
+      "entite": "core.filiale",
+      "_rappel": "Definie par ARCHI-L1. Rappelee ici pour la resolution des cles etrangeres. NON MODIFIEE par L3.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "code", "nom", "actif"],
+      "cles_etrangeres": [],
+      "index": ["code"],
+      "unicite": ["code"],
+      "contraintes": ["Definie en L1 : aucune modification en L3."]
+    },
+    {
+      "entite": "core.utilisateur",
+      "_rappel": "Definie par ARCHI-L1 (modele d'authentification, ADR-L1-01). NON MODIFIEE par L3.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "filiale_id", "equipe_id", "email", "actif"],
+      "cles_etrangeres": [],
+      "index": ["filiale_id", "equipe_id", "email"],
+      "unicite": ["email"],
+      "contraintes": ["filiale_id NULLABLE (comptes groupe) — c'est pourquoi aucune FK composite (id, filiale_id) n'est posable, ici comme en L2."]
+    },
+    {
+      "entite": "core.tiers",
+      "_rappel": "Definie par ARCHI-L2. NON MODIFIEE par L3.",
+      "volume_attendu": "eleve",
+      "attributs": ["id", "filiale_id", "raison_sociale", "statut", "archive"],
+      "cles_etrangeres": [],
+      "index": ["filiale_id", "statut"],
+      "unicite": [],
+      "contraintes": ["Definie en L2 : aucune modification en L3. Aucune colonne de portefeuille n'y est ajoutee — le titulaire se lit dans suivi.affectation_compte, jamais dans une colonne denormalisee de core.tiers, qui ferait de core un dependant de suivi."]
+    },
+    {
+      "entite": "core.piste",
+      "_rappel": "Definie par ARCHI-L2. NON MODIFIEE par L3.",
+      "volume_attendu": "eleve",
+      "attributs": ["id", "filiale_id", "tiers_id", "porteur_id", "statut", "archive"],
+      "cles_etrangeres": [],
+      "index": ["filiale_id", "tiers_id", "porteur_id", "statut"],
+      "unicite": [],
+      "contraintes": ["Definie en L2 : aucune modification en L3. AUCUNE colonne 'couverture' n'y est ajoutee — la couverture est CALCULEE (RG-09) et proposee, jamais stockee dans core (elle dupliquerait une donnee derivable et rendrait core dependant de suivi, schema ligne 724)."]
+    },
+    {
+      "entite": "core.contact",
+      "_rappel": "Definie par ARCHI-L2. NON MODIFIEE par L3. Cible de spectre_decision.contact_id et spectre_piste.contact_id.",
+      "volume_attendu": "eleve",
+      "attributs": ["id", "filiale_id", "tiers_id", "fonction_decisionnelle_id", "actif"],
+      "cles_etrangeres": [],
+      "index": ["filiale_id", "tiers_id", "fonction_decisionnelle_id", "actif"],
+      "unicite": [],
+      "contraintes": ["Definie en L2 : aucune modification en L3."]
+    },
+    {
+      "entite": "core.activite",
+      "_rappel": "Definie par ARCHI-L2. NON MODIFIEE par L3. Cible de action_suivi.activite_origine_id et activite_realisation_id, et SOURCE de la participation qui alimente RG-09.",
+      "volume_attendu": "eleve",
+      "attributs": ["id", "filiale_id", "piste_id", "tiers_id", "date_heure"],
+      "cles_etrangeres": [],
+      "index": ["filiale_id", "piste_id", "tiers_id", "date_heure"],
+      "unicite": [],
+      "contraintes": ["Definie en L2 : aucune modification en L3. L'index (piste_id) EXISTE DEJA (ARCHI-L2, modele_donnees core.activite) : RG-09 n'exige aucun index nouveau cote core — verifie au contrat, pas suppose."]
+    },
+    {
+      "entite": "core.participant_activite",
+      "_rappel": "Definie par ARCHI-L2. NON MODIFIEE par L3. C'est la table qui dit QUI a participe : le numerateur de RG-09 en depend entierement.",
+      "volume_attendu": "eleve",
+      "attributs": ["id", "filiale_id", "activite_id", "contact_id", "utilisateur_id"],
+      "cles_etrangeres": [],
+      "index": ["filiale_id", "activite_id", "contact_id", "utilisateur_id"],
+      "unicite": [],
+      "contraintes": ["Definie en L2 : aucune modification en L3. L'index (contact_id) EXISTE DEJA (ARCHI-L2) : c'est lui qui rend RG-09 tenable sans index nouveau. contact_id et utilisateur_id sont nullables, l'un des deux est renseigne (schema ligne 311) : SEULES les lignes a contact_id non nul entrent dans RG-09, un commercial de la maison n'etant pas un decideur du client."]
+    },
+    {
+      "entite": "core.fonction_decisionnelle",
+      "_rappel": "Referentiel defini par ARCHI-L2. NON MODIFIE par L3.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "filiale_id", "libelle", "ordre", "actif"],
+      "cles_etrangeres": [],
+      "index": ["filiale_id"],
+      "unicite": [],
+      "contraintes": ["Referentiel de filiale : libelle varchar(120), ordre, actif (schema ligne 424 et suivantes)."]
+    },
+    {
+      "entite": "core.categorie_solution",
+      "_rappel": "Referentiel defini par ARCHI-L2. NON MODIFIE par L3.",
+      "volume_attendu": "faible",
+      "attributs": ["id", "filiale_id", "libelle", "ordre", "actif"],
+      "cles_etrangeres": [],
+      "index": ["filiale_id"],
+      "unicite": [],
+      "contraintes": ["Referentiel de filiale. Table PIVOT entre core.piste_categorie_solution (ce qui est vise), suivi.solution_existante (ce qui est installe) et pilotage.ligne_offre_categorie (EF-P2.2) — chacun la lit sans qu'aucun module n'en lise un autre."]
+    }
+  ],
+
+  "conventions": {
+    "_prolonge": "Les conventions d'ARCHI-L0, ARCHI-L1, ARCHI-L1-ADDENDUM et ARCHI-L2 restent en vigueur SANS EXCEPTION : espaces de noms Modules\\..., logique metier dans les Services et jamais dans les controleurs, toute entree par une FormRequest et toute sortie par une Resource, francais au singulier pour les tables et colonnes, snake_case sans accent, identifiants du CDC (RG-09, EF-5.7) cites en commentaire au-dessus de toute methode qui implemente une regle, nommage des trois ensembles de filiales (filialesAutorisees / perimetreDeSupervision / perimetreCommercial) et interdiction du mot « perimetre » seul, ordre transaction -> commit -> publication d'evenement. Ce qui suit COMPLETE sur ce que L3 apporte de nouveau. En cas de contradiction avec ARCHI-L1-ADDENDUM sur l'autorisation, C'EST L'ADDENDUM QUI PRIME et ce contrat est a corriger.",
+
+    "nature_de_cloisonnement_des_six_tables_de_L3": "LES SIX SONT DE NATURE COMMERCIALE, sans exception : affectation_compte, demande_attribution, spectre_decision, spectre_piste, solution_existante, action_suivi. Chacune porte filiale_id NOT NULL, le trait AppartientAFiliale, ET DECLARE natureCloisonnement() DANS SA PROPRE CLASSE — le defaut ::Commerciale du trait est un filet, pas une dispense (ARCHI-L1-ADDENDUM, test d'architecture 2). Consequence voulue : leur Global Scope lit perimetreCommercial(), donc un compte admin_groupe SEUL obtient l'ensemble vide, donc zero ligne sur les six.",
+
+    "premiere_migration_du_schema_suivi": "database/migrations/suivi/2026_09_14_000200_create_schema_suivi.php EXISTE DEJA (livre en L0, verifie le 17/09/2026) : L3 ne la recree pas et ne la modifie pas — une migration appliquee ne se modifie jamais (regle 5 de CLAUDE.md). Les migrations de L3 se placent dans la PLAGE 000200-000399 et dans cet ordre, impose par les dependances : affectation_compte -> demande_attribution -> spectre_decision -> spectre_piste -> solution_existante -> action_suivi (derniere, parce qu'elle est la seule a referencer une table de suivi, suivi.affectation_compte). Laravel trie par NOM DE FICHIER toutes sources confondues : une migration de suivi hors de sa plage casserait la resolution des FK vers core et c'est une erreur de revue, pas un detail (RGL0-03).",
+
+    "structure_des_services_de_L3": {
+      "regle": "Un service par OPERATION METIER ou par TRANSITION D'ETAT, jamais un service par entite — reprise sans changement de la regle de L2. Un « SpectreService » generique deviendrait le fourre-tout du module et depasserait les seuils de complexite au troisieme ajout.",
+      "services_imposes": [
+        "Suivi\\Services\\CouvertureDecisionnelle — RG-09, ADR-L3-03. Nom IMPOSE par docs/calculs.md § 8. Deux methodes : pourPiste(int): ?string et pourPistes(array): array (forme groupee, anti N+1). Ne publie rien, ne decide rien : il calcule.",
+        "Suivi\\Services\\PublicationCouverture — ADR-L3-01. SEUL emetteur de SpectreMisAJour du projet. Appelle CouvertureDecisionnelle, puis Core\\Services\\PublicationEvenement. N'emet pas si la couverture est null.",
+        "Suivi\\Services\\SpectrePiste — RG-08 cote ecriture : remplacement du spectre d'une piste (PUT), appel a PublicationCouverture apres commit.",
+        "Suivi\\Services\\SpectreTiers — spectre de reference du tiers (PUT). N'emet AUCUN evenement : le spectre du tiers n'est pas celui d'une piste et ne change aucune couverture deja copiee (RG-08).",
+        "Suivi\\Services\\AffectationCompte — RG-27, RG-28, ADR-L3-05. Methodes affecter() (lot atomique), reaffecter(), cloturer(). Appelle Core\\Services\\AffectationPiste pour transferer_pistes, ne reecrit jamais sa regle.",
+        "Suivi\\Services\\DemandeAttribution — EF-5.7, RG-29. Methodes demander(), approuver(), refuser(). L'approbation AUTORISE, elle ne cree rien (schema lignes 488-489).",
+        "Suivi\\Services\\ActionSuivi — creation, report (incremente nb_reports), realisation, annulation avec motif.",
+        "Suivi\\Services\\ComptesDetenus — ADR-L3-07, implemente Core\\Contracts\\FournisseurComptesDetenus.",
+        "Suivi\\Services\\SpectreDecisionProvider — ADR-L3-02, implemente Core\\Contracts\\FournisseurCouvertureDecisionnelle. Nom impose par docs/architecture.md ligne 69. Delegue a CouvertureDecisionnelle, rend null si le module n'est pas actif pour la filiale de la piste.",
+        "Modules\\Core\\Services\\Repli\\CouvertureIndisponible — ADR-L3-02. Vit dans CORE (patron etabli par L1 : le repli appartient au module qui declare le contrat, jamais a celui qui l'implemente), rend null sans requete."
+      ],
+      "interdiction": "Aucun appel a event() ni a Event::dispatch() hors de Core\\Services\\PublicationEvenement, et aucune emission de SpectreMisAJour hors de Suivi\\Services\\PublicationCouverture. Deux seuils a zero occurrence, verifies par commande."
+    },
+
+    "ce_que_suivi_n_a_pas_le_droit_d_ecrire": "REGLE 1 DE CLAUDE.md, declinee en quatre interdits executables. (1) AUCUNE occurrence de la chaine 'Modules\\Pilotage' dans app/Modules/Suivi/ : ni use, ni nom pleinement qualifie, ni resolution dynamique de classe. (2) AUCUNE FK, aucune jointure, aucune requete nommant le schema pilotage. (3) AUCUNE ECRITURE DIRECTE dans une table de core : suivi lit core par ses modeles et ecrit par les SERVICES de core (Core\\Services\\AffectationPiste pour le transfert de pistes, ADR-L3-05). Un INSERT de suivi dans core.affectation_piste contournerait RG-02 sans qu'aucun test de core ne le voie. (4) AUCUNE COLONNE AJOUTEE A UNE TABLE core par une migration de suivi — en particulier aucune colonne 'couverture' sur core.piste, aucune colonne 'titulaire_id' sur core.tiers : ce sont les deux denormalisations qu'un developpeur presse proposera, et les deux feraient de core un dependant de suivi.",
+
+    "ce_que_suivi_a_le_droit_de_faire_et_qui_surprend": "TROIS choses legales que la revue pourrait prendre pour des fautes, inscrites ici pour qu'elles ne soient pas 'corrigees' : (a) suivi ECOUTE un evenement de core (ActiviteEnregistree, ADR-L3-01) — un module n'est pas qu'un emetteur ; (b) suivi OBSERVE un modele de core (Piste::created, ADR-L3-04) et son echec fait echouer l'action d'origine, exception ecrite au principe de non-blocage ; (c) suivi DEROGE au Global Scope dans UN comptage, celui des comptes detenus (ADR-L3-07), commente et justifie sur place, et ne rendant qu'un entier.",
+
+    "gestion_erreurs": "Enveloppe { message, code } d'ARCHI-L1, inchangee. CODES METIER NOUVEAUX EN L3, a publier dans API-L3 et non negociables par les developpeurs : 'compte_deja_detenu' (409 — RG-27, rendu y compris sur violation d'index en concurrence, JAMAIS un 500), 'affectation_deja_cloturee' (409), 'demande_deja_decidee' (409), 'demande_en_attente_existante' (409 — index unique partiel de demande_attribution), 'decideur_est_le_demandeur' (403 — on ne decide pas de sa propre demande), 'action_deja_realisee' (409), 'poids_hors_bornes' (422 — 0..4), 'contact_hors_tiers' (422 — deja defini en L2, REPRIS TEL QUEL pour le spectre : un contact d'un autre tiers ne peut pas entrer dans un spectre), 'spectre_vide' n'existe PAS et ne doit pas etre cree — un spectre vide est un etat legitime qui rend une couverture nulle, pas une erreur.\n\nREGLE GENERALE, ISSUE D'UNE TROISIEME OCCURRENCE DU MEME DEFAUT (voir correction_api_l2_le_409_impossible) : UN CHAMP REJETE PAR UNE FormRequest — regle prohibited, valeur hors enum, type invalide — PRODUIT UN 422 DE FORME, SANS CODE METIER. Le 409 est reserve aux refus rendus PAR UN SERVICE sur un objet dont l'etat courant interdit l'operation. Un contrat d'API ne publie un 409 que s'il existe un chemin par lequel la requete atteint le service. Aucune exception en L3.",
+
+    "correction_api_l2_le_409_impossible": "CORRECTION APPLIQUEE LE 17/09/2026 dans .claude/orchestration/contrats/API-L2.json, operation PATCH /pistes/{id} (modifierPiste), sous la reference ARB-L3-01. Le contrat publiait « 409 code transition_statut_interdite : tentative de modifier le statut par ce chemin ». CE 409 EST IMPOSSIBLE : Modules\\Core\\Http\\Requests\\EcriturePistePartielleRequest declare 'statut' => ['prohibited'] (ligne 51) et 'porteur_id' => ['prohibited'] ; le champ est rejete par la VALIDATION et n'atteint jamais Core\\Services\\TransitionStatutPiste, donc ne peut produire aucun conflit d'ETAT. Le test tests/Feature/Core/Http/PistesHttpTest.php::test_statut_et_porteur_id_sont_refuses_sur_patch asserte 422 pour les deux champs. Le 409 a ete RETIRE et le 422 documente nommement (enveloppe ErreurValidation, sans code metier), avec la trace de la correction conservee dans le fichier.\n\nTROISIEME OCCURRENCE DU MEME DEFAUT SUR CE LOT, apres ARB-L2-03 (offre_emise, puis qualification, sur POST /pistes/{id}/statut). Ce n'est plus une inattention, c'est un mode de defaillance de la production de contrats : la reponse d'erreur est ecrite en imaginant le comportement souhaitable, sans verifier par quel chemin la requete arrive au code qui la rendrait. COUT REEL : le client ecrit une branche de traitement d'erreur que rien n'exerce jamais — une branche morte dans un chemin d'erreur, c'est-a-dire du code non teste sur le chemin le moins teste. PORTE POSEE POUR API-L3 ET SUIVANTS : tout code d'erreur publie doit etre adosse soit a une regle de FormRequest (422 de forme, sans code), soit a un jet d'exception metier identifiable dans un Service (409/403/422 avec code). Un code d'erreur dont on ne peut nommer ni le fichier ni la ligne qui le produit n'entre pas dans le contrat.",
+
+    "strategie_tests": {
+      "_principe": "Tests contre PostgreSQL REEL, port 5433, comme en L1 et L2. Une doublure ne prouve ni un index unique partiel, ni un Global Scope, ni un CHECK.",
+      "tests_repris_automatiquement_de_L2": "Le test de monotonie, le test discriminant, le test de forme des Policies et le test du composeur decouvrent les Policies par REFLEXION sur celles enregistrees : les cinq Policies de L3 y entrent sans qu'une ligne soit ecrite. C'est le premier lot ou ce filet s'exerce sur du code qu'il n'a pas vu naitre — et s'il ne les couvre pas, c'est le filet qui est en cause, pas les Policies (voir BUG-L1-15, en correction).",
+      "test_d_isolation_suivi_pilotage": "tests/Unit/Architecture/IsolationSuiviPilotageTest.php EXISTE DEJA (CA-06) et etait VIDE DE SENS jusqu'ici, aucun des deux modules n'ayant de code. IL DEVIENT REEL EN L3 : (a) zero occurrence de 'Modules\\Pilotage' dans app/Modules/Suivi/ ; (b) zero FK croisant les schemas suivi et pilotage, lue dans information_schema contre PostgreSQL reel ; (c) zero requete de suivi nommant le schema pilotage. Le premier fichier de L3 le rencontre.",
+      "test_d_isolation_pilocom_seul": "Migrer ['core','pilotage'] uniquement, puis derouler le parcours de L2 ET verifier que Core\\Services\\DesactivationUtilisateur fonctionne avec le repli ComptesDetenusIndisponibles, et que toute lecture de couverture rend null par CouvertureIndisponible. ETENDU PAR L3 : le chemin de desactivation est desormais couvert, pas seulement les chemins heureux (ADR-L3-07).",
+      "test_de_couverture_RG_09": "Jeu de valeurs EXACTES sur les bornes, parce que les bornes ont ete fermees par l'architecte (ADR-L3-03) : 0.2499 / 0.2500 / 0.4999 / 0.5000 / 0.7500 / 0.7501, avec et sans decideur de poids 4. Plus les trois cas structurels : spectre vide -> null ; spectre entierement de poids 0 -> null ; decideur SANS contact_id -> compte au denominateur, jamais au numerateur. Plus le cas qui produit des couvertures superieures a 1 si le service est mal ecrit : UN decideur present dans CINQ activites de la piste compte UNE fois (EXISTS, pas JOIN).",
+      "test_d_emission_de_SpectreMisAJour": "Trois cas, dont deux negatifs : (a) PUT du spectre d'une piste -> UN evenement, apres commit, couverture en chaine a 4 decimales ; (b) ActiviteEnregistree sur une piste a spectre non vide -> UN evenement (c'est le cas qu'aucune lecture de docs/api.md ne laisse deviner) ; (c) AUCUN evenement quand la couverture est null, ni quand l'activite n'a pas de piste. Event::fake ne suffit pas pour (a) : il faut prouver l'emission APRES COMMIT.",
+      "test_de_copie_du_spectre_RG_08": "(a) Creation d'une piste -> le spectre du tiers est copie, avec la filiale DE LA PISTE ; (b) modifier le spectre de la piste ne touche pas celui du tiers, et reciproquement ; (c) la copie est idempotente (rejeu -> aucun doublon, aucun poids double) ; (d) module suivi inactif pour la filiale -> AUCUNE ligne creee ; (e) spectre du tiers vide -> piste creee sans erreur, couverture null.",
+      "test_de_concurrence_RG_27": "Deux affectations simultanees du meme tiers a deux commerciaux : une seule reussit, la seconde rend 409 'compte_deja_detenu' et JAMAIS un 500. Sans ce test, l'index unique partiel protege la donnee mais l'API rend une erreur serveur — le patron est celui deja eprouve en L2 sur le doublon de tiers.",
+      "test_du_lot_atomique": "POST /suivi/affectations avec 10 tiers dont le septieme est deja detenu : AUCUNE des dix n'est creee, la reponse nomme le tiers en cause. Un succes partiel est un echec du contrat.",
+      "test_de_liste": "GET /suivi/actions, GET /suivi/affectations : compte cumulant admin_groupe + dirigeant_groupe a perimetre partiel — seuls des elements de la filiale A sortent, TOTAL COMPRIS. Le total est un canal de fuite aussi surement que les elements (CA-19bis, mesure en L1 : total=7 au lieu de 2).",
+      "assertQueryCount": "Sur GET /suivi/actions et GET /suivi/affectations, a par_page=1 puis 100 : au plus 12 requetes, et EXACTEMENT 1 lecture de core.perimetre_supervision. Plus un test specifique a L3 : l'affichage de la couverture pour N pistes coute UNE requete d'agregation, pas N (methode plurielle, ADR-L3-03).",
+      "tests_de_regles_sans_filet_en_base": "Aucune contrainte de table ne porte : l'appel a Core\\Services\\AffectationPiste plutot qu'un INSERT direct ; le fait que l'approbation d'une demande ne cree rien ; le fait qu'un demandeur ne decide pas de sa propre demande ; le rattachement d'une action a une piste OU une affectation. Leur test de service est leur SEUL filet, et il est bloquant."
+    },
+
+    "tracabilite": "Toute methode implementant une regle cite son identifiant en commentaire : RG-08, RG-09, RG-22, RG-23, RG-27, RG-28, RG-29, RG-P06, EF-5.7, EF-5.8, EF-7.6, EF-P1.5, ADR-L3-0x. Cela vaut NOMMEMENT pour les trois exceptions ecrites de ce lot — l'observer synchrone qui bloque la creation d'une piste, la derogation au Global Scope dans le comptage des comptes detenus, et l'emission de SpectreMisAJour depuis un ecouteur d'un evenement de core. Sans leur justification a l'endroit ou elles s'appliquent, elles seront prises pour des defauts et 'corrigees' par le premier relecteur."
+  },
+
+  "adr": [
+    {
+      "id": "ADR-L3-01",
+      "objet": "SpectreMisAJour : QUAND suivi l'emet, et pourquoi il l'emet aussi sur une activite de core",
+      "contexte": "MESURE, lecture du code livre le 17/09/2026. app/Modules/Core/Events/ contient SIX classes (ActiviteEnregistree, DevisAccepte, DevisEmis, PisteAbandonnee, PistePerdue, PisteQualifiee, SpectreMisAJour — soit sept fichiers) plus l'interface Contracts/SortieDePiste sur laquelle PistePerdue et PisteAbandonnee s'enregistrent. SpectreMisAJour EXISTE DEJA, ecrit en L2, et sa signature est figee :\n\n  final class SpectreMisAJour implements ShouldDispatchAfterCommit {\n      public function __construct(\n          public readonly int $pisteId,\n          public readonly int $filialeId,\n          public readonly string $couverture,       // chaine decimale a 4 decimales, jamais un float\n          public readonly string $calculeLe,\n          public readonly ?int $declencheurUtilisateurId = null,\n      ) {}\n  }\n\nL3 N'A DONC PAS A DEFINIR CET EVENEMENT : il a a l'EMETTRE. C'est le seul evenement emis par suivi de tout le projet, et le seul canal par lequel pilotage apprend quoi que ce soit du CRM (docs/architecture.md ligne 53, RG-P06).\n\nLA QUESTION QUE PERSONNE N'A POSEE, ET QUI EST LE VRAI SUJET DE CET ADR : la couverture de RG-09 est un RATIO A DEUX FACTEURS. Son denominateur est le spectre de la piste — il change quand un utilisateur edite le spectre, cote suivi. Son NUMERATEUR est l'ensemble des decideurs ayant participe a au moins une activite — il change quand une ACTIVITE est enregistree, cote core, sans que suivi ne soit appele par personne. Si suivi n'emet que sur edition du spectre, alors la couverture vue par pilotage cesse de bouger des qu'un commercial arrete de toucher au spectre — c'est-a-dire dans le cas normal, ou le spectre est saisi une fois et ou ce sont les rendez-vous qui font progresser la couverture. RG-P06 recevrait une valeur figee au premier jour et personne ne verrait l'erreur : la valeur existe, elle est simplement perimee.",
+      "option_a": {
+        "nom": "Emettre sur edition du spectre de la piste UNIQUEMENT (PUT /suivi/pistes/{id}/spectre)",
+        "avantages": [
+          "Lecture litterale de docs/api.md ligne 92, qui annote la seule route PUT du spectre par « -> SpectreMisAJour »",
+          "Un seul point d'emission, trivial a tester et a auditer",
+          "Aucun ecouteur cote suivi : le module reste purement emetteur, ce qui est la forme la plus simple"
+        ],
+        "inconvenients": [
+          "LA VALEUR RECUE PAR pilotage EST FAUSSE DES LE PREMIER RENDEZ-VOUS et le reste. Le numerateur de RG-09 bouge sans que le spectre change : chaque activite avec un participant decideur augmente la couverture reelle, et aucune notification ne part",
+          "Le defaut est SILENCIEUX : pilotage affiche une couverture plausible, jamais nulle, simplement perimee. Aucun test de l'un ou l'autre module ne peut l'attraper, puisque chacun est correct de son cote",
+          "Elle oblige l'utilisateur a « toucher » le spectre pour rafraichir une valeur qu'il n'a pas modifiee — une manipulation superstitieuse, exactement le genre de rituel qu'un logiciel metier fabrique quand l'architecture est incomplete"
+        ]
+      },
+      "option_b": {
+        "nom": "Emettre sur edition du spectre ET sur ActiviteEnregistree, via un ecouteur de suivi sur l'evenement de core",
+        "avantages": [
+          "Couvre LES DEUX facteurs du ratio : denominateur (edition du spectre) et numerateur (participation a une activite). La valeur vue par pilotage suit la realite commerciale",
+          "N'INTRODUIT AUCUN COUPLAGE NOUVEAU : suivi ecoute un evenement de core, ce que docs/architecture.md prevoit explicitement et ce que pilotage fait deja pour quatre evenements. suivi ne lit toujours rien de pilotage, et pilotage ne lit toujours rien de suivi",
+          "Aucune boucle possible : pilotage n'emet aucun evenement (docs/architecture.md ligne 55), et suivi n'ecoute pas SpectreMisAJour",
+          "Le cout est une classe d'ecouteur et une requete de recalcul par activite enregistree — hors du temps de reponse HTTP, puisque l'ecouteur est en file"
+        ],
+        "inconvenients": [
+          "DEUX points d'emission au lieu d'un : la garantie « un seul endroit ou l'evenement part » se paie d'un service commun obligatoire (Suivi\\Services\\PublicationCouverture), sans quoi les deux chemins divergeront au premier correctif",
+          "Volume d'evenements plus eleve : une emission par activite enregistree sur une piste, meme quand la couverture n'a pas bouge — voir « consequences_acceptees », c'est un choix et non un oubli",
+          "Ajoute a suivi une responsabilite d'ECOUTE que docs/api.md ne laissait pas deviner : un lecteur qui ne lit que le fichier d'API croira l'option A"
+        ]
+      },
+      "option_c_examinee_et_ecartee": {
+        "nom": "Stocker la couverture calculee et n'emettre que lorsqu'elle change",
+        "pourquoi_ecartee": "Il faudrait une colonne ou une table pour la valeur precedente. AUCUNE n'existe dans docs/schema-donnees.md, et en inventer une serait un motif de rejet (CLAUDE.md, « ne jamais inventer une table ou une colonne absente du schema »). Ce serait de surcroit une donnee DERIVABLE stockee, ce que la ligne 724 du schema interdit nommement. Le gain — economiser des emissions — ne porte aucune exigence : personne n'a formule de budget sur le volume d'evenements.",
+        "reouverture": "Si la file 'default' se revele saturee par ces emissions en exploitation (mesure, pas supposition), la bonne reponse sera un regroupement par fenetre de temps dans l'ecouteur, pas une colonne de cache."
+      },
+      "decision": "OPTION B. Un SEUL service emet : Suivi\\Services\\PublicationCouverture, qui recalcule RG-09 et publie SpectreMisAJour via Core\\Services\\PublicationEvenement (ADR-L2-01 point 5 — aucun appel direct a event() ni Event::dispatch(), seuil deja cable a zero occurrence). Il est appele depuis DEUX chemins et deux seulement : (1) Suivi\\Services\\SpectrePiste, apres tout PUT du spectre d'une piste ; (2) Suivi\\Listeners\\RecalculerCouvertureApresActivite, enregistre sur Modules\\Core\\Events\\ActiviteEnregistree.\n\nQUATRE REGLES D'EMISSION, toutes verifiables :\n1. APRES COMMIT, jamais dedans (ADR-L2-01). SpectreMisAJour implemente deja ShouldDispatchAfterCommit ; le passage par PublicationEvenement est cumule, comme en L2.\n2. AUCUNE EMISSION SI LA COUVERTURE EST INDEFINIE. Le denominateur de RG-09 est nul quand le spectre de la piste est vide ou entierement de poids 0 : le ratio n'existe pas. La charge utile declare `string $couverture` NON NULLABLE — on ne peut donc pas transporter « indefini » sans modifier une classe de core ecrite en L2, ce que ce contrat ne fait pas. On N'EMET PAS. Cote pilotage, RG-P06 reste alors saisi manuellement, ce qui est exactement la regle du repli (ADR-L3-02) : une valeur absente est saisie, jamais devinee.\n3. AUCUNE EMISSION SI L'ACTIVITE N'A PAS DE PISTE. ActiviteEnregistree.piste_id est NULLABLE (ADR-L2-01) : une activite rattachee au seul tiers ne change aucune couverture de piste. L'ecouteur sort sans rien faire.\n4. LA COUVERTURE VOYAGE EN CHAINE DECIMALE A QUATRE DECIMALES ('0.7100'), jamais en float PHP — regle 6 de CLAUDE.md, deja inscrite dans le docbloc de la classe. number_format($ratio, 4, '.', '') a l'emission, jamais (string) $float.",
+      "justification_besoin": "Regle 1 de CLAUDE.md et docs/architecture.md ligne 53 : SpectreMisAJour est le SEUL canal par lequel RG-P06 recoit une valeur de couverture. Une valeur perimee sur ce canal n'est pas un defaut d'affichage : elle alimente le scoring de pilotage, donc la probabilite (RG-P08), donc la prevision de chiffre d'affaires. L'exigence qui tranche est la justesse de la donnee transmise entre deux produits vendus separement, sur l'unique interface qui les relie — et le fait, mesure a la lecture de RG-09 et de la structure de core.participant_activite, que le numerateur de ce ratio change sans que suivi soit appele.",
+      "consequences_acceptees": "(1) UNE EMISSION PAR ACTIVITE ENREGISTREE SUR UNE PISTE A SPECTRE NON VIDE, meme quand la valeur n'a pas bouge. C'est assume : l'ecouteur de pilotage est tenu d'etre IDEMPOTENT (upsert sur une cle naturelle, ADR-L2-01 regle_de_consommation), donc une emission redondante est sans effet. Recalculer et comparer exigerait de stocker — voir option C. (2) suivi devient EMETTEUR ET ECOUTEUR : le test d'architecture d'ARCHI-L2 (« tout ecouteur de Modules/Suivi/Listeners est enregistre sur une classe ou une interface de Modules\\Core\\Events »), ecrit en L2 alors qu'aucun ecouteur n'existait, cesse d'etre vide en L3 — c'est le lot ou il se verifie pour la premiere fois. (3) LE WORKER DE FILE DEVIENT UN ORGANE VITAL DU CRM, et plus seulement de pilotage : sans lui, les couvertures cessent d'etre publiees et rien dans l'interface ne le signale. A porter a la supervision (ingenieur-devops), c'est le mode de panne partielle deja annonce par ARCHI-L2. (4) UN SEUL POINT D'EMISSION DANS LE CODE malgre deux declencheurs : toute emission hors de Suivi\\Services\\PublicationCouverture est une faute, verifiee par commande (seuils_qualite)."
+    },
+    {
+      "id": "ADR-L3-02",
+      "objet": "FournisseurCouvertureDecisionnelle : signature du contrat, liaison, et forme du repli quand suivi est absent",
+      "contexte": "docs/architecture.md lignes 57-72 declare l'interface et ses deux implementations. Elle N'EXISTE PAS ENCORE dans le code : app/Modules/Core/Contracts/ contient ExposeFilialesAutorisees, FournisseurComptesDetenus, FournisseurPortefeuillePistes et ResolveurParametreFiliale — verifie le 17/09/2026. C'est donc L3 qui la cree, et qui cree du meme coup le PATRON que FournisseurActivites et FournisseurOffres recopieront en L5.\n\nLE PATRON EST DEJA ETABLI PAR L1, et il ne se renegocie pas : une interface dans Modules\\Core\\Contracts, un repli Modules\\Core\\Services\\Repli\\XxxIndisponible lie par defaut dans CoreServiceProvider::register(), et le module qui apporte la capacite REMPLACE la liaison dans son propre ServiceProvider. C'est ce qui permet a core d'ignorer l'existence de suivi (RGL0-04). Le docbloc de FournisseurComptesDetenus le dit deja mot pour mot : « C'est Modules\\Suivi (L3) qui remplacera la liaison par defaut dans SuiviServiceProvider — le core ne connait pas suivi. »\n\nLA SEULE VRAIE QUESTION EST CELLE DU TYPE DE RETOUR, et elle n'est pas cosmetique. docs/architecture.md ecrit `public function pourPiste(int $pisteId): ?float;` — un FLOAT. CLAUDE.md regle 6 interdit le flottant pour les probabilites, la charge utile de SpectreMisAJour transporte une CHAINE decimale, et pilotage stocke du decimal(5,4). Le document d'architecture et la regle 6 se contredisent sur cette ligne precise.",
+      "option_a": {
+        "nom": "Respecter la signature publiee : pourPiste(int $pisteId): ?float",
+        "avantages": [
+          "Conforme a la lettre de docs/architecture.md ligne 65, que d'autres agents ont pu lire et recopier",
+          "Un ratio dans [0,1] a 4 decimales tient exactement dans un double IEEE 754 : sur CETTE valeur prise isolement, aucune perte n'est observable",
+          "Ergonomie d'appel : la comparaison aux seuils de RG-09 (0,25 / 0,50 / 0,75) s'ecrit directement"
+        ],
+        "inconvenients": [
+          "CONTREDIT LA REGLE 6 de CLAUDE.md, qui est non negociable et ne prevoit pas d'exception pour « les cas ou ca tient »",
+          "INCOHERENT AVEC LE CANAL VOISIN : la meme valeur voyage en chaine dans SpectreMisAJour. Deux representations de la meme grandeur dans le meme lot, c'est une conversion oubliee en attente",
+          "Le float se propage : le consommateur de L5 qui recoit un float le multipliera par un montant FCFA pour produire une prevision ponderee. C'est la que la derive devient un ecart de chiffre d'affaires, pas ici"
+        ]
+      },
+      "option_b": {
+        "nom": "pourPiste(int $pisteId): ?string — chaine decimale a quatre decimales, ou null",
+        "avantages": [
+          "Une seule representation de la couverture dans tout le projet : chaine decimale a 4 decimales, en base (decimal(5,4)), dans l'evenement, dans l'interface et dans le JSON. Aucune conversion implicite nulle part",
+          "Respecte la regle 6 sans exception a plaider",
+          "Le type porte deja la distinction essentielle : null = « je ne peux pas repondre », toute chaine = « j'ai calcule ». C'est la propriete exacte que FournisseurPortefeuillePistes documente pour ?int (« confondre les deux serait l'autorisation silencieuse que RG-23 interdit »)",
+          "Larastan niveau 6 attrape toute comparaison numerique ecrite a la legere sur une chaine"
+        ],
+        "inconvenients": [
+          "S'ECARTE DE LA LIGNE 65 de docs/architecture.md : le document devra etre corrige, sinon deux sources de verite coexistent et un developpeur recopiera la mauvaise",
+          "Comparer aux seuils de RG-09 exige un passage explicite par bccomp ou par un entier de millieme — plus verbeux, et un developpeur presse ecrira `$c > 0.5` sur une chaine, ce que PHP accepte en le convertissant silencieusement",
+          "Une interface qui rend une chaine surprend : il faut le docbloc pour l'expliquer, donc un cout de lecture paye a chaque fois"
+        ]
+      },
+      "option_c_examinee_et_ecartee": {
+        "nom": "Rendre un objet-valeur Couverture (VO) encapsulant la chaine et les comparaisons",
+        "pourquoi_ecartee": "C'est la reponse techniquement la plus propre, et elle ajoute une classe partagee entre core, suivi et pilotage pour UNE valeur scalaire. Aucune exigence ne la porte : le besoin est de transporter un ratio et de le comparer a trois seuils. Entre deux architectures viables, la plus simple a maintenir gagne. A rouvrir si une TROISIEME grandeur de ce type apparait (probabilite, taux de remise), auquel cas le VO se justifiera par la mutualisation et non par l'elegance.",
+        "reouverture": "Trois grandeurs decimales transportees en chaine dans le projet."
+      },
+      "decision": "OPTION B, avec correction de docs/architecture.md.\n\n  namespace Modules\\Core\\Contracts;\n  interface FournisseurCouvertureDecisionnelle {\n      /** RG-09 — ratio dans [0,1], chaine decimale a 4 decimales ('0.7100').\n       *  NULL = la capacite n'existe pas (module suivi absent ou inactif),\n       *  ou la couverture est INDEFINIE (spectre vide, somme des poids nulle).\n       *  Dans les deux cas le critere RG-P06 est SAISI MANUELLEMENT, jamais devine. */\n      public function pourPiste(int $pisteId): ?string;\n  }\n\nLIAISONS, dans cet ordre de priorite :\n1. CoreServiceProvider::register() lie par defaut Modules\\Core\\Services\\Repli\\CouvertureIndisponible, qui rend null sans exception et sans requete. C'est le comportement d'une installation « Pilocom seul », ou le schema suivi n'existe meme pas en base.\n2. SuiviServiceProvider::register() REMPLACE la liaison par Modules\\Suivi\\Services\\SpectreDecisionProvider (nom donne par docs/architecture.md ligne 69), qui delegue a Suivi\\Services\\CouvertureDecisionnelle (ADR-L3-03).\n3. Le remplacement se fait dans register(), JAMAIS dans boot() : une liaison posee en boot() arrive apres les resolutions faites pendant l'amorçage et produit un comportement dependant de l'ordre des fournisseurs.\n4. LE MODULE PEUT ETRE INSTALLE ET INACTIF POUR UNE FILIALE (core.module_filiale). SpectreDecisionProvider rend NULL si le module suivi n'est pas actif pour la filiale de la piste — il ne rend pas une couverture calculee sur un module eteint. Un appelant qui recoit null ne sait pas, et n'a pas a savoir, si c'est parce que suivi est absent, inactif, ou parce que le spectre est vide : les trois cas ont la meme consequence metier, la saisie manuelle.\n\nPRECISION QUI N'EST PAS UN DETAIL : c'est pilotage qui APPELLE cette interface, et c'est legal. Il appelle Modules\\Core\\Contracts, jamais Modules\\Suivi — il ignore jusqu'au nom de l'implementation qui lui repond. C'est exactement ce que l'inversion de dependance achete ici, et c'est pourquoi le test d'isolation (grep 'Modules\\\\Suivi' dans app/Modules/Pilotage/) reste a zero ligne.",
+      "justification_besoin": "EF-P1.5 et docs/architecture.md lignes 78-83 : Pilocom doit etre VENDABLE SEUL, donc fonctionner sans que le schema suivi existe. Le repli n'est pas une commodite de developpement, c'est la condition de vente d'un des deux produits. Regle 6 de CLAUDE.md pour le type de retour : la couverture alimente un critere de scoring, donc une probabilite, donc une prevision de CA — la valeur ou un flottant devient un ecart d'argent. Et RG-09 « la valeur est proposee, jamais imposee » : le type ?string porte la distinction entre « pas de reponse » et « reponse zero », que ni float ni bool ne savent porter.",
+      "consequences_acceptees": "(1) docs/architecture.md LIGNE 65 DOIT ETRE CORRIGEE (?float -> ?string) : tant qu'elle ne l'est pas, deux sources de verite coexistent. C'est une correction documentaire a porter par dev-backend en meme temps que l'interface, pas une reserve. (2) TOUTE COMPARAISON DE COUVERTURE PASSE PAR UNE CONVERSION EXPLICITE : les trois seuils de RG-09 se comparent sur des entiers de dix-millieme (intval(str_replace('.','',...))) ou via bccomp, jamais par un operateur numerique applique a une chaine. A verifier en revue et par un test de valeurs limites exactes (0.2500, 0.5000, 0.7500). (3) TROIS CAUSES DISTINCTES RENDENT LE MEME null — module absent, module inactif, spectre vide. C'est voulu, et cela veut dire qu'aucun appelant ne peut afficher « le module suivi n'est pas installe » a partir de cette valeur : s'il faut un jour distinguer, ce sera par une capacite separee, pas en enrichissant ce retour. (4) UN QUATRIEME CONTRAT D'INTERFACE arrive dans Core\\Contracts ; le patron est desormais fixe pour FournisseurActivites et FournisseurOffres (L5), qui ne le renegocieront pas."
+    },
+    {
+      "id": "ADR-L3-03",
+      "objet": "RG-09 : ou vit le calcul de la couverture, sur quelles donnees exactement, et pourquoi il n'est jamais stocke",
+      "contexte": "docs/calculs.md § 8 pose la formule :\n\n  couverture(piste) = Somme des poids des decideurs ayant participe a >= 1 activite de la piste\n                    / Somme des poids de TOUS les decideurs du spectre de la piste\n\n  Correspondance vers le critere de scoring (RG-P06) :\n    < 0,25 -> Aucun · 0,25-0,50 -> Partiel · 0,50-0,75 -> Direct\n    > 0,75 ET un decideur de poids 4 rencontre -> Engage\n  « La valeur est PROPOSEE, jamais imposee. »\n\nCE QUE LA FORMULE NE DIT PAS, et qu'un contrat doit trancher avant la premiere ligne de code. (a) « Decideur » designe une ligne de suivi.spectre_piste, pas de spectre_decision : c'est le spectre DE LA PISTE qui fait foi apres la copie RG-08. (b) « Avoir participe » se lit dans core.participant_activite (schema ligne 311 : activite_id, contact_id NULL, utilisateur_id NULL), joint a core.activite filtree sur piste_id. (c) Une ligne de spectre SANS contact_id ne peut etre rapprochee d'aucun participant : elle compte au denominateur et jamais au numerateur. (d) Les bornes de la correspondance se CHEVAUCHENT dans le texte : « 0,25-0,50 » et « 0,50-0,75 » revendiquent tous deux 0,50, et aucun intervalle ne reclame exactement 0,75 — le texte passe de « 0,50-0,75 » a « > 0,75 ». Il faut fermer ces bornes, et ce n'est pas au developpeur de le faire au clavier.",
+      "option_a": {
+        "nom": "Calcul a la volee, en une requete d'agregation SQL, sans aucun stockage",
+        "avantages": [
+          "AUCUNE donnee derivee en base : la ligne 724 de docs/schema-donnees.md interdit nommement toute colonne dupliquant une donnee calculable, et une couverture stockee serait fausse des la premiere activite enregistree ailleurs",
+          "Aucune invalidation de cache a ecrire, donc aucun cache a invalider de travers",
+          "Les index necessaires EXISTENT DEJA — verifie dans ARCHI-L2 : core.activite (piste_id), core.participant_activite (contact_id), et suivi.spectre_piste (piste_id) que ce contrat pose. Le calcul est deux jointures sur des colonnes indexees, sur des volumes de l'ordre de la dizaine de lignes par piste",
+          "Une seule source de verite : la valeur affichee, la valeur emise dans SpectreMisAJour et la valeur rendue par le contrat d'interface sont litteralement le meme calcul"
+        ],
+        "inconvenients": [
+          "RECALCULE A CHAQUE LECTURE : sur un ecran de liste qui afficherait la couverture de 25 pistes, c'est 25 agregations si le developpeur l'appelle ligne a ligne — le meme piege de N+1 que celui documente pour PistePolicy::view en L2",
+          "Le cout de la requete est SUPPOSE, non mesure : aucune donnee de production n'existe. Un tiers a spectre tres large et a historique d'activites tres long n'a jamais ete observe",
+          "Rend le calcul indisponible hors base : aucun recalcul possible sur un jeu de donnees detache"
+        ]
+      },
+      "option_b": {
+        "nom": "Materialiser la couverture dans une colonne, recalculee par les memes declencheurs qu'ADR-L3-01",
+        "avantages": [
+          "Lecture a cout constant, y compris sur un ecran de liste",
+          "Permet de n'emettre SpectreMisAJour que lorsque la valeur change (ce qu'ADR-L3-01 a du renoncer a faire)",
+          "Historisable : on saurait dire comment la couverture a progresse dans le temps"
+        ],
+        "inconvenients": [
+          "EXIGE UNE COLONNE QUI N'EXISTE DANS AUCUN DOCUMENT : ni sur core.piste, ni sur suivi.spectre_piste. L'inventer est un motif de rejet explicite de CLAUDE.md, et la poser sur core.piste ferait de core un dependant de suivi — rupture de la regle 1 par une colonne, sans qu'aucune FK n'ait ete ecrite",
+          "Toute valeur materialisee se desynchronise : il suffit d'une activite inseree par un import, un correctif, ou un ecouteur en echec pour que l'affichage mente sans que rien n'echoue",
+          "Optimisation d'un cout NON MESURE : on n'optimise que ce qu'on a mesure"
+        ]
+      },
+      "decision": "OPTION A. Le calcul vit dans Suivi\\Services\\CouvertureDecisionnelle (nom impose par docs/calculs.md § 8), rendu en CHAINE decimale a 4 decimales ou null, et n'est JAMAIS stocke.\n\nSOURCES EXACTES, opposables :\n- DENOMINATEUR : SELECT SUM(poids) FROM suivi.spectre_piste WHERE piste_id = ?. TOUTES les lignes, y compris celles sans contact_id.\n- NUMERATEUR : SUM(poids) sur les memes lignes, restreint a celles dont contact_id EST NON NUL et apparait dans core.participant_activite pour au moins une core.activite de cette piste. Un EXISTS, pas un JOIN qui multiplierait les lignes : un decideur vu dans cinq rendez-vous compte UNE FOIS. C'est l'erreur la plus facile a commettre ici et elle produit des couvertures superieures a 1.\n- Les deux sommes sont calculees dans UNE SEULE requete d'agregation, pas deux, et sous le Global Scope de filiale.\n\nDENOMINATEUR NUL -> NULL, jamais 0 et jamais une exception. Spectre vide, ou spectre entierement de poids 0 : le ratio n'existe pas. C'est le meme null que celui du repli (ADR-L3-02), et la consequence metier est identique — saisie manuelle.\n\nBORNES DE LA CORRESPONDANCE RG-P06, FERMEES ICI parce que le texte les laisse ouvertes :\n  c <  0,2500                      -> Aucun\n  0,2500 <= c <  0,5000            -> Partiel\n  0,5000 <= c <= 0,7500            -> Direct\n  c >  0,7500 ET au moins un decideur de POIDS 4 a participe -> Engage\n  c >  0,7500 SANS decideur de poids 4 rencontre             -> Direct\nLECTURE RETENUE, ET ELLE EST UNE DECISION, PAS UNE EVIDENCE : les bornes basses sont inclusives (c'est la lecture usuelle d'un intervalle « 0,25-0,50 » enonce en premier), et le cas « > 0,75 sans poids 4 » retombe sur Direct parce que RG-09 conditionne EXPLICITEMENT « Engage » a la rencontre d'un poids 4 et qu'aucun autre palier ne reste disponible. A porter a la MOA pour confirmation (ambiguites_moa_a_trancher, point 4) : le cout de la correction est une ligne de comparaison tant que rien n'est en production.\n\nLA VALEUR EST PROPOSEE, JAMAIS IMPOSEE. Consequence executable et non decorative : suivi ne SELECTIONNE aucune option de critere dans pilotage — il ne le peut pas, il ne connait pas ses tables. Il publie un ratio ; c'est l'ecouteur MajCritereSpectre de pilotage (L5) qui en derive une valeur PROPOSEE, qu'un utilisateur confirme ou remplace. Aucun ecran, aucun service et aucun test de L3 ne doit presenter la couverture comme une donnee validee.\n\nPROTECTION CONTRE LE N+1, reprise du patron de L2 (docs/securite-droits.md lignes 81-103) : deux mecanismes, jamais un seul. La fiche de piste appelle le service pour UNE piste. Un ecran de liste qui voudrait la couverture de 25 pistes appelle une methode PLURIELLE — pourPistes(array $ids): array — une requete groupee par piste_id, jamais 25 appels a pourPiste(). Le contrat d'interface FournisseurCouvertureDecisionnelle, lui, reste UNITAIRE : pilotage interroge piste par piste dans le contexte d'une evaluation, et lui ajouter une methode plurielle serait elargir une frontiere inter-modules pour un besoin que personne n'a formule.",
+      "justification_besoin": "RG-09 et RG-P06 : la couverture alimente un critere de scoring, donc la probabilite (RG-P08), donc la prevision de CA. Regle du schema ligne 724 (aucune colonne dupliquant une donnee derivable) et regle 1 de CLAUDE.md (une colonne de couverture sur core.piste ferait de core un dependant de suivi). ET-03 (ecran courant < 2 s) pour la contrainte de non-regression sur les listes, tenue par la methode plurielle et par les index deja en place — index VERIFIES AU CONTRAT ARCHI-L2, pas supposes.",
+      "consequences_acceptees": "(1) LE COUT DU CALCUL EST SUPPOSE, PAS MESURE, et je le distingue explicitement : deux jointures indexees sur une dizaine de lignes par piste. A instrumenter des la livraison de L3 sur GET /suivi/pistes/{id}/couverture et sur tout ecran qui affiche la couverture en liste. Si la mesure infirme l'hypothese, la reponse sera la methode plurielle generalisee puis un cache Redis a TTL court — jamais une colonne. (2) AUCUN HISTORIQUE DE COUVERTURE n'existe : on ne saura pas repondre a « comment la couverture a-t-elle progresse ce trimestre ». Personne ne l'a demande ; le jour ou on le demandera, ce sera une table d'historique dediee, arbitree, et non un effet de bord. (3) LES BORNES SONT FERMEES PAR L'ARCHITECTE, pas par la MOA : c'est signale, date, et corrigible en une ligne tant que rien n'est en production. (4) UN DECIDEUR SANS CONTACT NOMME FAIT BAISSER LA COUVERTURE. C'est le comportement voulu, et il sera percu comme un bug par les utilisateurs : a documenter dans l'ecran, pas a corriger dans le calcul."
+    },
+    {
+      "id": "ADR-L3-04",
+      "objet": "RG-08 : comment suivi copie le spectre du tiers a la creation d'une piste, alors qu'aucun evenement core n'annonce cette creation",
+      "contexte": "RG-08 (docs/schema-donnees.md ligne 496) : « Copie du tiers a la creation de la piste, ajustable sans impact sur le tiers. » C'est une garantie de SERVEUR : une piste ne doit jamais exister sans le spectre herite de son tiers, sinon la couverture du premier jour vaut null et le commercial doit ressaisir ce que le CRM connaissait deja.\n\nOR — MESURE, lecture de app/Modules/Core/Events/ le 17/09/2026 — IL N'EXISTE AUCUN EVENEMENT « PisteCreee ». Les evenements declares par core sont ActiviteEnregistree, DevisAccepte, DevisEmis, PisteAbandonnee, PistePerdue, PisteQualifiee et SpectreMisAJour, plus l'interface SortieDePiste. PisteQualifiee ne convient pas : ADR-L2-01 precise qu'il est emis au passage qualification -> en_cours, donc APRES la phase de qualification — c'est-a-dire apres le moment ou le commercial a justement besoin du spectre pour la conduire. suivi n'a donc, en l'etat, AUCUN moyen d'apprendre qu'une piste vient de naitre.\n\nCe n'est pas un oubli de L2 : aucun besoin de L0-L2 ne l'exigeait. C'est L3 qui le decouvre, et c'est ici qu'il se tranche.",
+      "option_a": {
+        "nom": "Observer Eloquent de suivi sur Modules\\Core\\Models\\Piste (evenement created), enregistre par SuiviServiceProvider",
+        "avantages": [
+          "AUTORISE PAR L'ARCHITECTURE SANS AMENAGEMENT : « un module ne reference que Core et lui-meme » (CLAUDE.md, organisation du code). suivi observant un modele de core est un sens de dependance legal ; l'inverse ne le serait pas",
+          "ATOMIQUE : l'observer s'execute dans la transaction de creation de la piste. Une piste n'existe JAMAIS sans son spectre copie — ce que RG-08 demande litteralement, et qu'un traitement en file ne peut pas garantir",
+          "ZERO MODIFICATION DE core : aucun fichier de L2 n'est rouvert, aucune classe d'evenement ajoutee, ADR-L2-01 n'est pas amende",
+          "S'ETEINT TOUT SEUL EN MODE PILOCOM SEUL : l'observer est enregistre par SuiviServiceProvider, qui n'est pas charge quand suivi n'est pas installe. Le test d'isolation « Pilocom seul » reste vert sans ligne de code conditionnelle",
+          "PRECEDENT ETABLI ET ASSUME dans ce projet : ARCHI-L2 traite deja l'observer d'audit comme SYNCHRONE, au motif qu'« une ecriture metier non auditee doit echouer avec l'action ». Meme forme, meme justification"
+        ],
+        "inconvenients": [
+          "IL ALLONGE LE CHEMIN DE CREATION D'UNE PISTE, qui est un chemin de core, avec du code de suivi. Un developpeur qui debogue POST /pistes verra des insertions dans suivi.spectre_piste sans rien trouver dans Modules\\Core",
+          "SI LA COPIE ECHOUE, LA CREATION DE LA PISTE ECHOUE. C'est voulu ici, mais c'est une exception au principe « un ecouteur ne bloque jamais l'action d'origine » (docs/architecture.md ligne 43) : l'exception doit etre ECRITE, sinon elle sera lue comme une faute",
+          "Un observer est un couplage INVISIBLE A LA LECTURE de core : rien dans Core\\Models\\Piste n'annonce qu'un autre module l'observe",
+          "Le trait AppartientAFiliale ecrit filiale_id a la creation : l'observer doit copier la filiale de la PISTE, et un test doit le prouver — une ligne de spectre_piste dans la mauvaise filiale serait une fuite par jointure"
+        ]
+      },
+      "option_b": {
+        "nom": "Ajouter un septieme evenement core PisteCreee, ecoute par suivi en file",
+        "avantages": [
+          "Forme canonique et homogene : core publie, les modules ecoutent, tout passe par le meme canal deja outille (PublicationEvenement, file 'default', idempotence, rejeu)",
+          "Visible a la lecture : le contrat entre core et ses modules reste entierement lisible dans Modules\\Core\\Events",
+          "Non bloquant : un echec de copie ne fait pas echouer la creation de la piste, il est rejoue"
+        ],
+        "inconvenients": [
+          "ROUVRE core ET ARCHI-L2 : une classe d'evenement, un point d'emission dans Core\\Services, un amendement a ADR-L2-01 qui enumere limitativement les evenements, et une reprise des tests d'architecture correspondants. Cout reel sur un lot deja livre et vert (297 tests)",
+          "LE NON-BLOCAGE EST ICI UN DEFAUT, PAS UNE QUALITE : entre la creation de la piste et le passage du worker, la piste existe SANS spectre. Un commercial qui ouvre la fiche dans cet intervalle voit un spectre vide et le ressaisit — puis la copie arrive et double les lignes. Les index uniques partiels d'ADR-L3-02 sur spectre_piste evitent le doublon, mais pas la confusion",
+          "AJOUTE UN EVENEMENT AU CANAL INTER-PRODUITS pour un besoin purement interne au CRM : pilotage n'ecoutera jamais PisteCreee. Elargir la frontiere commune pour un besoin d'un seul cote, c'est ce qu'on regrette trois lots plus tard"
+        ]
+      },
+      "option_c_examinee_et_ecartee": {
+        "nom": "Copie paresseuse : a la premiere lecture du spectre d'une piste, si aucune ligne n'existe, copier depuis le tiers",
+        "pourquoi_ecartee": "ELLE EST INDECIDABLE. « Aucune ligne » signifie a la fois « jamais initialise » et « l'utilisateur a volontairement vide le spectre » — deux etats que rien ne distingue, sauf a ajouter un marqueur, c'est-a-dire une colonne que le schema ne prevoit pas. La copie paresseuse ressusciterait donc des lignes qu'un commercial vient de supprimer, a chaque affichage, sans message. Un spectre vide est par ailleurs un etat LEGITIME et signifiant (RG-09 rend alors null) : le nier est une faute de modele.",
+        "reouverture": "Aucune. Cette option est fausse, pas seulement moins bonne."
+      },
+      "decision": "OPTION A. Modules\\Suivi\\Observers\\CopieSpectreAlaCreationDePiste, enregistre dans SuiviServiceProvider::boot() par Piste::observe(...), methode created().\n\nCINQ REGLES, toutes verifiables :\n1. LA COPIE EST CONDITIONNEE PAR L'ACTIVATION DU MODULE pour la filiale de la piste : Module::actif('suivi', $piste->filiale_id) (docs/architecture.md ligne 35, mis en cache 5 min). Module installe mais eteint pour une filiale = aucune copie, aucune ligne. Sans ce garde, une filiale qui n'a pas achete le CRM verrait des donnees de suivi apparaitre dans sa base.\n2. ELLE COPIE DES VALEURS, PAS DES REFERENCES : fonction_decisionnelle_id, contact_id et poids sont recopies de suivi.spectre_decision (tiers de la piste) vers suivi.spectre_piste. AUCUNE FK entre les deux tables — RG-08 exige que la piste soit ajustable « sans impact sur le tiers », et reciproquement.\n3. filiale_id EST CELLE DE LA PISTE, ecrite explicitement, jamais laissee au defaut du trait AppartientAFiliale (qui prendrait celle de l'utilisateur authentifie — faux pour un compte groupe, et faux dans une commande systeme). Un test dedie le prouve.\n4. ELLE EST IDEMPOTENTE : insertion via upsert sur les cles naturelles portees par les index uniques partiels d'ADR-L3-02 (piste_id, contact_id) et (piste_id, fonction_decisionnelle_id) WHERE contact_id IS NULL. Un rejeu ne double jamais un poids — c'est ce qui protege RG-09 d'une couverture superieure a 1.\n5. UN SPECTRE DE TIERS VIDE DONNE UN SPECTRE DE PISTE VIDE, sans erreur. La couverture vaut alors null (ADR-L3-03), ce qui est un etat normal, pas une panne.\n\nEXCEPTION ECRITE AU PRINCIPE DE NON-BLOCAGE : cet observer est SYNCHRONE et son echec fait echouer la creation de la piste. Le principe « un ecouteur ne bloque jamais l'action d'origine » (docs/architecture.md ligne 43) vise les ECOUTEURS D'EVENEMENTS INTER-MODULES, qui traversent la frontiere des deux produits et sont rejoues par la file ; il ne vise pas un observer intra-produit dont l'invariant est precisement l'atomicite. ARCHI-L2 a deja pose et assume cette distinction pour l'observer d'audit. L'exception est inscrite ici pour qu'elle ne soit pas prise pour une faute en revue de code.",
+      "justification_besoin": "RG-08, qui est une regle de gestion documentee et non une commodite d'interface : le spectre herite est la matiere premiere de RG-09 des le premier jour de la piste. L'exigence qui tranche entre A et B est l'ATOMICITE — « a la creation » ne tolere pas de fenetre pendant laquelle la piste existe sans son spectre, parce que cette fenetre produit une double saisie et une couverture fausse, pas une simple attente. La regle 1 de CLAUDE.md est respectee dans les deux options ; c'est le cout d'ouverture de core et l'elargissement du canal inter-produits qui departagent, en faveur de A.",
+      "consequences_acceptees": "(1) UN OBSERVER DE suivi S'EXECUTE DANS UNE TRANSACTION DE core. C'est un couplage reel, assume, et invisible depuis core : il DOIT etre documente en tete de Modules\\Core\\Models\\Piste par un commentaire renvoyant a cet ADR — sans quoi le premier developpeur qui debogue POST /pistes cherchera longtemps. (2) LA CREATION D'UNE PISTE COUTE N INSERTIONS DE PLUS (N = taille du spectre du tiers, de l'ordre de 3 a 8). Non mesure, suppose negligeable devant le budget de 500 ms ; a verifier au premier test de charge. (3) UN ECHEC DE COPIE FAIT ECHOUER LA CREATION DE LA PISTE. Assume et ecrit. (4) LE SPECTRE DE PISTE NE SE RESYNCHRONISE JAMAIS AVEC CELUI DU TIERS : une fonction decisionnelle ajoutee au tiers apres l'ouverture de la piste n'y descend pas. C'est litteralement RG-08 (« sans impact »), et cela SERA remonte comme un bug par les utilisateurs. La reponse est un bouton de resynchronisation explicite, a arbitrer par la MOA — pas une copie automatique qui ecraserait des ajustements."
+    },
+    {
+      "id": "ADR-L3-05",
+      "objet": "RG-27 et RG-28 : ou vit l'invariant « un seul titulaire actif par tiers », et ce que la reaffectation fait des pistes en cours",
+      "contexte": "RG-27 : un seul commercial titulaire ACTIF par tiers. RG-28 : objectif et echeance OBLIGATOIRES sur une affectation. Trois routes deja publiees construisent le cycle de vie (docs/api.md lignes 83-88) : POST /suivi/affectations (creation en LOT — le corps porte tiers_id[], un TABLEAU), POST /suivi/affectations/{id}/reaffecter { commercial_id, transferer_pistes: bool }, POST /suivi/affectations/{id}/cloturer { resultat, motif? }.\n\nDEUX CHOSES RENDENT CE POINT STRUCTURANT. (1) RG-27 est un invariant de CONCURRENCE : deux responsables qui affectent le meme tiers a deux commerciaux au meme instant produisent deux titulaires actifs, et aucune verification en PHP ne peut l'empecher — entre le SELECT de controle et l'INSERT, l'autre transaction est passee. C'est exactement la situation que core.affectation_piste a deja tranchee en L2 par un index unique partiel (uq_affectation_piste_porteur). (2) La creation est EN LOT : un POST porte N tiers. Si le tiers numero 7 sur 10 est deja detenu, que deviennent les six premiers ? Le contrat doit le dire, sinon chaque developpeur tranchera differemment et le front devra deviner.",
+      "option_a": {
+        "nom": "Invariant porte par le SERVICE seul : Suivi\\Services\\AffectationCompte verifie puis insere",
+        "avantages": [
+          "Message d'erreur metier riche : on peut nommer le titulaire actuel, proposer une demande d'attribution (EF-5.7, RG-29)",
+          "Aucune contrainte de base a faire evoluer si la MOA change la liste des statuts actifs",
+          "Testable sans PostgreSQL"
+        ],
+        "inconvenients": [
+          "NE TIENT PAS EN CONCURRENCE : le controle et l'insertion ne sont pas atomiques. Deux titulaires actifs finissent en base, et plus rien ne saura dire lequel est le bon — RG-27 devient une regle qu'on croit appliquee",
+          "La reparation d'un tel doublon est une reprise de donnees manuelle, pas une correction de code",
+          "Le meme choix a deja ete ecarte en L2 pour le porteur de piste : deux regles jumelles traitees differemment dans le meme projet, c'est une incoherence que personne ne saura justifier dans six mois"
+        ]
+      },
+      "option_b": {
+        "nom": "Invariant en BASE (index unique partiel) ET service qui traduit la violation en erreur metier",
+        "avantages": [
+          "TIENT EN CONCURRENCE : PostgreSQL arbitre, une seule transaction gagne. C'est la seule forme qui rend RG-27 vraie plutot que probable",
+          "Reprend a l'identique le patron deja livre et teste en L2 pour le porteur unique d'une piste : un seul mecanisme a comprendre dans tout le projet",
+          "Le service garde la main sur le MESSAGE : il attrape la violation d'unicite et rend un 409 nomme, jamais un 500. C'est le meme patron que la detection de doublon de tiers (ADR-L2-03), deja teste en concurrence",
+          "Le controle prealable du service reste utile — il evite d'atteindre la base dans le cas nominal — sans etre ce sur quoi la garantie repose"
+        ],
+        "inconvenients": [
+          "La liste des statuts actifs est FIGEE DANS UN INDEX : la faire evoluer demande une migration, pas une constante PHP",
+          "Le chemin d'erreur (attraper QueryException, reconnaitre le nom de la contrainte, traduire) doit etre ecrit et teste, sinon il rend 500 le jour ou il sert",
+          "Le nom de la contrainte devient une dependance du code applicatif : le renommer en migration casse la traduction silencieusement"
+        ]
+      },
+      "decision": "OPTION B, et l'index unique partiel est declare dans modele_donnees (uq_affectation_compte_titulaire_actif). Le service Suivi\\Services\\AffectationCompte attrape la violation et rend 409 code 'compte_deja_detenu', jamais 500 ; un test de CONCURRENCE le prouve, comme en L2 pour le doublon de tiers.\n\nQUATRE REGLES QUE LES DEVELOPPEURS N'ONT PAS A NEGOCIER :\n1. CREATION EN LOT — ATOMIQUE, TOUT OU RIEN. POST /suivi/affectations porte tiers_id[] ; les N affectations sont creees dans UNE transaction. Si l'une viole RG-27, AUCUNE n'est creee et la reponse nomme les tiers en cause. Un succes partiel obligerait le front a reconstituer ce qui est passe, et un responsable a relancer sa saisie sans savoir ou elle s'est arretee.\n2. RG-28 EST EN BASE, pas seulement dans la FormRequest : objectif NOT NULL non vide, echeance NOT NULL. Voir modele_donnees — une regle sans exception legitime se grave en base.\n3. REAFFECTER = CLOTURER PUIS CREER, dans UNE transaction : la ligne courante passe en statut 'reaffectee' avec cloture_at, une nouvelle ligne nait pour le commercial entrant. AUCUN UPDATE de commercial_id sur la ligne existante — l'historique du portefeuille est la seule trace de qui detenait quoi et quand, et un UPDATE l'efface sans bruit (RG-22, meme raisonnement qu'en L2 pour affectation_piste).\n4. transferer_pistes: true NE TOUCHE PAS suivi : le transfert des pistes est une operation de core (core.affectation_piste, Core\\Services\\AffectationPiste, EF-7.6, deja livre en L2). Suivi\\Services\\AffectationCompte APPELLE ce service de core, il ne reecrit pas la regle et n'ecrit jamais dans une table de core en direct. Si transferer_pistes vaut false, les pistes restent au commercial sortant : un compte peut etre detenu par A pendant que B porte une piste ouverte chez le meme tiers — c'est precisement le cas que RG-29 prevoit (ouvrir une piste sur un compte dont on n'est pas titulaire), et non une incoherence a corriger.\n\nCE QUE CE CONTRAT NE TRANCHE PAS : le lien entre statut d'affectation et evenements du CRM. Les statuts 'en_prospection' et 'piste_ouverte' suggerent une transition automatique a l'ouverture d'une piste sur le tiers ; AUCUNE regle documentee ne l'ecrit. Le statut reste donc pilote par l'utilisateur, jamais devine par un ecouteur — voir ambiguites_moa_a_trancher, point 5. Une transition automatique inventee ici deviendrait, elle, tres couteuse a defaire.",
+      "justification_besoin": "RG-27 et RG-28 sont des « Must » du CDC, et RG-27 est un invariant de donnees : le CRM entier repose sur la question « qui detient ce compte ». Deux titulaires actifs simultanes rendent fausses la charge de portefeuille (GET /suivi/portefeuilles/charge), la file des demandes d'attribution (RG-29) et le blocage de desactivation d'un utilisateur (RG-23, ADR-L3-06) — trois fonctions, une seule cause. ET-06 (memes filtres partout) et RG-22 (historisation, jamais d'ecrasement) portent les regles 3 et 4.",
+      "consequences_acceptees": "(1) LA LISTE DES STATUTS ACTIFS EST FIGEE DANS UN INDEX : la modifier exige une migration, et une migration appliquee ne se modifie pas (regle 5 de CLAUDE.md) — ce sera une migration de plus, pas une retouche. (2) LE CHEMIN D'ERREUR DE CONCURRENCE DOIT ETRE TESTE, sinon il rend 500 le jour ou il sert : le test de concurrence est BLOQUANT, pas optionnel. (3) UN LOT REFUSE EN ENTIER PEUT FRUSTRER : affecter 20 tiers dont un seul est detenu echoue vingt fois. Assume — la reponse nomme les tiers en cause, le responsable retire le bon et rejoue. L'inverse (succes partiel muet) est bien pire. (4) LE NOM DE LA CONTRAINTE uq_affectation_compte_titulaire_actif DEVIENT UNE DEPENDANCE DU CODE : a citer dans le service et dans son test, comme en L2."
+    },
+    {
+      "id": "ADR-L3-06",
+      "objet": "Policies du module suivi : le squelette gele s'applique sans amenagement, et la branche 'commercial' des objets qui n'ont pas de porteur",
+      "contexte": "BUG-L1-14, majeur, corrige : « Ajouter un role retire un acces. » Un compte dirigeant_groupe seul obtenait 200 ; le meme compte plus dg_filiale(A) obtenait 403, parce qu'un return anticipe fermait la methode avant d'interroger les autres roles portes. ARCHI-L1-ADDENDUM (GELE) a pose la forme qui rend ce defaut impossible, ADR-L2-02 l'a outillee par deux gardes executables, et les cinq Policies de L2 l'appliquent — verifie le 17/09/2026 dans app/Modules/Core/Policies/PistePolicy.php, dont chaque methode est litteralement une seule instruction return.\n\nCE CONTRAT NE ROUVRE RIEN DE TOUT CELA. Il l'applique a quatre Policies nouvelles et tranche LE SEUL POINT QUE L3 APPORTE ET QUE L2 N'AVAIT PAS : que veut dire la branche 'commercial' sur un objet qui ne porte PAS de porteur ? core.piste a porteur_id ; suivi.spectre_piste, suivi.solution_existante et suivi.action_suivi n'ont rien de tel. Ecrire cette branche a la legere produit soit un refus generalise (le commercial ne voit plus le spectre de ses propres pistes), soit une fuite (tout commercial voit tous les spectres de sa filiale).\n\nPRECISION DE VOCABULAIRE, parce que deux formulations circulent. « Chaque branche de role est un octroi conditionnel, jamais un refus au nom d'un autre role porte » decrit la SEMANTIQUE ; « RolesCumules::unAuMoins(...) + match, une seule instruction return » en est la FORME IMPOSEE. Ce sont la meme chose : le `if (predicat) return true;` vit UNE FOIS, a l'interieur de RolesCumules::unAuMoins (app/Modules/Core/Policies/Concerns/RolesCumules.php), et nulle part ailleurs. Ecrire des `if ... return true;` dans le corps d'une Policy violerait la garde 1 d'ADR-L2-02 (zero flot de controle dans un fichier de Policy) tout en ayant l'air de respecter la semantique.",
+      "option_a": {
+        "nom": "Deriver le droit de l'OBJET PARENT : le commercial accede au spectre / a l'action si et seulement si il accede a la piste ou a l'affectation qui le porte",
+        "avantages": [
+          "UNE SEULE DEFINITION DU PERIMETRE COMMERCIAL, celle de L2, deja testee sur 297 tests verts. Le spectre d'une piste n'a aucune raison d'obeir a une regle differente de la piste elle-meme",
+          "Ferme par construction la fuite « tout commercial voit tous les spectres de sa filiale » : le predicat porte sur l'appartenance a la piste, pas sur la filiale",
+          "Se compose avec les co-commerciaux sans un mot de plus : Piste::estCoCommercial existe deja et est teste (EF-7.2)",
+          "Le jour ou la regle d'acces a une piste change, elle change en un seul endroit"
+        ],
+        "inconvenients": [
+          "CHAQUE VERIFICATION CHARGE L'OBJET PARENT : sans chargement anticipe, c'est une requete par ligne sur un ecran de liste — le N+1 exact documente pour PistePolicy::view en L2",
+          "Une action_suivi peut n'avoir NI piste NI affectation (les deux colonnes sont nullables) : le parent n'existe pas toujours, il faut dire ce qui se passe alors",
+          "Le droit devient INDIRECT : lire la Policy ne suffit plus, il faut aussi lire celle du parent"
+        ]
+      },
+      "option_b": {
+        "nom": "Predicat direct sur l'objet : responsable_id pour action_suivi, filiale pour les autres",
+        "avantages": [
+          "Lisible sans detour, aucune requete supplementaire, aucun chargement anticipe a orchestrer",
+          "Naturel pour action_suivi, qui porte un responsable_id explicite — « mes actions » est litteralement responsable_id = moi",
+          "Aucun N+1 possible"
+        ],
+        "inconvenients": [
+          "SUR LE SPECTRE, C'EST UNE FUITE : un predicat de filiale donnerait a TOUT commercial le spectre de decision de TOUTES les pistes de sa filiale, y compris celles qu'il ne porte pas. Le spectre est de l'information commerciale sensible (qui decide, quel poids), exactement ce que le cloisonnement par piste protege",
+          "DEUX DEFINITIONS CONCURRENTES du perimetre commercial dans le meme projet : celle de core.piste et celle de suivi. Elles divergeront",
+          "Sur action_suivi seul, responsable_id ignore l'assignateur : un responsable qui assigne une action ne la verrait plus"
+        ]
+      },
+      "decision": "OPTION A POUR LES OBJETS RATTACHES, OPTION B EN COMPLEMENT LA OU L'OBJET PORTE LUI-MEME UNE PERSONNE. Le squelette gele d'ARCHI-L1-ADDENDUM / ADR-L2-02 s'applique SANS AMENAGEMENT aux quatre Policies de L3.\n\nQUATRE POLICIES, toutes de nature Commerciale : AffectationComptePolicy, DemandeAttributionPolicy, SpectrePolicy (spectre_decision et spectre_piste), ActionSuiviPolicy. SolutionExistantePolicy suit le regime de SpectrePolicy sur le tiers.\n\nFORME IMPOSEE, recopiee sans la renegocier — exemple sur le spectre d'une piste :\n\n  return RolesCumules::unAuMoins($utilisateur, fn (string $role): bool => match ($role) {\n      'commercial'             => $piste->porteur_id === $utilisateur->id || $piste->estCoCommercial($utilisateur),\n      'responsable_commercial' => $piste->releveDeLequipe($utilisateur->equipe_id),\n      'dg_filiale'             => $utilisateur->filiale_id !== null && $utilisateur->filiale_id === $spectre->filiale_id,\n      'dirigeant_groupe'       => $utilisateur->superviseFiliale($spectre->filiale_id),\n      'admin_groupe'           => false,\n      default                  => false,\n  });\n\nSIX INVARIANTS, aucun negociable :\n1. LE CORPS DE LA METHODE EST CETTE SEULE INSTRUCTION. Rien avant, rien apres : c'est ce qui ne laisse aucun endroit ou ecrire le return anticipe de BUG-L1-14. Zero `if (`, `else`, `?:`, `??`, `foreach` dans un fichier de Policy, exactement un return par methode publique (garde 1 d'ADR-L2-02, deja outillee).\n2. 'admin_groupe' => false EST UNE BRANCHE DU MATCH, jamais un test en tete de methode. Elle est evaluee pour ce role seulement, et unAuMoins continue d'interroger les autres roles portes. C'est la difference exacte entre le code corrige et le defaut.\n3. AUCUN APPEL A filialesAutorisees() dans une Policy, directement ou via un helper. Zero occurrence, verifie par commande (seuil repris d'ARCHI-L1-ADDENDUM).\n4. AUCUNE LECTURE DE $u->role : la colonne n'existe pas (EC-03). Le pseudo-code `match ($u->role)` de docs/securite-droits.md ligne 42 est FAUX et ne doit pas etre recopie dans suivi comme il ne l'a pas ete dans core.\n5. AUCUNE BRANCHE 'dirigeant_groupe' SUR UNE METHODE D'ECRITURE : lecture seule sur le contenu commercial (RG-06, RG-P01). Son absence refuse par default => false, ce qui est monotone.\n6. AUCUNE METHODE delete / supprimer dans les cinq Policies de L3 (RG-22).\n\nDEUX MECANISMES, JAMAIS UN SEUL — le N+1 de l'option A se traite comme en L2 : les LISTES filtrent en base par un scope de visibilite (GET /suivi/actions, GET /suivi/affectations) ; les FICHES chargent le parent par anticipation (loadMissing('piste.affectationsActives.utilisateur:id,equipe_id')) et la Policy travaille EN MEMOIRE. Aucune Policy de L3 n'emet de requete.\n\nCAS PARTICULIERS TRANCHES :\n- action_suivi SANS parent (piste_id et affectation_id tous deux nuls) : la branche 'commercial' retombe sur responsable_id === $u->id OU assigne_par === $u->id. C'est le seul objet de L3 qui porte une personne en propre, et c'est ce qui rend « mes actions » exprimable sans parent.\n- action_suivi AVEC parent : le droit est l'UNION du rattachement personnel et de l'acces au parent — un responsable qui assigne une action a un commercial continue de la voir, et le porteur de la piste voit les actions posees sur sa piste.\n- spectre_decision et solution_existante sont portes par un TIERS, pas par une piste : la branche 'commercial' s'appuie sur la detention du compte (suivi.affectation_compte active, RG-27) OU sur le fait de porter une piste active chez ce tiers — RG-29 prevoit explicitement qu'on travaille une piste sans detenir le compte, et refuser le spectre dans ce cas rendrait la piste inconduisible.\n- demande_attribution : le demandeur voit la sienne ; responsable_commercial et dg_filiale voient la file de leur perimetre et decident. Un demandeur ne decide JAMAIS de sa propre demande — meme principe que « un valideur ne valide pas son propre devis » (docs/securite-droits.md ligne 119). Cette verification-la vit dans le SERVICE, pas dans la Policy : elle depend de l'etat de l'objet (decideur_id) et non du role, et la forcer dans le match ferait entrer du flot de controle dans un fichier de Policy.",
+      "justification_besoin": "Regle 3 de CLAUDE.md et ET-06 (autorisation serveur sur chaque endpoint), RG-06 et CA-19 (admin_groupe ne voit aucun contenu commercial ; dirigeant_groupe voit son perimetre en lecture seule), cas limite n.7 de SPEC-L1 (cumul de roles). BUG-L1-14 est la preuve mesuree que la forme, et non la vigilance, est ce qui tient cet invariant : le defaut etait invisible en revue et visible en test. ET-03 pour la contrainte de non-regression sur les listes, tenue par le scope de visibilite et le chargement anticipe.",
+      "consequences_acceptees": "(1) LES TESTS GENERIQUES DE L2 COUVRENT AUTOMATIQUEMENT LES POLICIES DE L3 — test de monotonie sur toutes les paires de roles, test discriminant, test de forme — parce qu'ils decouvrent les Policies par reflexion sur celles enregistrees par Gate::policy(). CONSEQUENCE OPERATIONNELLE : une Policy de L3 qui ne peut pas satisfaire la monotonie FAIT ECHOUER LA SUITE EXISTANTE, et c'est le comportement voulu. C'est aussi le premier lot ou ce filet s'exerce sur du code qu'il n'a pas vu naitre. (2) LE DROIT SUR LE SPECTRE EST INDIRECT : lire SpectrePolicy ne suffit pas, il faut connaitre celui de la piste. A documenter en tete de la classe. (3) LE CHARGEMENT ANTICIPE DEVIENT OBLIGATOIRE sur les fiches et les listes de L3, sinon N+1 : c'est un seuil (requetes_max_ecran_liste), pas une recommandation. (4) CINQ POLICIES DE PLUS appliquent un squelette ecrit pour cinq autres : le jour ou ce squelette devra evoluer, il y aura une douzaine de classes a reprendre. C'est le prix, connu et accepte, de la propriete de monotonie."
+    },
+    {
+      "id": "ADR-L3-07",
+      "objet": "FournisseurComptesDetenus : la liaison de repli posee en L1 arrive a echeance en L3, et RG-23 cesse d'etre approximatif",
+      "contexte": "MESURE, lecture du code livre. app/Modules/Core/Contracts/FournisseurComptesDetenus.php porte, en toutes lettres : « suivi.affectation_compte n'existe pas en L1 (lot L3). Repli par defaut : Modules\\Core\\Services\\Repli\\ComptesDetenusIndisponibles. C'est Modules\\Suivi (L3) qui remplacera la liaison par defaut dans SuiviServiceProvider — le core ne connait pas suivi (RGL0-04). » CoreServiceProvider ligne 64 lie effectivement le repli, qui rend null. Modules\\Core\\Services\\DesactivationUtilisateur le consomme.\n\nRG-23 : la desactivation d'un utilisateur est BLOQUEE tant qu'il reste porteur de pistes actives OU TITULAIRE DE COMPTES (docs/securite-droits.md ligne 125). Le premier volet fonctionne depuis L2. LE SECOND REND null DEPUIS L1, c'est-a-dire « je ne sais pas ». Tant que suivi n'existait pas, « je ne sais pas » etait la verite. A partir du moment ou suivi.affectation_compte existe et se remplit, « je ne sais pas » devient un MENSONGE : des comptes sont detenus, et le service de desactivation ne les voit pas.\n\nCe point n'est dans aucune liste de taches de L3. Il est dans le CODE, ecrit par celui qui a pose le repli, et il expire au moment precis ou ce lot migre sa premiere table. Un contrat qui ne le releve pas laisse une regle de securite se degrader en silence.",
+      "option_a": {
+        "nom": "Ne rien faire en L3 : traiter la liaison plus tard, quand une exigence la rappellera",
+        "avantages": [
+          "Charge de L3 inchangee, aucun risque de regression sur Core\\Services\\DesactivationUtilisateur, qui est teste et vert",
+          "La distinction ?int null / 0 est deja correctement implementee : rien n'est casse au sens strict",
+          "Le volet « pistes actives » de RG-23 continue de bloquer la majorite des cas reels"
+        ],
+        "inconvenients": [
+          "RG-23 DEVIENT FAUSSE SANS QU'AUCUN TEST N'ECHOUE : un commercial titulaire de quarante comptes est desactivable, ses comptes deviennent orphelins, et plus aucune route ne dit qui les detient. RG-27 garantit un titulaire unique, pas un titulaire actif",
+          "Le defaut est INVISIBLE : le repli rend null, le service interprete correctement null, tout est vert. C'est exactement la forme de degradation silencieuse que le type ?int avait ete concu pour rendre impossible — et que l'oubli de la liaison reintroduit",
+          "Chaque lot suivant rendra la reprise plus chere : il faudra un jour reattribuer des comptes orphelins a la main"
+        ]
+      },
+      "option_b": {
+        "nom": "L3 fournit l'implementation reelle et remplace la liaison dans SuiviServiceProvider",
+        "avantages": [
+          "RG-23 devient VRAIE sur ses deux volets, au moment exact ou le second devient calculable",
+          "Zero invention : l'interface, le repli, le point de liaison et le consommateur existent tous. L3 ecrit UNE classe de cinq lignes et UNE ligne de bind",
+          "Le patron est identique a celui de FournisseurCouvertureDecisionnelle (ADR-L3-02) : un seul mecanisme a comprendre pour les deux capacites que suivi apporte a core",
+          "Verifiable par une commande et par un test de bout en bout : desactivation refusee tant qu'une affectation active existe, acceptee apres cloture"
+        ],
+        "inconvenients": [
+          "MODIFIE UN COMPORTEMENT LIVRE ET TESTE : des tests de L1 sur la desactivation ont pu s'ecrire en supposant que le volet « comptes » ne bloque jamais. Ils peuvent devenir rouges — et ce sera la bonne nouvelle, pas la mauvaise",
+          "Introduit une lecture de suivi.affectation_compte sur le chemin de desactivation d'un utilisateur, qui est une operation de core : le couplage est legal mais il existe",
+          "La definition de « titulaire » doit etre la MEME que celle de RG-27, sinon deux verites coexistent"
+        ]
+      },
+      "decision": "OPTION B. Modules\\Suivi\\Services\\ComptesDetenus implemente FournisseurComptesDetenus ; SuiviServiceProvider::register() remplace la liaison posee par CoreServiceProvider. Meme patron, meme methode, meme moment que pour FournisseurCouvertureDecisionnelle (ADR-L3-02) : dans register(), jamais dans boot().\n\nTROIS REGLES :\n1. « TITULAIRE » SE DEFINIT EXACTEMENT COMME DANS RG-27 : une ligne de suivi.affectation_compte dont le statut appartient a la partition ACTIVE ('affectee', 'en_prospection', 'piste_ouverte'). Une seule definition, portee par un scope nomme actives() sur le modele, utilise par l'index unique, par le service d'affectation et par cette implementation. Trois lecteurs, une seule regle.\n2. LE COMPTAGE IGNORE LE GLOBAL SCOPE DE FILIALE — et c'est la SEULE derogation de tout ce contrat. La desactivation d'un utilisateur est une operation d'administration : un compte groupe desactivant un commercial doit compter TOUS ses comptes detenus, y compris dans une filiale qu'il ne supervise pas. Un comptage filtre rendrait zero et autoriserait la desactivation — le contraire du but. La derogation s'ecrit avec withoutGlobalScope, COMMENTEE ET JUSTIFIEE a l'endroit meme (docs/securite-droits.md lignes 31-32 l'exige), et elle ne rend QU'UN NOMBRE : aucune ligne, aucun identifiant, aucune raison sociale ne franchit la frontiere de filiale. C'est ce qui fait la difference entre une derogation et une fuite.\n3. LE MODULE INACTIF POUR UNE FILIALE NE CHANGE RIEN : l'affectation existe en base, elle est comptee. L'activation commerciale d'un module ne suspend pas une regle de securite.",
+      "justification_besoin": "RG-23, « Must » du CDC, et regle 3 de CLAUDE.md (autorisation cote serveur). Ce n'est pas une exigence nouvelle : c'est une exigence DEJA ECRITE, dont l'implementation avait ete explicitement reportee a ce lot par ADR-L1-07 et par le docbloc du contrat. Le declencheur est factuel et date : suivi.affectation_compte existe a partir de la premiere migration de L3.",
+      "consequences_acceptees": "(1) DES TESTS EXISTANTS PEUVENT DEVENIR ROUGES sur la desactivation d'utilisateur. C'est un signal correct, pas une regression : ils asserteraient qu'un titulaire de comptes est desactivable. A reprendre en meme temps, pas a contourner. (2) UNE DEROGATION AU GLOBAL SCOPE ENTRE DANS LE PROJET, la premiere de suivi. Elle est bornee a un COMPTAGE, commentee, justifiee, et couverte par un test qui verifie qu'elle ne rend qu'un entier. Toute extension de cette derogation a une lecture de lignes est a rejeter en revue. (3) LA DESACTIVATION D'UN UTILISATEUR LIT DESORMAIS UNE TABLE DE suivi : en mode Pilocom seul, le repli rend null et le comportement est inchange — le test d'isolation « Pilocom seul » doit couvrir ce chemin, sinon la vendabilite separee n'est verifiee que sur les chemins heureux."
+    }
+  ],
+
+  "contraintes_perf": {
+    "_source": "Budgets DERIVES des exigences techniques du CDC, NON MESURES sur la cible. Je distingue ce qui est mesure de ce qui est suppose : le seul chiffre MESURE de ce bloc est l'existence des index de core qui portent RG-09, lue dans ARCHI-L2. Tout le reste est derive.",
+    "budget_reponse_api_ms": 500,
+    "_budget_reponse_api_ms": "Part serveur d'ET-03 (ecran courant < 2 s). Repris d'ARCHI-L1 et L2 sans changement.",
+    "requetes_sql_par_requete_http": "Perimetre : au plus 1 lecture de core.perimetre_supervision (cible, voir la reserve BUG-L1-12). Liste paginee : 12 au maximum. Couverture de N pistes : 1.",
+    "ecran_le_plus_expose": "GET /suivi/actions pour un responsable_commercial, filtre en_retard. Il combine le scope de visibilite d'equipe, un filtre sur statut et une comparaison de date, sur une table a volume eleve qui ne se purge jamais. L'index partiel (filiale_id, responsable_id, echeance) WHERE statut IN ('a_faire','en_cours') est ce qui le tient : il reste petit alors que la table grossit, parce que les actions realisees et annulees en sortent. SUPPOSE, non mesure : a instrumenter des la livraison.",
+    "calcul_le_plus_frequent": "RG-09 sur la fiche d'une piste. Deux jointures sur colonnes indexees — suivi.spectre_piste (piste_id), core.activite (piste_id), core.participant_activite (contact_id) — sur une dizaine de lignes par piste. LES TROIS INDEX EXISTENT : les deux derniers sont VERIFIES dans ARCHI-L2 modele_donnees, le premier est pose par ce contrat. C'est un fait lu, pas une hypothese. Le COUT, lui, est suppose.",
+    "volume_attendu": "200 utilisateurs simultanes (ET-03), 10 filiales en consolidation groupe (ET-P03). Quatre des six tables de L3 sont a volume eleve.",
+    "table_la_plus_volumineuse": "suivi.action_suivi — plusieurs actions par piste et par affectation, jamais purgees (RG-22), avec un index partiel qui ne couvre que les actions ouvertes. suivi.spectre_piste croit avec les pistes : quelques lignes par piste, sans purge.",
+    "budget_traitement_ecouteur": "NON CONTRAINT, et c'est une decision reconduite d'ARCHI-L2 : un ecouteur s'execute en file, hors du temps de reponse HTTP. Le seul budget qui aurait un sens est le DELAI ACCEPTABLE entre l'enregistrement d'une activite et la mise a jour de la couverture cote pilotage — personne ne l'a formule, il n'est donc pas invente ici. Il devra l'etre en ARCHI-L5, ou il aura un consommateur reel.",
+    "cout_ajoute_a_la_creation_d_une_piste": "N insertions supplementaires, N = taille du spectre du tiers (3 a 8 attendu), dans la transaction de creation (ADR-L3-04). SUPPOSE negligeable devant les 500 ms ; a verifier au premier test de charge, parce que c'est un cout impose a une operation de core par un module tiers.",
+    "disponibilite_cible": "99,5 % en heures ouvrees (ET-04). EXTENSION REELLE EN L3 : le worker de file devient vital POUR LE CRM aussi, et plus seulement pour Pilocom. Sans worker, les couvertures cessent d'etre publiees, l'API repond normalement et aucun ecran ne le signale. C'est un mode de panne partielle que la supervision actuelle ne voit pas — a porter a l'ingenieur-devops."
+  },
+
+  "dette_assumee": [
+    {
+      "objet": "Les bornes de la correspondance couverture -> critere RG-P06 sont fermees par l'architecte (ADR-L3-03), pas par la MOA",
+      "raison": "docs/calculs.md § 8 laisse 0,50 revendique par deux intervalles et n'attribue exactement aucun palier a 0,75. Un developpeur aurait tranche au clavier, sans trace. La lecture retenue est ecrite, datee et justifiee.",
+      "date": "2026-09-17",
+      "revoir_si": "Retour MOA sur ambiguites_moa_a_trancher point 4. Cout de correction : une ligne de comparaison, tant que rien n'est en production."
+    },
+    {
+      "objet": "Le cout du calcul de RG-09 est suppose, jamais mesure",
+      "raison": "Aucune donnee de production n'existe. L'hypothese est : deux jointures indexees sur une dizaine de lignes. Un tiers a spectre tres large et a long historique d'activites n'a jamais ete observe.",
+      "date": "2026-09-17",
+      "revoir_si": "Mesure au-dela de 50 ms sur GET /suivi/pistes/{id}/couverture. La reponse sera la methode plurielle generalisee puis un cache Redis a TTL court — JAMAIS une colonne materialisee (schema ligne 724)."
+    },
+    {
+      "objet": "SpectreMisAJour est emis plus souvent que necessaire",
+      "raison": "Detecter qu'une couverture n'a pas change exigerait de stocker la valeur precedente, donc une colonne absente du schema (ADR-L3-01 option C). L'idempotence de l'ecouteur de pilotage est la contrepartie assumee.",
+      "date": "2026-09-17",
+      "revoir_si": "Saturation MESUREE de la file 'default'. La reponse sera un regroupement par fenetre de temps dans l'ecouteur, pas une colonne."
+    },
+    {
+      "objet": "Le spectre d'une piste ne se resynchronise jamais avec celui de son tiers",
+      "raison": "RG-08 exige l'ajustement « sans impact sur le tiers ». Une fonction decisionnelle ajoutee au tiers apres l'ouverture de la piste n'y descend pas.",
+      "date": "2026-09-17",
+      "revoir_si": "Remontee utilisateur — elle viendra, et elle sera formulee comme un bug. La reponse est un bouton de resynchronisation EXPLICITE a arbitrer par la MOA, jamais une copie automatique qui ecraserait des ajustements."
+    },
+    {
+      "objet": "BUG-L1-12 ouvert : requetes_max_resolution_perimetre = 1 est mesure a 2 sur le chemin X-Filiale-Id",
+      "raison": "Defaut herite de L1, hors perimetre de ce lot. Je maintiens le seuil comme cible et je ne l'utilise PAS pour bloquer L3 : bloquer un lot sur un defaut qu'il n'a pas produit deplace le probleme sans le resoudre.",
+      "date": "2026-09-17",
+      "revoir_si": "Correction de BUG-L1-12. Le seuil redevient alors opposable sans reserve."
+    },
+    {
+      "objet": "BUG-L1-15 en correction : les deux gardes de l'addendum ne peuvent pas echouer sur le defaut qu'elles visent",
+      "raison": "Les cinq Policies de L3 s'appuient sur ces gardes generiques. Tant que BUG-L1-15 n'est pas clos, le 100 % de couverture par le test de monotonie mesure une couverture, pas une garantie.",
+      "date": "2026-09-17",
+      "revoir_si": "Cloture de BUG-L1-15. En attendant, exiger au moins UNE preuve par injection de defaut sur une Policy de L3, comme l'a fait CumulRolesPolicyTest pour BUG-L1-14."
+    }
+  ],
+
+  "ambiguites_moa_a_trancher": [
+    {
+      "id": "AMB-L3-01",
+      "objet": "suivi.commentaire_supervision — le seul endroit ou un dirigeant_groupe ecrit du contenu commercial",
+      "constat": "La table est declaree au schema (ligne 526 : piste_id, auteur_id, texte, date). ARCHI-L1-ADDENDUM la nomme explicitement comme « non tranche ici et a trancher en L3 ». docs/securite-droits.md ligne 116 dit « dirigeant groupe : lecture seule partout, SAUF commentaire_supervision (creation autorisee) » — RG-P01, RG-06.",
+      "question_non_tranchee": "Qui peut LIRE un commentaire de supervision (le porteur de la piste ? son responsable ? les autres dirigeants ?) ; peut-il etre modifie ou retire, et par qui ; est-il visible du commercial commente ou reserve a l'encadrement ; RG-22 s'y applique-t-il (historisation, pas de suppression) ? Aucune de ces questions n'a de reponse documentee, et chacune change la Policy.",
+      "ce_que_je_fais": "JE NE TRANCHE PAS ET JE NE MIGRE PAS LA TABLE EN L3. Deux faits le permettent : docs/lots.md ligne 11 definit L3 par « Portefeuilles, affectations, spectre, couverture, actions a suivre » et ne la nomme pas ; docs/api.md n'expose AUCUNE route de commentaire de supervision (verifie, aucune occurrence). L3 n'en a donc pas besoin pour etre complet.",
+      "consequence_si_non_tranche": "La table reste non migree. Elle devra l'etre avant L7 (tableaux de bord et consolidation groupe), ou le dirigeant groupe devient un utilisateur de premier plan. Le cout du report est nul aujourd'hui, une migration simple plus tard : c'est le meilleur moment pour poser la question, et le pire pour y repondre a la place de la MOA.",
+      "destinataire": "chef-de-projet -> MOA"
+    },
+    {
+      "id": "AMB-L3-02",
+      "objet": "suivi.solution_existante n'a aucune route publiee",
+      "constat": "La table est au schema (ligne 498) et ARCHI-L2 la rattache nommement a L3. docs/api.md ne contient AUCUNE occurrence du mot « solution » : ni GET, ni PUT, ni POST.",
+      "question_non_tranchee": "Par quelle route les solutions installees chez un tiers sont-elles saisies et consultees ? La forme attendue est probablement GET/PUT /suivi/tiers/{id}/solutions-existantes, par symetrie avec le spectre, mais c'est une DEDUCTION et non une specification.",
+      "ce_que_je_fais": "Je MIGRE la table en L3 — une table a volume moyen ajoutee apres coup coute une migration sur donnees, et ARCHI-L2 l'a rattachee ici — mais je NE DEFINIS PAS ses routes : API-L3 est une mission separee, et elle ne peut pas inventer un contrat que le CDC n'ecrit pas.",
+      "consequence_si_non_tranche": "Une table migree qu'aucune route n'alimente. Etat acceptable un lot, pas deux : une table que personne ne remplit est une table que personne ne saura expliquer.",
+      "destinataire": "chef-de-projet -> MOA, avant API-L3"
+    },
+    {
+      "id": "AMB-L3-03",
+      "objet": "Une action a suivre rattachee ni a une piste ni a une affectation est-elle admise ?",
+      "constat": "docs/schema-donnees.md ligne 502 declare piste_id ET affectation_id tous deux NULL. Aucune regle de gestion ne dit si les deux peuvent l'etre simultanement.",
+      "question_non_tranchee": "Une action « libre » (rappeler un confrere, preparer une reunion interne) est-elle un cas d'usage attendu, ou une action doit-elle toujours se rattacher a un compte ou une piste ?",
+      "ce_que_je_fais": "AUCUN CHECK EN BASE — une regle non tranchee ne se grave pas dans une contrainte de table, qu'une migration seule pourra defaire ensuite. En attendant l'arbitrage, la FormRequest et le service exigent AU MOINS L'UN DES DEUX, ce qui est le comportement le plus restrictif et le plus facile a relacher. Ce defaut est inscrit et date : il est corrigible en une ligne de validation.",
+      "consequence_si_non_tranche": "Le comportement retenu par defaut fait foi. Si la MOA veut les actions libres, c'est une regle de validation a retirer, sans migration.",
+      "destinataire": "chef-de-projet -> MOA"
+    },
+    {
+      "id": "AMB-L3-04",
+      "objet": "Bornes exactes de la correspondance couverture -> critere de scoring (RG-09 / RG-P06)",
+      "constat": "docs/calculs.md ligne 139 : « < 0,25 -> Aucun · 0,25-0,50 -> Partiel · 0,50-0,75 -> Direct · > 0,75 et un decideur de poids 4 rencontre -> Engage ». 0,50 est revendique par DEUX intervalles ; exactement 0,75 n'est revendique par AUCUN ; et le cas « > 0,75 SANS decideur de poids 4 » n'est pas traite.",
+      "question_non_tranchee": "Bornes inclusives ou exclusives, et que vaut le critere au-dessus de 0,75 quand aucun decideur de poids 4 n'a ete rencontre ?",
+      "ce_que_je_fais": "JE FERME LES BORNES DANS ADR-L3-03 parce qu'un developpeur devra les ecrire de toute facon et qu'il vaut mieux une decision tracee qu'un choix au clavier : bornes basses INCLUSIVES, 0,75 inclus dans Direct, et « > 0,75 sans poids 4 » retombe sur Direct. C'est une DECISION D'ARCHITECTE sur un point METIER, donc a confirmer.",
+      "consequence_si_non_tranche": "Le scoring de pilotage recoit un critere calcule selon une lecture non confirmee. Cout de correction : une ligne de comparaison tant que rien n'est en production, une reprise d'evaluations ensuite.",
+      "destinataire": "chef-de-projet -> MOA, AVANT L5"
+    },
+    {
+      "id": "AMB-L3-05",
+      "objet": "Les statuts 'en_prospection' et 'piste_ouverte' d'une affectation changent-ils tout seuls ?",
+      "constat": "suivi.affectation_compte porte six statuts, dont 'piste_ouverte' — dont le nom suggere une transition automatique a l'ouverture d'une piste sur le tiers. AUCUNE regle documentee ne l'ecrit, et aucun evenement core n'annonce la creation d'une piste (ADR-L3-04).",
+      "question_non_tranchee": "Le statut d'une affectation est-il pilote par l'utilisateur, ou derive-t-il de l'activite reelle sur le compte ?",
+      "ce_que_je_fais": "LE STATUT RESTE PILOTE PAR L'UTILISATEUR. Je n'invente aucune transition automatique : une transition automatique inventee ici serait ecrite dans un observer, deviendrait un comportement attendu, et serait tres couteuse a defaire. Voir ADR-L3-05.",
+      "consequence_si_non_tranche": "Les statuts peuvent diverger de la realite si les utilisateurs ne les maintiennent pas. C'est visible et corrigeable ; l'inverse — un automatisme faux — ne l'est pas.",
+      "destinataire": "chef-de-projet -> MOA"
+    },
+    {
+      "id": "AMB-L3-06",
+      "objet": "Correction documentaire exigee : docs/architecture.md ligne 65 contredit la regle 6 de CLAUDE.md",
+      "constat": "Le document declare `FournisseurCouvertureDecisionnelle::pourPiste(int $pisteId): ?float`. La regle 6 interdit le flottant pour les probabilites, la charge utile de SpectreMisAJour (ecrite en L2) transporte une CHAINE decimale, et pilotage stocke du decimal(5,4).",
+      "question_non_tranchee": "Aucune — ce n'est pas une ambiguite metier mais une CONTRADICTION INTERNE de la documentation, tranchee par ADR-L3-02 en faveur de ?string.",
+      "ce_que_je_fais": "J'inscris la correction comme LIVRABLE de L3 : dev-backend corrige docs/architecture.md ligne 65 en meme temps qu'il cree l'interface. Tant que la ligne n'est pas corrigee, deux sources de verite coexistent et un developpeur recopiera la mauvaise.",
+      "consequence_si_non_tranche": "Un float se propage jusqu'a une multiplication par un montant FCFA en L5 : c'est la que la derive de representation devient un ecart de chiffre d'affaires, pas dans l'interface.",
+      "destinataire": "dev-backend (correction documentaire), pour information au chef-de-projet"
+    }
+  ],
+
+  "_verification": {
+    "date": "2026-09-17",
+    "valider_contrat": "node ~/.claude/equipe/outils/valider-contrat.mjs ARCHI .claude/orchestration/contrats/ARCHI-L3.json -> CONFORME",
+    "auditer_schema": "node ~/.claude/equipe/outils/auditer-schema.mjs .claude/orchestration/contrats/ARCHI-L3.json -> CONFORME, 15 entites auditees, aucun goulot detecte",
+    "_methode": "Contrat ecrit par sections successives, sauvegarde et revalide apres chacune : squelette, modele_donnees, ADR-L3-01 a ADR-L3-07 un par un, conventions, standards et seuils_qualite, contraintes_perf et dette_assumee. Aucune section n'a ete tenue en memoire avant d'etre ecrite.",
+    "_aucun_fichier_de_code_modifie": "Ni app/, ni database/, ni config/, ni tests/, ni CLAUDE.md, ni .env, ni docker-compose.yml, ni .github/. Les contrats ARCHI-L0, ARCHI-L1, ARCHI-L1-ADDENDUM et ARCHI-L2 sont INTACTS. Seule modification hors de ce fichier : API-L2.json, operation PATCH /pistes/{id}, retrait du 409 impossible (ARB-L3-01, mandat explicite de la mission)."
+  }
+}
