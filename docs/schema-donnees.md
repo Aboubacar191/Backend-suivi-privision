@@ -324,7 +324,11 @@ Volume attendu : **élevé**.
 `total_recurrent_mensuel_ht bigint default 0`, `duree_engagement_mois smallint NULL`,
 `devise char(3)`, `remise_globale decimal(5,2) default 0`,
 `statut enum(brouillon, en_validation, valide, emis, accepte, refuse, expire, remplace)`,
-`pdf_path`, `mode_remise enum(email, main_propre) NULL`, `externe bool default false`
+`pdf_path`, `bon_accord_path varchar(255) NULL`, `mode_remise enum(email, main_propre) NULL`, `externe bool default false`
+> `bon_accord_path` : chemin du « bon pour accord » signé renvoyé par le client à
+> l'acceptation (`EF-11.15`). Même patron que `pdf_path` et `logo_path`. Renseigné par
+> `POST /devis/{id}/reponse` quand `reponse = accepte`, **facultatif**. Stocké **hors du
+> webroot**, servi par URL signée à durée limitée (`ET-09`). Décision MOA du 17/09/2026.
 > Numéro attribué à la validation, séquentiel sans trou par filiale et par année (`RG-32`).
 
 ### compteur_devis  `[À MIGRER — validation MOA requise]`

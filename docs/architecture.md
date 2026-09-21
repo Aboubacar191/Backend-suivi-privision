@@ -45,7 +45,7 @@ d'origine : s'il échoue, il est rejoué via la file `default`.
 
 | Événement (`core`) | Charge utile | Écouteur `pilotage` | Effet |
 |---|---|---|---|
-| `PisteQualifiee` | piste_id, filiale_id, date | `OuvrirEntreePipeline` | crée une entrée en attente de barème (`RG-P03`) |
+| `PisteQualifiee` | piste_id, filiale_id, date | `OuvrirEntreePipeline` | **n'insère rien** : rend la piste éligible à l'entrée au pipeline (`RG-P03`). La file d'attente est **dérivée** — les pistes qualifiées sans `entree_pipeline` (`GET /pilotage/pistes/en-attente-entree`). |
 | `ActiviteEnregistree` | activite_id, piste_id, type_id, date | `EvaluerRdvQualifie` | marque le RDV qualifié (`RG-P12`), propose une évaluation |
 | `DevisEmis` | devis_id, piste_id, montant_ht, date | `MajValeurPiste` | remplace le montant estimé (`RG-P11`), ouvre le comptage RDV |
 | `DevisAccepte` | devis_id, piste_id, montant_ht, date | `EnregistrerCaSigne` | probabilité à 100 %, CA signé au mois d'acceptation (`RG-P15`) |
@@ -62,7 +62,7 @@ disponible.
 
 ```php
 interface FournisseurCouvertureDecisionnelle {
-    public function pourPiste(int $pisteId): ?float;  // 0..1, null si indisponible
+    public function pourPiste(int $pisteId): ?string;  // decimal 0..1, null si indisponible
 }
 ```
 
