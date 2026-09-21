@@ -46,6 +46,14 @@ jobs:
       DB_CONNECTION: pgsql
       DB_HOST: 127.0.0.1
       DB_PORT: 5432
+      # DB_DATABASE reste la base "vehicule" du service ci-dessus : porte 1
+      # (migrate --force) verifie que les migrations s'appliquent
+      # proprement dessus. BUG-L3-01 (QA-L3) : les portes 3 et 4, elles, ne
+      # travaillent JAMAIS directement sur cette base -- tests/base-de-test
+      # -isolee.sh active le "parallel testing" natif de Laravel (jeton
+      # TEST_TOKEN unique) qui cree/migre/detruit sa propre base
+      # crm_pilocom_test_test_<jeton> pour chaque invocation, exactement
+      # comme en local.
       DB_DATABASE: crm_pilocom_test
       DB_USERNAME: crm_pilocom
       DB_PASSWORD: ci_ephemere
@@ -62,7 +70,7 @@ jobs:
         with:
           php-version: '8.5'          # doit egaler la pile actee dans registre.json
           extensions: pdo, pdo_pgsql, pgsql, redis
-          coverage: xdebug
+          coverage: pcov              # BUG-L1-09 : driver de couverture, autorisation MOA (pcov < xdebug en poids pour ce seul usage)
 
       # ── PORTE 0 : aucun secret ne part au depot ───────────────────────────
       # Corrige BUG-12 (QA-L0) : l'ancien appel a
@@ -122,5 +130,31 @@ jobs:
       # ── PORTE 3 : suite de tests ───────────────────────────────────────────
       # pestphp/pest est installe (cf. bandeau en tete de fichier) ;
       # "php artisan test" execute la suite Pest.
+      # BUG-L3-01 (QA-L3) : execution via tests/base-de-test-isolee.sh --
+      # jamais directement -- pour que cette porte ne travaille pas sur la
+      # base "vehicule" DB_DATABASE ci-dessus (partagee avec porte 1) mais
+      # sur sa propre base jetable crm_pilocom_test_test_<jeton>.
       - name: Porte 3 — tests
-        run: php artisan test
+        run: bash tests/base-de-test-isolee.sh executer -- php artisan test
+
+      # ── PORTE 4 : couverture de code ───────────────────────────────────────
+      # Corrige BUG-L1-09 (docs/dette-bugs.md) : la porte etait vacante faute de
+      # driver installe ("Code coverage driver not available"), ni xdebug ni
+      # pcov n'etaient charges. Le driver est desormais installe sur le runner
+      # (etape setup-php ci-dessus, coverage: pcov).
+      # Seuil cable, non choisi : seuils_qualite.couverture_globale_plancher du
+      # contrat ARCHI-L1 (60 %), via l'option native --min de Pest. Volontairement
+      # PAS de dependance a ~/.claude/equipe/outils/verifier-seuils.mjs : cet
+      # outil n'est pas verse au depot (meme piege que BUG-12 pour
+      # scanner-secrets.mjs, deja corrige plus haut — MODULE_NOT_FOUND garanti
+      # sur un runner qui ne l'a jamais vu).
+      # seuils_qualite.couverture_couche_metier (85 %, perimetre
+      # app/Modules/*/Services et Policies) N'EST PAS cable ici : il suppose de
+      # restreindre <source><include> dans phpunit.xml, hors perimetre de cette
+      # tache (dev-backend y ecrit en parallele sur cette branche). Premier
+      # releve reel (PCOV, hors CI) : couverture globale 73.5 %, couche metier
+      # 76.7 % — sous les 85 % du contrat. A cabler par le tech-lead une fois
+      # phpunit.xml stabilise.
+      # BUG-L3-01 (QA-L3) : meme raison qu'en porte 3, base jetable dediee.
+      - name: Porte 4 — couverture
+        run: bash tests/base-de-test-isolee.sh executer -- php artisan test --coverage --min=60

@@ -35,7 +35,28 @@
              CLI artisan), .env.testing n'est lu QUE quand APP_ENV=testing
              est deja positionne avant le bootstrap Laravel — les deux
              mecanismes doivent donc converger vers la meme base pour ne pas
-             dependre de l'ordre de chargement. -->
+             dependre de l'ordre de chargement.
+
+             BUG-L3-01 (QA-L3, verifications du 17/09/2026) : cette base
+             UNIQUE "crm_pilocom_test" partagee par toute la suite fait que
+             deux executions simultanees (deux migrate:fresh concurrents) se
+             corrompent mutuellement ("migrations" qui disparait en cours de
+             route, "duplicate table", "unique violation
+             pg_class_relname_nsp_index"). DB_DATABASE ci-dessous reste
+             volontairement "crm_pilocom_test" : ce n'est plus la base sur
+             laquelle les tests s'executent reellement, seulement la
+             connexion "vehicule" par laquelle Postgres exige de passer pour
+             emettre un CREATE/DROP DATABASE. L'entree canonique pour
+             executer la suite est desormais tests/base-de-test-isolee.sh :
+             il active le "parallel testing" natif de Laravel (variables
+             LARAVEL_PARALLEL_TESTING=1 et TEST_TOKEN=<jeton unique>, cf.
+             vendor/laravel/framework/src/Illuminate/Testing/Concerns/
+             TestDatabases.php), qui fait travailler CHAQUE processus sur sa
+             propre base "crm_pilocom_test_test_<jeton>", creee et migree a
+             la volee, jamais partagee. Qui lance "php artisan test" sans ce
+             script retombe sur "crm_pilocom_test" telle quelle : le defaut
+             de secours d'avant BUG-L3-01, toujours isole du developpement,
+             simplement pas isole d'une execution concurrente. -->
         <env name="DB_CONNECTION" value="pgsql"/>
         <env name="DB_DATABASE" value="crm_pilocom_test"/>
         <env name="DB_URL" value=""/>
