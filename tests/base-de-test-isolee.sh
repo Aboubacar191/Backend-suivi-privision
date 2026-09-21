@@ -49,7 +49,10 @@
 #   - une base PEUT rester orpheline si le processus est tue au niveau du
 #     noyau (kill -9), signal qu'aucun script ne peut intercepter -- voir
 #     purger_orphelines() ci-dessous, qui neutralise ce residu au demarrage
-#     suivant (base <base>_test_* inactive et vieille de >20 min).
+#     suivant : PID encode dans le jeton disparu (cas normal, y compris
+#     quelques secondes apres le kill) ou, a defaut, base <base>_test_*
+#     inactive et vieille de >20 min (filet pour un jeton dont le format
+#     n'est pas reconnu).
 #
 # GARDE-FOU : ce script ne detruit/ne purge jamais que des bases dont le nom
 # est "<DB_DATABASE de reference>_test_<quelque chose>". Il ne touche JAMAIS
@@ -148,24 +151,78 @@ detruire() {
     return 1
 }
 
-# Supprime les bases <ref>_test_* laissees par un processus tue au niveau du
-# noyau (kill -9) : inactives (aucune session dans pg_stat_activity) ET
-# vieilles de plus de 20 minutes (marge tres large : aucune suite de ce
-# depot ne dure aussi longtemps). Best-effort : une erreur ici ne doit
-# jamais faire echouer la suite de tests.
+# Extrait le PID encode dans le jeton d'un nom de base (voir generer_jeton :
+# "<contexte>_<pid>_<epoch>_<alea>"). Imprime le PID et rend 0 si le motif
+# est reconnu, rend 1 sinon (jeton tronque -- voir generer_jeton, troncature
+# a 32 caracteres -- ou format inattendu). Sans effet de bord sur STDOUT en
+# cas d'echec.
+processus_pid_de_base() {
+    local nom="$1" jeton
+    jeton="${nom#${PREFIXE}}"
+    if [[ "$jeton" =~ ^(local|ci[0-9]+a[0-9]+)_([0-9]+)_[0-9]{10}_[0-9a-f]+$ ]]; then
+        printf '%s' "${BASH_REMATCH[2]}"
+        return 0
+    fi
+    return 1
+}
+
+# "kill -0" : n'envoie aucun signal, teste seulement l'existence du PID.
+# Verifie empiriquement dans cet environnement (MSYS/Git Bash, meme famille
+# que le runner local) : fiable des lors qu'on laisse au systeme le temps de
+# reclaimer le PID apres un kill -9 (le trap EXIT/INT/TERM/HUP ne s'execute
+# jamais sur KILL -- c'est justement le cas que ceci couvre, jamais l'appel
+# qui suit immediatement le kill dans le MEME script).
+processus_vivant() {
+    kill -0 "$1" 2>/dev/null
+}
+
+# Supprime les bases <ref>_test_* laissees par un processus interrompu.
+# Deux criteres, dans cet ordre :
+#   1) le PID encode dans le jeton n'existe plus (kill -0 en echec) --
+#      detecte des le prochain demarrage du script, y compris quelques
+#      secondes apres un "kill -9" (aucun trap ne s'execute sur ce signal :
+#      c'est le cas vise par BUG-L3-01, preuve 3 -- interruption brutale).
+#   2) a defaut de PID exploitable dans le jeton (jeton CI tronque par la
+#      limite de 32 caracteres de generer_jeton, ou format non reconnu) :
+#      repli sur l'age (> 20 minutes, marge tres large : aucune suite de ce
+#      depot ne dure aussi longtemps) -- le comportement d'origine, conserve
+#      comme filet pour les cas non couverts par (1).
+# Dans les deux cas, marge de securite avant toute suppression : aucune
+# session active sur la base (pg_stat_activity) -- protection contre une
+# reutilisation du PID par un processus sans rapport.
+# Best-effort : une erreur ici ne doit jamais faire echouer la suite de tests.
 purger_orphelines() {
-    local maintenant nom epoch age actives
+    local maintenant nom epoch age actives pid raison
     maintenant="$(date +%s)"
     while IFS= read -r nom; do
         [ -z "$nom" ] && continue
         nom_valide "$nom" || continue
-        epoch="$(printf '%s' "$nom" | grep -oE '_[0-9]{10}_[0-9a-f]+$' | grep -oE '[0-9]{10}' || true)"
-        [ -z "$epoch" ] && continue
-        age=$(( maintenant - epoch ))
-        [ "$age" -lt 1200 ] && continue
+        raison=""
+        if pid="$(processus_pid_de_base "$nom")"; then
+            processus_vivant "$pid" || raison="processus ${pid} disparu"
+        fi
+        if [ -z "$raison" ]; then
+            epoch="$(printf '%s' "$nom" | grep -oE '_[0-9]{10}_[0-9a-f]+$' | grep -oE '[0-9]{10}' || true)"
+            [ -z "$epoch" ] && continue
+            age=$(( maintenant - epoch ))
+            [ "$age" -lt 1200 ] && continue
+            raison="age ${age}s"
+        fi
+        # Meme quand le PID est confirme disparu, on NE dispense PAS de cette
+        # verification : constate empiriquement (preuves BUG-L3-01,
+        # interruption kill -9 sur ce poste MSYS/Git Bash) qu'un "kill -9"
+        # envoye a un script bash peut faire disparaitre l'entree MSYS du
+        # PID (donc "kill -0" le donne pour mort) plusieurs dizaines de
+        # secondes AVANT que le processus natif Windows qu'il a lance
+        # (php.exe) ne soit reellement arrete et ait ferme sa connexion --
+        # pendant cette fenetre le processus continue reellement d'utiliser
+        # la base. pg_stat_activity reste donc la SEULE source de verite sur
+        # l'usage reel ; le critere PID/age ne sert qu'a decider QUAND
+        # regarder (immediatement si PID mort, apres 20 min sinon), jamais a
+        # dispenser de regarder.
         actives="$(psql_vehicule -c "SELECT count(*) FROM pg_stat_activity WHERE datname = '${nom}';" 2>/dev/null || echo 1)"
         if [ "${actives:-1}" = "0" ]; then
-            echo "base-de-test-isolee: purge orpheline ${nom} (age ${age}s, aucune session active)" >&2
+            echo "base-de-test-isolee: purge orpheline ${nom} (${raison}, aucune session active)" >&2
             detruire "$nom"
         fi
     done < <(psql_vehicule -c "SELECT datname FROM pg_database WHERE datname LIKE '${PREFIXE}%';" 2>/dev/null || true)
