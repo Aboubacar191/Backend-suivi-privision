@@ -535,6 +535,97 @@ class PilotageHttpTest extends TestCase
     }
 
     // -----------------------------------------------------------------
+    // EF-P3.6 — derogation motivee de la probabilite de base : responsable
+    // et DG SEULEMENT, meme si le commercial porte la piste ; motif
+    // obligatoire (422 DE FORME, sans code, si absent).
+    // -----------------------------------------------------------------
+
+    public function test_correction_de_base_refuse_le_commercial_meme_porteur_de_la_piste(): void
+    {
+        $auteur = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $bareme = $this->creerBaremeActif($this->filialeA, $auteur);
+        $ligneOffre = $this->creerLigneOffre($this->filialeA);
+        $etape = $bareme->etapes()->orderBy('rang')->first();
+
+        $commercial = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $commercial->assignRole('commercial');
+        $piste = $this->creerPisteEnCours($this->filialeA, $commercial);
+
+        $this->requeteAvec($commercial)->postJson("/api/v1/pilotage/pistes/{$piste->getKey()}/entree", [
+            'ligne_offre_id' => $ligneOffre->getKey(),
+            'etape_bareme_id' => $etape->getKey(),
+            'montant_estime' => 1_000_000,
+        ])->assertStatus(201);
+
+        $reponse = $this->requeteAvec($commercial)->patchJson("/api/v1/pilotage/pistes/{$piste->getKey()}/entree/base", [
+            'probabilite_base' => '0.2000',
+            'motif' => 'Arbitrage commercial exceptionnel',
+        ]);
+
+        $reponse->assertStatus(403);
+    }
+
+    public function test_correction_de_base_sans_motif_rend_422_de_forme_sans_code(): void
+    {
+        $auteur = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $bareme = $this->creerBaremeActif($this->filialeA, $auteur);
+        $ligneOffre = $this->creerLigneOffre($this->filialeA);
+        $etape = $bareme->etapes()->orderBy('rang')->first();
+
+        $commercial = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $commercial->assignRole('commercial');
+        $piste = $this->creerPisteEnCours($this->filialeA, $commercial);
+
+        $this->requeteAvec($commercial)->postJson("/api/v1/pilotage/pistes/{$piste->getKey()}/entree", [
+            'ligne_offre_id' => $ligneOffre->getKey(),
+            'etape_bareme_id' => $etape->getKey(),
+            'montant_estime' => 1_000_000,
+        ])->assertStatus(201);
+
+        $dg = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $dg->assignRole('dg_filiale');
+
+        $reponse = $this->requeteAvec($dg)->patchJson("/api/v1/pilotage/pistes/{$piste->getKey()}/entree/base", [
+            'probabilite_base' => '0.2000',
+        ]);
+
+        $reponse->assertStatus(422);
+        $this->assertArrayNotHasKey('code', $reponse->json());
+    }
+
+    public function test_correction_de_base_par_le_dg_avec_motif_est_acceptee_et_tracee(): void
+    {
+        $auteur = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $bareme = $this->creerBaremeActif($this->filialeA, $auteur);
+        $ligneOffre = $this->creerLigneOffre($this->filialeA);
+        $etape = $bareme->etapes()->orderBy('rang')->first();
+
+        $commercial = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $commercial->assignRole('commercial');
+        $piste = $this->creerPisteEnCours($this->filialeA, $commercial);
+
+        $this->requeteAvec($commercial)->postJson("/api/v1/pilotage/pistes/{$piste->getKey()}/entree", [
+            'ligne_offre_id' => $ligneOffre->getKey(),
+            'etape_bareme_id' => $etape->getKey(),
+            'montant_estime' => 1_000_000,
+        ])->assertStatus(201);
+
+        $dg = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $dg->assignRole('dg_filiale');
+
+        $reponse = $this->requeteAvec($dg)->patchJson("/api/v1/pilotage/pistes/{$piste->getKey()}/entree/base", [
+            'probabilite_base' => '0.2000',
+            'motif' => 'Arbitrage commercial exceptionnel',
+        ]);
+
+        $reponse->assertOk();
+        $reponse->assertJsonPath('probabilite_base', '0.2000');
+        $reponse->assertJsonPath('motif_correction', 'Arbitrage commercial exceptionnel');
+        $reponse->assertJsonPath('corrige_par.id', $dg->getKey());
+        $reponse->assertJsonPath('plafond', '0.9000');
+    }
+
+    // -----------------------------------------------------------------
     // RG-P20/EF-P2.4 — aucune route DELETE dans tout le module.
     // -----------------------------------------------------------------
 
