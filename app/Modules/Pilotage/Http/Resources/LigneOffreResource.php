@@ -22,17 +22,35 @@ class LigneOffreResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
+        /** @var LigneOffre $ligne */
+        $ligne = $this->resource;
+
+        // Modules\Pilotage\Models\LigneOffre (deja livre, jamais reecrit) ne
+        // declare pas de relation 'categoriesSolution' : le controleur
+        // l'attache via setRelation() (Modules\Pilotage\Http\Controllers\
+        // LigneOffreController::chargerCategories). getRelation() est une
+        // methode REELLEMENT declaree par Illuminate\Database\Eloquent\
+        // Model, elle contourne la limitation Larastan sur les proprietes
+        // magiques sans toucher au modele.
+        $categories = [];
+
+        if ($ligne->relationLoaded('categoriesSolution')) {
+            foreach ($ligne->getRelation('categoriesSolution') as $pivot) {
+                if ($pivot->categorieSolution !== null) {
+                    $categories[] = $pivot->categorieSolution;
+                }
+            }
+        }
+
         return [
-            'id' => $this->id,
-            'libelle' => $this->libelle,
-            'description' => $this->description,
-            'ordre' => $this->ordre,
-            'actif' => $this->actif,
-            'categories_solution' => ReferentielResumeResource::collection(
-                $this->categoriesSolution->map(fn ($pivot) => $pivot->categorieSolution)->filter()->values()
-            ),
-            'created_at' => $this->created_at?->toJSON(),
-            'updated_at' => $this->updated_at?->toJSON(),
+            'id' => $ligne->id,
+            'libelle' => $ligne->libelle,
+            'description' => $ligne->description,
+            'ordre' => $ligne->ordre,
+            'actif' => $ligne->actif,
+            'categories_solution' => ReferentielResumeResource::collection($categories),
+            'created_at' => $ligne->created_at?->toJSON(),
+            'updated_at' => $ligne->updated_at?->toJSON(),
         ];
     }
 }

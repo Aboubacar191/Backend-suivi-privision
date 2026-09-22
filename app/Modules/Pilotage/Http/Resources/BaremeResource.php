@@ -28,21 +28,55 @@ class BaremeResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
-        $estGrille = $this->resource instanceof GrilleScoring;
+        $bareme = $this->resource;
 
+        if ($bareme instanceof GrilleScoring) {
+            return $this->pourGrille($bareme);
+        }
+
+        /** @var BaremeEntree $bareme */
+        return $this->pourBaremeEntree($bareme);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function pourBaremeEntree(BaremeEntree $bareme): array
+    {
         return [
-            'id' => $this->id,
-            'type' => $estGrille ? 'scoring' : 'entree',
-            'version' => $this->version,
-            'date_effet' => $this->date_effet?->toDateString(),
-            'statut' => $this->statut,
-            'score_min' => $estGrille ? $this->score_min : null,
-            'auteur' => $this->auteur === null ? null : new UtilisateurResumeResource($this->auteur),
-            'etapes' => $estGrille ? null : EtapeBaremeResource::collection($this->whenLoaded('etapes')),
-            'criteres' => $estGrille ? CritereScoringResource::collection($this->whenLoaded('criteres')) : null,
-            'somme_maxima' => $estGrille ? $this->sommeMaxima() : null,
-            'created_at' => $this->created_at?->toJSON(),
-            'updated_at' => $this->updated_at?->toJSON(),
+            'id' => $bareme->id,
+            'type' => 'entree',
+            'version' => $bareme->version,
+            'date_effet' => $bareme->date_effet?->toDateString(),
+            'statut' => $bareme->statut,
+            'score_min' => null,
+            'auteur' => $bareme->auteur === null ? null : new UtilisateurResumeResource($bareme->auteur),
+            'etapes' => EtapeBaremeResource::collection($bareme->relationLoaded('etapes') ? $bareme->etapes : []),
+            'criteres' => null,
+            'somme_maxima' => null,
+            'created_at' => $bareme->created_at?->toJSON(),
+            'updated_at' => $bareme->updated_at?->toJSON(),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function pourGrille(GrilleScoring $grille): array
+    {
+        return [
+            'id' => $grille->id,
+            'type' => 'scoring',
+            'version' => $grille->version,
+            'date_effet' => $grille->date_effet?->toDateString(),
+            'statut' => $grille->statut,
+            'score_min' => $grille->score_min,
+            'auteur' => $grille->auteur === null ? null : new UtilisateurResumeResource($grille->auteur),
+            'etapes' => null,
+            'criteres' => CritereScoringResource::collection($grille->relationLoaded('criteres') ? $grille->criteres : []),
+            'somme_maxima' => $this->sommeMaxima($grille),
+            'created_at' => $grille->created_at?->toJSON(),
+            'updated_at' => $grille->updated_at?->toJSON(),
         ];
     }
 
@@ -52,15 +86,15 @@ class BaremeResource extends JsonResource
      * l'activation. Aucune arithmetique de probabilite ici (des points
      * entiers 0..100), donc aucune regle ADR-L5-01 ne s'applique.
      */
-    private function sommeMaxima(): ?int
+    private function sommeMaxima(GrilleScoring $grille): ?int
     {
-        if (! $this->resource instanceof GrilleScoring || ! $this->relationLoaded('criteres')) {
+        if (! $grille->relationLoaded('criteres')) {
             return null;
         }
 
         $somme = 0;
 
-        foreach ($this->criteres as $critere) {
+        foreach ($grille->criteres as $critere) {
             if (! $critere->relationLoaded('options') || $critere->options->isEmpty()) {
                 continue;
             }

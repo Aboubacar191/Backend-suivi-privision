@@ -2,16 +2,19 @@
 
 namespace Modules\Pilotage\Http\Controllers;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Modules\Core\Http\Controllers\ControllerAbstrait;
 use Modules\Core\Models\Devis;
 use Modules\Core\Models\HistoriqueStatutPiste;
 use Modules\Core\Models\Piste;
 use Modules\Core\Models\PisteCategorieSolution;
+use Modules\Core\Models\Utilisateur;
 use Modules\Pilotage\Http\Resources\PisteEnAttenteEntreeResource;
 use Modules\Pilotage\Models\EntreePipeline;
 use Modules\Pilotage\Models\LigneOffre;
@@ -40,8 +43,20 @@ class PisteEnAttenteEntreeController extends ControllerAbstrait
             'q' => ['sometimes', 'string', 'max:120'],
         ]);
 
-        $utilisateur = $this->utilisateurCourant($request);
+        $pistes = $this->pistesEnAttente($this->utilisateurCourant($request), $donnees);
+        $lignes = $this->assembler($pistes);
 
+        $this->trierParAnciennete($lignes);
+
+        return $this->reponse($request, $lignes);
+    }
+
+    /**
+     * @param  array<string, mixed>  $donnees
+     * @return EloquentCollection<int, Piste>
+     */
+    private function pistesEnAttente(Utilisateur $utilisateur, array $donnees): EloquentCollection
+    {
         $requete = Piste::visiblesPar($utilisateur)
             ->where('statut', 'en_cours')
             ->where('archive', false)
@@ -60,20 +75,33 @@ class PisteEnAttenteEntreeController extends ControllerAbstrait
             $requete->where('porteur_id', $donnees['commercial_id']);
         }
 
-        if (isset($donnees['q']) && trim($donnees['q']) !== '') {
-            $terme = '%'.$donnees['q'].'%';
-            $requete->where(function ($sous) use ($terme): void {
-                $sous->where('intitule', 'ilike', $terme)
-                    ->orWhereHas('tiers', function ($sousTiers) use ($terme): void {
-                        $sousTiers->where('raison_sociale', 'ilike', $terme);
-                    });
-            });
+        if (isset($donnees['q']) && trim((string) $donnees['q']) !== '') {
+            $this->restreindreParRecherche($requete, (string) $donnees['q']);
         }
 
-        $pistes = $requete->get();
+        return $requete->get();
+    }
 
-        $lignes = $this->assembler($pistes);
+    /**
+     * @param  Builder<Piste>  $requete
+     */
+    private function restreindreParRecherche(Builder $requete, string $q): void
+    {
+        $terme = '%'.$q.'%';
 
+        $requete->where(function ($sous) use ($terme): void {
+            $sous->where('intitule', 'ilike', $terme)
+                ->orWhereHas('tiers', function ($sousTiers) use ($terme): void {
+                    $sousTiers->where('raison_sociale', 'ilike', $terme);
+                });
+        });
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $lignes
+     */
+    private function trierParAnciennete(array &$lignes): void
+    {
         usort($lignes, static function (array $a, array $b): int {
             if ($a['date_qualification'] === null && $b['date_qualification'] === null) {
                 return 0;
@@ -89,7 +117,13 @@ class PisteEnAttenteEntreeController extends ControllerAbstrait
 
             return $a['date_qualification'] <=> $b['date_qualification'];
         });
+    }
 
+    /**
+     * @param  list<array<string, mixed>>  $lignes
+     */
+    private function reponse(Request $request, array $lignes): JsonResponse
+    {
         $parPage = $this->parPage($request);
         $page = max(1, (int) $request->query('page', 1));
         $total = count($lignes);
@@ -108,7 +142,7 @@ class PisteEnAttenteEntreeController extends ControllerAbstrait
      * categorie de solution partagee) et devis actif exploitable.
      *
      * @param  EloquentCollection<int, Piste>  $pistes
-     * @return list<array{piste: Piste, date_qualification: ?string, anciennete_jours: ?int, lignes_offre_proposees: \Illuminate\Support\Collection<int, LigneOffre>, montant_estime_devis: ?int}>
+     * @return list<array{piste: Piste, date_qualification: ?string, anciennete_jours: ?int, lignes_offre_proposees: EloquentCollection<int, LigneOffre>, montant_estime_devis: ?int}>
      */
     private function assembler(EloquentCollection $pistes): array
     {
@@ -118,6 +152,25 @@ class PisteEnAttenteEntreeController extends ControllerAbstrait
             return [];
         }
 
+        [$datesQualification, $categoriesParPiste, $devisActifs] = $this->donneesDeBase($pisteIds);
+        [$lignesOffreParFiliale, $rattachementsCategorie] = $this->referentielLignesOffre($pistes->pluck('filiale_id')->unique()->all());
+
+        $resultat = [];
+        $aujourdhui = now()->startOfDay();
+
+        foreach ($pistes as $piste) {
+            $resultat[] = $this->ligne($piste, $aujourdhui, $datesQualification, $categoriesParPiste, $lignesOffreParFiliale, $rattachementsCategorie, $devisActifs);
+        }
+
+        return $resultat;
+    }
+
+    /**
+     * @param  list<int>  $pisteIds
+     * @return array{0: Collection<int, mixed>, 1: Collection<int, list<int>>, 2: Collection<int, Devis>}
+     */
+    private function donneesDeBase(array $pisteIds): array
+    {
         $datesQualification = HistoriqueStatutPiste::query()
             ->whereIn('piste_id', $pisteIds)
             ->where('nouveau_statut', 'en_cours')
@@ -131,20 +184,6 @@ class PisteEnAttenteEntreeController extends ControllerAbstrait
             ->groupBy('piste_id')
             ->map(fn ($lignes) => $lignes->pluck('categorie_solution_id')->all());
 
-        $filialeIds = $pistes->pluck('filiale_id')->unique()->all();
-
-        $lignesOffreParFiliale = LigneOffre::query()
-            ->whereIn('filiale_id', $filialeIds)
-            ->where('actif', true)
-            ->with('filiale')
-            ->get()
-            ->groupBy('filiale_id');
-
-        $rattachementsCategorie = LigneOffreCategorie::query()
-            ->whereIn('filiale_id', $filialeIds)
-            ->get()
-            ->groupBy('ligne_offre_id');
-
         $devisActifs = Devis::query()
             ->whereIn('piste_id', $pisteIds)
             ->whereIn('statut', ['emis', 'accepte'])
@@ -153,43 +192,69 @@ class PisteEnAttenteEntreeController extends ControllerAbstrait
             ->groupBy('piste_id')
             ->map(fn ($devis) => $devis->first());
 
-        $resultat = [];
-        $aujourdhui = now()->startOfDay();
+        return [$datesQualification, $categoriesParPiste, $devisActifs];
+    }
 
-        foreach ($pistes as $piste) {
-            $dateQualification = $datesQualification->get($piste->getKey());
-            $categoriesVisees = $categoriesParPiste->get($piste->getKey(), []);
+    /**
+     * @param  list<int>  $filialeIds
+     * @return array{0: Collection<int|string, EloquentCollection<int, LigneOffre>>, 1: Collection<int|string, EloquentCollection<int, LigneOffreCategorie>>}
+     */
+    private function referentielLignesOffre(array $filialeIds): array
+    {
+        $lignesOffreParFiliale = LigneOffre::query()
+            ->whereIn('filiale_id', $filialeIds)
+            ->where('actif', true)
+            ->get()
+            ->groupBy('filiale_id');
 
-            $lignesProposees = $lignesOffreParFiliale->get($piste->filiale_id, collect())
-                ->filter(function (LigneOffre $ligne) use ($rattachementsCategorie, $categoriesVisees): bool {
-                    $categoriesLigne = ($rattachementsCategorie->get($ligne->getKey()) ?? collect())
-                        ->pluck('categorie_solution_id')
-                        ->all();
+        $rattachementsCategorie = LigneOffreCategorie::query()
+            ->whereIn('filiale_id', $filialeIds)
+            ->get()
+            ->groupBy('ligne_offre_id');
 
-                    return array_intersect($categoriesLigne, $categoriesVisees) !== [];
-                })
-                ->values();
+        return [$lignesOffreParFiliale, $rattachementsCategorie];
+    }
 
-            $devisActif = $devisActifs->get($piste->getKey());
+    /**
+     * @param  Collection<int, mixed>  $datesQualification
+     * @param  Collection<int, list<int>>  $categoriesParPiste
+     * @param  Collection<int|string, EloquentCollection<int, LigneOffre>>  $lignesOffreParFiliale
+     * @param  Collection<int|string, EloquentCollection<int, LigneOffreCategorie>>  $rattachementsCategorie
+     * @param  Collection<int, Devis>  $devisActifs
+     * @return array{piste: Piste, date_qualification: ?string, anciennete_jours: ?int, lignes_offre_proposees: EloquentCollection<int, LigneOffre>, montant_estime_devis: ?int}
+     */
+    private function ligne(Piste $piste, Carbon $aujourdhui, Collection $datesQualification, Collection $categoriesParPiste, Collection $lignesOffreParFiliale, Collection $rattachementsCategorie, Collection $devisActifs): array
+    {
+        $categoriesVisees = $categoriesParPiste->get($piste->getKey(), []);
 
-            $dateQualificationTexte = null;
-            $ancienneteJours = null;
+        $lignesProposees = $lignesOffreParFiliale->get($piste->filiale_id, new EloquentCollection)
+            ->filter(function (LigneOffre $ligne) use ($rattachementsCategorie, $categoriesVisees): bool {
+                $categoriesLigne = ($rattachementsCategorie->get($ligne->getKey()) ?? new EloquentCollection)
+                    ->pluck('categorie_solution_id')
+                    ->all();
 
-            if ($dateQualification !== null) {
-                $date = Carbon::parse((string) $dateQualification)->startOfDay();
-                $dateQualificationTexte = $date->toDateString();
-                $ancienneteJours = (int) $date->diffInDays($aujourdhui);
-            }
+                return array_intersect($categoriesLigne, $categoriesVisees) !== [];
+            })
+            ->values();
 
-            $resultat[] = [
-                'piste' => $piste,
-                'date_qualification' => $dateQualificationTexte,
-                'anciennete_jours' => $ancienneteJours,
-                'lignes_offre_proposees' => $lignesProposees,
-                'montant_estime_devis' => $devisActif?->total_ht,
-            ];
+        $devisActif = $devisActifs->get($piste->getKey());
+
+        $dateQualification = $datesQualification->get($piste->getKey());
+        $dateQualificationTexte = null;
+        $ancienneteJours = null;
+
+        if ($dateQualification !== null) {
+            $date = Carbon::parse((string) $dateQualification)->startOfDay();
+            $dateQualificationTexte = $date->toDateString();
+            $ancienneteJours = (int) $date->diffInDays($aujourdhui);
         }
 
-        return $resultat;
+        return [
+            'piste' => $piste,
+            'date_qualification' => $dateQualificationTexte,
+            'anciennete_jours' => $ancienneteJours,
+            'lignes_offre_proposees' => $lignesProposees,
+            'montant_estime_devis' => $devisActif?->total_ht,
+        ];
     }
 }

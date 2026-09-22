@@ -25,7 +25,7 @@ trait DetermineScorePerime
     private const DELAI_SCORE_PERIME_JOURS_PAR_DEFAUT = 30;
 
     /**
-     * @param  \Illuminate\Support\Carbon|string|null  $derniereDate
+     * @param  Carbon|string|null  $derniereDate
      */
     protected function scoreEstPerime(mixed $derniereDate, int $delaiJours = self::DELAI_SCORE_PERIME_JOURS_PAR_DEFAUT): bool
     {

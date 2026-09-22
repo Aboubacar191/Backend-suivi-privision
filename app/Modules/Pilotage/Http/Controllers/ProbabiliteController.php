@@ -48,14 +48,28 @@ class ProbabiliteController extends ControllerAbstrait
         $this->authorize('view', $this->probabiliteAccessible($piste));
 
         $entree = EntreePipeline::query()->with(['bareme', 'etapeBareme'])->where('piste_id', $piste->getKey())->first();
+        $derniereEvaluation = $this->derniereEvaluation($piste);
 
-        $derniereEvaluation = Evaluation::query()
+        $detail = $this->composerDetail($piste, $entree, $derniereEvaluation);
+
+        return (new DetailProbabiliteResource($detail))->response();
+    }
+
+    private function derniereEvaluation(Piste $piste): ?Evaluation
+    {
+        return Evaluation::query()
             ->where('piste_id', $piste->getKey())
             ->with(['grille', 'auteur', 'activiteDeclenchante', 'details.critere', 'details.option'])
             ->orderByDesc('date')
             ->orderByDesc('id')
             ->first();
+    }
 
+    /**
+     * @return array<string, mixed>
+     */
+    private function composerDetail(Piste $piste, ?EntreePipeline $entree, ?Evaluation $derniereEvaluation): array
+    {
         $probabilite = $this->calculProbabilite->pourPiste($piste->getKey());
 
         [$source, $progression, $bornageBas, $grilleDegeneree, $scoreMin] = $this->determinerSource($piste, $entree, $derniereEvaluation);
@@ -66,7 +80,7 @@ class ProbabiliteController extends ControllerAbstrait
             ? null
             : HistoriqueProbabilite::caPondere($valeurPiste, $probabilite);
 
-        $detail = [
+        return [
             'piste_id' => $piste->getKey(),
             'statut_piste' => $piste->statut,
             'au_pipeline' => $entree !== null,
@@ -91,8 +105,6 @@ class ProbabiliteController extends ControllerAbstrait
             'score_perime' => $this->scoreEstPerime($derniereEvaluation?->date),
             'delai_score_perime_jours' => $this->delaiScorePerimeJours(),
         ];
-
-        return (new DetailProbabiliteResource($detail))->response();
     }
 
     /**

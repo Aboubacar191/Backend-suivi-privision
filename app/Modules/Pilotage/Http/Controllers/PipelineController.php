@@ -2,11 +2,15 @@
 
 namespace Modules\Pilotage\Http\Controllers;
 
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Modules\Core\Http\Controllers\ControllerAbstrait;
 use Modules\Core\Models\Devis;
 use Modules\Core\Models\Piste;
+use Modules\Core\Models\Utilisateur;
 use Modules\Pilotage\Http\Controllers\Concerns\DetermineScorePerime;
 use Modules\Pilotage\Http\Resources\LignePipelineResource;
 use Modules\Pilotage\Http\Resources\TotauxPipelineResource;
@@ -38,7 +42,22 @@ class PipelineController extends ControllerAbstrait
     {
         $this->authorize('viewAny', EntreePipeline::class);
 
-        $donnees = $request->validate([
+        $donnees = $this->validerFiltres($request);
+        $pistes = $this->pistesFiltrees($this->utilisateurCourant($request), $donnees);
+
+        $lignes = $this->composerLignes($pistes, $donnees);
+
+        $this->trier($lignes, $donnees['tri'] ?? 'date_entree', $donnees['sens'] ?? 'desc');
+
+        return $this->reponse($request, $lignes);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function validerFiltres(Request $request): array
+    {
+        return $request->validate([
             'page' => ['sometimes', 'integer', 'min:1'],
             'par_page' => ['sometimes', 'integer', 'min:1'],
             'ligne_offre_id' => ['sometimes', 'integer', 'min:1'],
@@ -48,9 +67,14 @@ class PipelineController extends ControllerAbstrait
             'tri' => ['sometimes', 'string', 'in:'.implode(',', self::TRIS_VALIDES)],
             'sens' => ['sometimes', 'string', 'in:asc,desc'],
         ]);
+    }
 
-        $utilisateur = $this->utilisateurCourant($request);
-
+    /**
+     * @param  array<string, mixed>  $donnees
+     * @return EloquentCollection<int, Piste>
+     */
+    private function pistesFiltrees(Utilisateur $utilisateur, array $donnees): EloquentCollection
+    {
         $requete = Piste::visiblesPar($utilisateur)
             ->whereExists(function ($sous): void {
                 $sous->selectRaw('1')
@@ -68,15 +92,32 @@ class PipelineController extends ControllerAbstrait
         }
 
         if (isset($donnees['ligne_offre_id'])) {
-            $requete->whereExists(function ($sous) use ($donnees): void {
-                $sous->selectRaw('1')
-                    ->from('pilotage.entree_pipeline')
-                    ->whereColumn('pilotage.entree_pipeline.piste_id', 'core.piste.id')
-                    ->where('pilotage.entree_pipeline.ligne_offre_id', $donnees['ligne_offre_id']);
-            });
+            $this->restreindreParLigneOffre($requete, (int) $donnees['ligne_offre_id']);
         }
 
-        $pistes = $requete->get();
+        return $requete->get();
+    }
+
+    /**
+     * @param  Builder<Piste>  $requete
+     */
+    private function restreindreParLigneOffre(Builder $requete, int $ligneOffreId): void
+    {
+        $requete->whereExists(function ($sous) use ($ligneOffreId): void {
+            $sous->selectRaw('1')
+                ->from('pilotage.entree_pipeline')
+                ->whereColumn('pilotage.entree_pipeline.piste_id', 'core.piste.id')
+                ->where('pilotage.entree_pipeline.ligne_offre_id', $ligneOffreId);
+        });
+    }
+
+    /**
+     * @param  EloquentCollection<int, Piste>  $pistes
+     * @param  array<string, mixed>  $donnees
+     * @return list<array<string, mixed>>
+     */
+    private function composerLignes(EloquentCollection $pistes, array $donnees): array
+    {
         $pisteIds = $pistes->pluck('id')->all();
 
         $entrees = EntreePipeline::query()->whereIn('piste_id', $pisteIds)->with(['ligneOffre', 'etapeBareme'])->get()->keyBy('piste_id');
@@ -99,48 +140,70 @@ class PipelineController extends ControllerAbstrait
         // Pilotage\Services\VuePipeline::composer() — forme GROUPEE, anti
         // N+1 : probabilite/valeur_piste/ca_pondere de TOUTES les pistes en
         // un nombre constant de requetes, quel que soit N (ADR-L5-08).
-        $vue = $this->vuePipeline->composer($pistes);
-        $vueParPiste = collect($vue['lignes'])->keyBy('piste_id');
+        $vueParPiste = collect($this->vuePipeline->composer($pistes)['lignes'])->keyBy('piste_id');
 
         $lignes = [];
 
         foreach ($pistes as $piste) {
-            $entree = $entrees->get($piste->getKey());
+            $ligne = $this->composerLigne($piste, $entrees, $dernieresEvaluations, $devisActifs, $vueParPiste, $donnees);
 
-            if ($entree === null) {
-                continue;
+            if ($ligne !== null) {
+                $lignes[] = $ligne;
             }
-
-            $evaluation = $dernieresEvaluations->get($piste->getKey());
-            $scorePerime = $this->scoreEstPerime($evaluation?->date);
-
-            if (isset($donnees['score_perime']) && $donnees['score_perime'] !== $scorePerime) {
-                continue;
-            }
-
-            $vueLigne = $vueParPiste->get($piste->getKey());
-
-            $lignes[] = [
-                'piste' => $piste,
-                'ligne_offre' => $entree->ligneOffre,
-                'commercial' => $piste->porteur,
-                'date_entree' => $entree->date_entree->toDateString(),
-                'etape' => $entree->etapeBareme,
-                'concurrence_a_entree' => $entree->concurrence_a_entree,
-                'probabilite_base' => $entree->probabilite_base,
-                'plafond' => $entree->plafond,
-                'probabilite' => $vueLigne['probabilite'] ?? null,
-                'score' => $evaluation?->score,
-                'date_dernier_score' => $evaluation?->date?->toJSON(),
-                'score_perime' => $scorePerime,
-                'valeur_piste' => $vueLigne['valeur_piste'] ?? 0,
-                'source_valeur' => $devisActifs->has($piste->getKey()) ? 'devis' : 'montant_estime',
-                'ca_pondere' => $vueLigne['ca_pondere'] ?? 0,
-            ];
         }
 
-        $this->trier($lignes, $donnees['tri'] ?? 'date_entree', $donnees['sens'] ?? 'desc');
+        return $lignes;
+    }
 
+    /**
+     * @param  Collection<int, EntreePipeline>  $entrees
+     * @param  Collection<int, Evaluation>  $dernieresEvaluations
+     * @param  Collection<int, int>  $devisActifs
+     * @param  Collection<int, array{piste_id: int, probabilite: ?string, valeur_piste: int, ca_pondere: int}>  $vueParPiste
+     * @param  array<string, mixed>  $donnees
+     * @return array<string, mixed>|null
+     */
+    private function composerLigne(Piste $piste, Collection $entrees, Collection $dernieresEvaluations, Collection $devisActifs, Collection $vueParPiste, array $donnees): ?array
+    {
+        $entree = $entrees->get($piste->getKey());
+
+        if ($entree === null) {
+            return null;
+        }
+
+        $evaluation = $dernieresEvaluations->get($piste->getKey());
+        $scorePerime = $this->scoreEstPerime($evaluation?->date);
+
+        if (isset($donnees['score_perime']) && $donnees['score_perime'] !== $scorePerime) {
+            return null;
+        }
+
+        $vueLigne = $vueParPiste->get($piste->getKey());
+
+        return [
+            'piste' => $piste,
+            'ligne_offre' => $entree->ligneOffre,
+            'commercial' => $piste->porteur,
+            'date_entree' => $entree->date_entree->toDateString(),
+            'etape' => $entree->etapeBareme,
+            'concurrence_a_entree' => $entree->concurrence_a_entree,
+            'probabilite_base' => $entree->probabilite_base,
+            'plafond' => $entree->plafond,
+            'probabilite' => $vueLigne['probabilite'] ?? null,
+            'score' => $evaluation?->score,
+            'date_dernier_score' => $evaluation?->date?->toJSON(),
+            'score_perime' => $scorePerime,
+            'valeur_piste' => $vueLigne['valeur_piste'] ?? 0,
+            'source_valeur' => $devisActifs->has($piste->getKey()) ? 'devis' : 'montant_estime',
+            'ca_pondere' => $vueLigne['ca_pondere'] ?? 0,
+        ];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $lignes
+     */
+    private function reponse(Request $request, array $lignes): JsonResponse
+    {
         $pipelineBrut = array_sum(array_column($lignes, 'valeur_piste'));
         $pipelinePondere = array_sum(array_column($lignes, 'ca_pondere'));
         $total = count($lignes);
@@ -183,7 +246,7 @@ class PipelineController extends ControllerAbstrait
             default => static fn (array $ligne): mixed => $ligne['date_entree'],
         };
 
-        usort($lignes, function (array $a, array $b) use ($extracteur, $sens): int {
+        usort($lignes, static function (array $a, array $b) use ($extracteur, $sens): int {
             $va = $extracteur($a);
             $vb = $extracteur($b);
 

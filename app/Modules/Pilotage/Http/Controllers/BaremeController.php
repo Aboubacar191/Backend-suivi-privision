@@ -2,6 +2,7 @@
 
 namespace Modules\Pilotage\Http\Controllers;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -58,11 +59,15 @@ class BaremeController extends ControllerAbstrait
         $elements = [];
 
         if ($type === null || $type === 'entree') {
-            $elements = array_merge($elements, $this->filtrer(BaremeEntree::query()->with(['etapes', 'auteur']), $version, $statut)->all());
+            $requeteBareme = BaremeEntree::query()->with(['etapes', 'auteur']);
+            $this->appliquerFiltres($requeteBareme, $version, $statut);
+            $elements = array_merge($elements, $requeteBareme->get()->all());
         }
 
         if ($type === null || $type === 'scoring') {
-            $elements = array_merge($elements, $this->filtrer(GrilleScoring::query()->with(['criteres.options', 'auteur']), $version, $statut)->all());
+            $requeteGrille = GrilleScoring::query()->with(['criteres.options', 'auteur']);
+            $this->appliquerFiltres($requeteGrille, $version, $statut);
+            $elements = array_merge($elements, $requeteGrille->get()->all());
         }
 
         usort($elements, static function (BaremeEntree|GrilleScoring $a, BaremeEntree|GrilleScoring $b): int {
@@ -114,10 +119,9 @@ class BaremeController extends ControllerAbstrait
     }
 
     /**
-     * @param  \Illuminate\Database\Eloquent\Builder<BaremeEntree>|\Illuminate\Database\Eloquent\Builder<GrilleScoring>  $requete
-     * @return \Illuminate\Database\Eloquent\Collection<int, BaremeEntree|GrilleScoring>
+     * @param  Builder<BaremeEntree>|Builder<GrilleScoring>  $requete
      */
-    private function filtrer($requete, ?int $version, ?string $statut)
+    private function appliquerFiltres(Builder $requete, ?int $version, ?string $statut): void
     {
         if ($version !== null) {
             $requete->where('version', $version);
@@ -126,7 +130,5 @@ class BaremeController extends ControllerAbstrait
         if ($statut !== null) {
             $requete->where('statut', $statut);
         }
-
-        return $requete->get();
     }
 }

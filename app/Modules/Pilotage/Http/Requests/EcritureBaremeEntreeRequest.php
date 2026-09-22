@@ -102,7 +102,9 @@ class EcritureBaremeEntreeRequest extends FormRequest
      * partir de 1 » : un trou rendrait « la derniere etape », d'ou est copie
      * le plafond, dependante de l'ordre de lecture.
      *
-     * @param  list<array<string, mixed>>  $etapes
+     * @param  list<mixed>  $etapes  contenu NON garanti par le type PHP : donnees
+     *                               brutes de la requete, is_array() reste un
+     *                               controle reel a l'execution.
      */
     private function verifierRangsConsecutifs(Validator $validator, array $etapes): void
     {
@@ -124,7 +126,9 @@ class EcritureBaremeEntreeRequest extends FormRequest
      * EF-P3.2 — libelle « unique dans le bareme, insensible a la casse et
      * aux espaces de bord ».
      *
-     * @param  list<array<string, mixed>>  $etapes
+     * @param  list<mixed>  $etapes  contenu NON garanti par le type PHP : donnees
+     *                               brutes de la requete, is_array() reste un
+     *                               controle reel a l'execution.
      */
     private function verifierLibellesUniques(Validator $validator, array $etapes): void
     {

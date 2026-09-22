@@ -51,7 +51,7 @@ class EcritureGrilleScoringRequest extends FormRequest
             'criteres.*.options' => ['required', 'array', 'min:2'],
             'criteres.*.options.*.libelle' => [
                 'required', 'string', 'max:120',
-                $this->regleNonVideApresTrim("Le libelle de chaque option est obligatoire."),
+                $this->regleNonVideApresTrim('Le libelle de chaque option est obligatoire.'),
             ],
             'criteres.*.options.*.points' => ['required', 'integer', 'min:0', 'max:100'],
             'criteres.*.options.*.ordre' => ['required', 'integer', 'min:0', 'max:32767'],
@@ -92,7 +92,8 @@ class EcritureGrilleScoringRequest extends FormRequest
      * donnee » : deux criteres 'couverture_decisionnelle' rendraient la
      * proposition ambigue.
      *
-     * @param  list<array<string, mixed>>  $criteres
+     * @param  list<mixed>  $criteres  contenu NON garanti par le type PHP :
+     *                                 donnees brutes de la requete.
      */
     private function verifierSourcePreremplissageUnique(Validator $validator, array $criteres): void
     {
@@ -112,7 +113,8 @@ class EcritureGrilleScoringRequest extends FormRequest
     }
 
     /**
-     * @param  list<array<string, mixed>>  $elements
+     * @param  list<mixed>  $elements  contenu NON garanti par le type PHP :
+     *                                 donnees brutes de la requete.
      */
     private function verifierUnique(Validator $validator, string $champErreur, array $elements, string $cle, string $message): void
     {
@@ -127,7 +129,8 @@ class EcritureGrilleScoringRequest extends FormRequest
     }
 
     /**
-     * @param  list<array<string, mixed>>  $elements
+     * @param  list<mixed>  $elements  contenu NON garanti par le type PHP :
+     *                                 donnees brutes de la requete.
      */
     private function verifierLibellesUniques(Validator $validator, string $champErreur, array $elements, string $message): void
     {

@@ -120,7 +120,7 @@ class EcritureEntreePipelineRequest extends FormRequest
             }
 
             if ($value !== $piste->concurrence) {
-                $fail("La concurrence transmise ne correspond plus a celle de la piste (ARB-L5-04) : rechargez la piste avant de reessayer.");
+                $fail('La concurrence transmise ne correspond plus a celle de la piste (ARB-L5-04) : rechargez la piste avant de reessayer.');
             }
         };
     }

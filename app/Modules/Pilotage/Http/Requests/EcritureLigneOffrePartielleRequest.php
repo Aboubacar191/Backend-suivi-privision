@@ -37,7 +37,7 @@ class EcritureLigneOffrePartielleRequest extends FormRequest
         return [
             'libelle' => [
                 'sometimes', 'string', 'max:120',
-                $this->regleNonVideApresTrim("Le libelle ne peut pas etre vide."),
+                $this->regleNonVideApresTrim('Le libelle ne peut pas etre vide.'),
                 $this->regleLibelleUniqueDansLaFiliale(),
             ],
             'description' => ['sometimes', 'nullable', 'string', 'max:2000'],

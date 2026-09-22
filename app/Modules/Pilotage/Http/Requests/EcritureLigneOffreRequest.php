@@ -37,7 +37,7 @@ class EcritureLigneOffreRequest extends FormRequest
         return [
             'libelle' => [
                 'required', 'string', 'max:120',
-                $this->regleNonVideApresTrim("Le libelle est obligatoire."),
+                $this->regleNonVideApresTrim('Le libelle est obligatoire.'),
                 $this->regleLibelleUniqueDansLaFiliale(),
             ],
             'description' => ['nullable', 'string', 'max:2000'],

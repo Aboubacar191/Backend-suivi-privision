@@ -3,7 +3,6 @@
 namespace Modules\Pilotage\Http\Controllers;
 
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 use Modules\Core\Http\Controllers\ControllerAbstrait;
 use Modules\Core\Models\Piste;
 use Modules\Pilotage\Http\Controllers\Concerns\DeriveValeurPisteEtSource;
