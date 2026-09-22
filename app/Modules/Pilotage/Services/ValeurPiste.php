@@ -68,12 +68,17 @@ final class ValeurPiste
         foreach ($pisteIds as $pisteId) {
             $devisActif = $devisActifsParPiste->get($pisteId);
 
-            $resultat[$pisteId] = $devisActif !== null
-                ? $this->valeurDuDevis($devisActif)
-                // Aucun devis emis ou accepte : montant estime a l'entree au
-                // pipeline. Aucune entree (piste hors pipeline) -> 0, jamais
-                // une soustraction ni piste.budget_alloue (RG-P11).
-                : ($entrees->get($pisteId)?->montant_estime ?? 0);
+            if ($devisActif !== null) {
+                $resultat[$pisteId] = $this->valeurDuDevis($devisActif);
+
+                continue;
+            }
+
+            // Aucun devis emis ou accepte : montant estime a l'entree au
+            // pipeline. Aucune entree (piste hors pipeline) -> 0, jamais une
+            // soustraction ni piste.budget_alloue (RG-P11).
+            $entree = $entrees->get($pisteId);
+            $resultat[$pisteId] = $entree === null ? 0 : $entree->montant_estime;
         }
 
         return $resultat;

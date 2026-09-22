@@ -117,6 +117,12 @@ class CalculProbabiliteTest extends TestCase
         $this->assertNull($this->service->pourPiste($piste->id));
     }
 
+    public function test_un_identifiant_de_piste_inexistant_rend_null(): void
+    {
+        $this->assertNull($this->service->pourPiste(999_999_999));
+        $this->assertSame([999_999_999 => null], $this->service->pourPistes([999_999_999]));
+    }
+
     /**
      * chk_grille_scoring_score_min (ADR-L5-04) refuse EN BASE une grille
      * ACTIVE degeneree (score_min = 100) : impossible de reproduire ce cas
