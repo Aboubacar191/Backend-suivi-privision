@@ -3,6 +3,7 @@
 namespace Modules\Pilotage;
 
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
 use Modules\Core\Events\ActiviteEnregistree;
 use Modules\Core\Events\Contracts\SortieDePiste;
@@ -16,6 +17,18 @@ use Modules\Pilotage\Listeners\MajCritereSpectre;
 use Modules\Pilotage\Listeners\MajValeurPiste;
 use Modules\Pilotage\Listeners\OuvrirEntreePipeline;
 use Modules\Pilotage\Listeners\SortirDuPipeline;
+use Modules\Pilotage\Models\BaremeEntree;
+use Modules\Pilotage\Models\EntreePipeline;
+use Modules\Pilotage\Models\Evaluation;
+use Modules\Pilotage\Models\GrilleScoring;
+use Modules\Pilotage\Models\LigneOffre;
+use Modules\Pilotage\Models\ProbabiliteHistorique;
+use Modules\Pilotage\Policies\BaremeEntreePolicy;
+use Modules\Pilotage\Policies\EntreePipelinePolicy;
+use Modules\Pilotage\Policies\EvaluationPolicy;
+use Modules\Pilotage\Policies\GrilleScoringPolicy;
+use Modules\Pilotage\Policies\LigneOffrePolicy;
+use Modules\Pilotage\Policies\ProbabiliteHistoriquePolicy;
 
 /**
  * Point d'entree du module pilotage (app/Modules/Pilotage) — Pilocom.
@@ -45,6 +58,21 @@ class PilotageServiceProvider extends ServiceProvider
         $this->loadMigrationsFrom(database_path('migrations/pilotage'));
 
         $this->enregistrerEcouteurs();
+
+        $this->enregistrerPolicies();
+    }
+
+    /**
+     * ARCHI-L5 § ADR-L5-07 — les six Policies commerciales de L5.
+     */
+    private function enregistrerPolicies(): void
+    {
+        Gate::policy(LigneOffre::class, LigneOffrePolicy::class);
+        Gate::policy(BaremeEntree::class, BaremeEntreePolicy::class);
+        Gate::policy(GrilleScoring::class, GrilleScoringPolicy::class);
+        Gate::policy(EntreePipeline::class, EntreePipelinePolicy::class);
+        Gate::policy(Evaluation::class, EvaluationPolicy::class);
+        Gate::policy(ProbabiliteHistorique::class, ProbabiliteHistoriquePolicy::class);
     }
 
     /**
