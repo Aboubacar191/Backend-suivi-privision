@@ -18,6 +18,15 @@ use Modules\Core\Http\Controllers\ProfilController;
 use Modules\Core\Http\Controllers\TiersController;
 use Modules\Core\Http\Controllers\TypeActiviteController;
 use Modules\Core\Http\Controllers\UtilisateurController;
+use Modules\Pilotage\Http\Controllers\BaremeController;
+use Modules\Pilotage\Http\Controllers\BaremeEntreeController;
+use Modules\Pilotage\Http\Controllers\EntreePipelineController;
+use Modules\Pilotage\Http\Controllers\EvaluationController;
+use Modules\Pilotage\Http\Controllers\GrilleScoringController;
+use Modules\Pilotage\Http\Controllers\LigneOffreController;
+use Modules\Pilotage\Http\Controllers\PipelineController;
+use Modules\Pilotage\Http\Controllers\PisteEnAttenteEntreeController;
+use Modules\Pilotage\Http\Controllers\ProbabiliteController;
 use Modules\Suivi\Http\Controllers\ActionSuiviController;
 use Modules\Suivi\Http\Controllers\AffectationCompteController;
 use Modules\Suivi\Http\Controllers\ChargePortefeuilleController;
@@ -198,4 +207,47 @@ Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module:suivi', 'contexte
     Route::post('/actions', [ActionSuiviController::class, 'store']);
     Route::patch('/actions/{id}', [ActionSuiviController::class, 'update']);
     Route::post('/actions/{id}/realiser', [ActionSuiviController::class, 'realiser']);
+});
+
+/*
+|--------------------------------------------------------------------------
+| Lot L5 : module pilotage (mission BACKEND-L5c)
+|--------------------------------------------------------------------------
+|
+| .claude/orchestration/contrats/API-L5.json fait foi. Middleware
+| 'module:pilotage' EN PREMIER — avant contexte.filiale et avant toute
+| Policy (module inactif pour la filiale du contexte : 404, JAMAIS 403,
+| memes raisons qu'en L3). AUCUNE route DELETE (RG-P20) : une ligne d'offre
+| se desactive, un bareme/une grille s'archive, une evaluation ni ne se
+| modifie ni ne se supprime.
+|
+| PIEGE DE ROUTAGE (API-L5, explicite dans le contrat) :
+| /pilotage/pistes/en-attente-entree DOIT etre declaree AVANT
+| /pilotage/pistes/{id}/... — declaree apres, « en-attente-entree » serait
+| capturee comme {id}. Ordre respecte ici ; ->whereNumber('id') sur chaque
+| route a parametre est le FILET qui rend cet ordre indifferent.
+*/
+Route::prefix('v1/pilotage')->middleware(['auth:sanctum', 'module:pilotage', 'contexte.filiale'])->group(function (): void {
+    Route::get('/lignes-offre', [LigneOffreController::class, 'index']);
+    Route::post('/lignes-offre', [LigneOffreController::class, 'store']);
+    Route::patch('/lignes-offre/{id}', [LigneOffreController::class, 'update'])->whereNumber('id');
+
+    Route::get('/baremes', [BaremeController::class, 'index']);
+    Route::post('/baremes/entree', [BaremeEntreeController::class, 'store']);
+    Route::post('/baremes/scoring', [GrilleScoringController::class, 'store']);
+    Route::post('/baremes/{id}/activer', [BaremeController::class, 'activer'])->whereNumber('id');
+
+    // PIEGE DE ROUTAGE : avant /pistes/{id}/...
+    Route::get('/pistes/en-attente-entree', [PisteEnAttenteEntreeController::class, 'index']);
+
+    Route::post('/pistes/{id}/entree', [EntreePipelineController::class, 'store'])->whereNumber('id');
+    Route::patch('/pistes/{id}/entree', [EntreePipelineController::class, 'update'])->whereNumber('id');
+    Route::patch('/pistes/{id}/entree/base', [EntreePipelineController::class, 'corrigerBase'])->whereNumber('id');
+
+    Route::get('/pistes/{id}/evaluations', [EvaluationController::class, 'index'])->whereNumber('id');
+    Route::post('/pistes/{id}/evaluations', [EvaluationController::class, 'store'])->whereNumber('id');
+
+    Route::get('/pistes/{id}/probabilite', [ProbabiliteController::class, 'show'])->whereNumber('id');
+
+    Route::get('/pipeline', [PipelineController::class, 'index']);
 });
