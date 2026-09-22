@@ -69,11 +69,11 @@ class EcritureEntreePipelinePartielleRequest extends FormRequest
         return function (string $attribute, mixed $value, Closure $fail): void {
             $piste = $this->pisteCiblee();
 
-            if ($piste === null || ! is_int($value)) {
+            if ($piste === null || ! is_numeric($value)) {
                 return;
             }
 
-            $existe = LigneOffre::query()->where('id', $value)->where('filiale_id', $piste->filiale_id)->exists();
+            $existe = LigneOffre::query()->where('id', (int) $value)->where('filiale_id', $piste->filiale_id)->exists();
 
             if (! $existe) {
                 $fail("La ligne d'offre selectionnee n'existe pas dans cette filiale.");

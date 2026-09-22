@@ -62,11 +62,16 @@ class EcritureEntreePipelineRequest extends FormRequest
         return function (string $attribute, mixed $value, Closure $fail): void {
             $piste = $this->pisteCiblee();
 
-            if ($piste === null || ! is_int($value)) {
+            // is_numeric (pas is_int) : un client peut legitimement envoyer
+            // "5" (chaine) plutot que 5 (nombre JSON) pour un identifiant ;
+            // la regle 'integer' de rules() a deja verifie la forme, cette
+            // fermeture ne doit pas la revalider ni sauter silencieusement
+            // l'existence pour cette seule raison de typage.
+            if ($piste === null || ! is_numeric($value)) {
                 return;
             }
 
-            $existe = LigneOffre::query()->where('id', $value)->where('filiale_id', $piste->filiale_id)->exists();
+            $existe = LigneOffre::query()->where('id', (int) $value)->where('filiale_id', $piste->filiale_id)->exists();
 
             if (! $existe) {
                 $fail("La ligne d'offre selectionnee n'existe pas dans cette filiale.");
@@ -87,7 +92,7 @@ class EcritureEntreePipelineRequest extends FormRequest
         return function (string $attribute, mixed $value, Closure $fail): void {
             $piste = $this->pisteCiblee();
 
-            if ($piste === null || ! is_int($value)) {
+            if ($piste === null || ! is_numeric($value)) {
                 return;
             }
 
@@ -97,7 +102,7 @@ class EcritureEntreePipelineRequest extends FormRequest
                 return;
             }
 
-            $etape = EtapeBareme::query()->find($value);
+            $etape = EtapeBareme::query()->find((int) $value);
 
             if ($etape === null || $etape->filiale_id !== $piste->filiale_id || $etape->bareme_id !== $baremeActif->getKey()) {
                 $fail("L'etape selectionnee n'appartient pas a la version active du bareme d'entree de cette filiale (RG-P04).");

@@ -72,11 +72,11 @@ class EcritureEvaluationRequest extends FormRequest
         return function (string $attribute, mixed $value, Closure $fail): void {
             $pisteId = $this->route('id');
 
-            if ($pisteId === null || ! is_int($value)) {
+            if ($pisteId === null || ! is_numeric($value)) {
                 return;
             }
 
-            $activite = Activite::query()->find($value);
+            $activite = Activite::query()->find((int) $value);
 
             if ($activite === null || (int) $activite->piste_id !== (int) $pisteId) {
                 $fail("L'activite declenchante doit appartenir a cette piste (EF-P4.5).");
