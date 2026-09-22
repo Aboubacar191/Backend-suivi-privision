@@ -231,6 +231,11 @@ class ChargePortefeuilleTest extends TestCase
             {
                 return 3;
             }
+
+            public function dureeComptabilisationMois(int $filialeId): int
+            {
+                return 12;
+            }
         });
 
         $commercial = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);

@@ -89,6 +89,11 @@ class ConversionTiersTest extends TestCase
             {
                 return 15;
             }
+
+            public function dureeComptabilisationMois(int $filialeId): int
+            {
+                return 12;
+            }
         });
 
         $tiers = Tiers::factory()->create(['filiale_id' => $this->filiale->getKey()]);
