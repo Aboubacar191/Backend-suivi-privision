@@ -228,6 +228,22 @@ class Piste extends Model
     }
 
     /**
+     * ARCHI-L5 § ADR-L5-07 — predicat 'commercial' des Policies de pilotage
+     * portant sur un objet « de piste » (entree_pipeline, evaluation,
+     * probabilite_historique) : $objet->piste->estIntervenantActif($u),
+     * derive de core.affectation_piste SANS date_fin, porteur OU
+     * co-commercial, jamais une colonne denormalisee. Union de
+     * porteur_id === $utilisateur->id et estCoCommercial(), EXACTEMENT le
+     * predicat deja recopie six fois dans PistePolicy (view/update/
+     * changerStatut/archiver) : nomme ici pour que pilotage n'ait pas a le
+     * reecrire depuis zero.
+     */
+    public function estIntervenantActif(Utilisateur $utilisateur): bool
+    {
+        return $this->porteur_id === $utilisateur->getKey() || $this->estCoCommercial($utilisateur);
+    }
+
+    /**
      * docs/securite-droits.md § « Derivation de l'equipe d'une piste »
      * (ADR-L0-11, correction du 14/09/2026) — une piste RELEVE D'UNE EQUIPE
      * si au moins un de ses intervenants actifs (porteur OU co-commercial)
