@@ -47,4 +47,14 @@ interface ResolveurParametreFiliale
      * FILIALE, jamais code en dur (docs/schema-donnees.md ligne 157).
      */
     public function delaiCompteNonTravailleJours(int $filialeId): int;
+
+    /**
+     * RG-P13, EF-P5.9 — docs/schema-donnees.md ligne 162, docs/calculs.md
+     * § 2 (ARCHI-L5 § conventions.structure_des_services_de_L5, entree
+     * Pilotage\Services\ValeurPiste). Nombre de mois de recurrent mensuel HT
+     * comptabilises dans la valeur d'une piste tant qu'aucune duree
+     * d'engagement plus precise n'est retenue. LU DANS LE PARAMETRE DE LA
+     * FILIALE, jamais code en dur dans Pilotage.
+     */
+    public function dureeComptabilisationMois(int $filialeId): int;
 }

@@ -31,6 +31,12 @@ final class ParametresFilialeParDefaut implements ResolveurParametreFiliale
      */
     private const DELAI_COMPTE_NON_TRAVAILLE_JOURS_PAR_DEFAUT = 15;
 
+    /**
+     * docs/schema-donnees.md ligne 162 : duree_comptabilisation_mois,
+     * defaut 12 (RG-P13, EF-P5.9).
+     */
+    private const DUREE_COMPTABILISATION_MOIS_PAR_DEFAUT = 12;
+
     public function delaiModificationActiviteHeures(int $filialeId): int
     {
         return self::DELAI_MODIFICATION_ACTIVITE_HEURES_PAR_DEFAUT;
@@ -44,5 +50,10 @@ final class ParametresFilialeParDefaut implements ResolveurParametreFiliale
     public function delaiCompteNonTravailleJours(int $filialeId): int
     {
         return self::DELAI_COMPTE_NON_TRAVAILLE_JOURS_PAR_DEFAUT;
+    }
+
+    public function dureeComptabilisationMois(int $filialeId): int
+    {
+        return self::DUREE_COMPTABILISATION_MOIS_PAR_DEFAUT;
     }
 }
