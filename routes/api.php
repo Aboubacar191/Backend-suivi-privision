@@ -36,6 +36,7 @@ use Modules\Suivi\Http\Controllers\DemandeAttributionController;
 use Modules\Suivi\Http\Controllers\LigneDevisController;
 use Modules\Suivi\Http\Controllers\SpectrePisteController;
 use Modules\Suivi\Http\Controllers\SpectreTiersController;
+use Modules\Suivi\Http\Controllers\ValidationDevisController;
 use Modules\Suivi\Http\Controllers\VersionDevisController;
 
 /*
@@ -232,6 +233,18 @@ Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module:suivi', 'contexte
     Route::get('/devis/{id}/lignes', [LigneDevisController::class, 'index'])->whereNumber('id');
     Route::put('/devis/{id}/lignes', [LigneDevisController::class, 'remplacer'])->whereNumber('id');
     Route::post('/devis/{id}/version', [VersionDevisController::class, 'store'])->whereNumber('id');
+
+    // Lot L4c (mission BACKEND-L4c) — circuit de validation. API-L4 fait
+    // foi. RG-31 (declenchement et separation des taches), RG-32
+    // (numerotation A LA VALIDATION, jamais au brouillon, aucun numero
+    // consomme par un rejet), RG-33 (un devis fige n'entre plus dans le
+    // circuit). GET /validations-devis est un chemin AJOUTE par amendement
+    // (ARB-L4-07, tracabilite en attente d'inscription dans API-L4) : LA
+    // MEME table de roles que la decision, branche pour branche
+    // (ValidationDevisPolicy::viewAny === ::valider).
+    Route::get('/validations-devis', [ValidationDevisController::class, 'index']);
+    Route::post('/devis/{id}/soumettre', [ValidationDevisController::class, 'soumettre'])->whereNumber('id');
+    Route::post('/devis/{id}/validation', [ValidationDevisController::class, 'decider'])->whereNumber('id');
 });
 
 /*
