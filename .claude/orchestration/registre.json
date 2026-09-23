@@ -406,6 +406,17 @@
       ],
       "notifies": [],
       "action": "S4a tourne encore et SendMessage est indisponible. Aucun dispatch correctif tant qu il ecrit, sous peine d une troisieme collision. Correction des son retour."
+    },
+    {
+      "id": "PROP-L4-01",
+      "date": "2026-09-23",
+      "auteur": "chef-de-projet",
+      "nature": "Erreur d'orchestration, la mienne.",
+      "constat": "J'ai fait ecrire un test nomme test_la_garde_mord_sur_l_insert_hors_liste_de_version_devis pour prouver que le garde CTRL-L4-B n'etait pas vide, puis j'ai FIGE ce fichier dans la mission suivante. Or ce test adossait la preuve d'un garde PERMANENT a un bug TEMPORAIRE : des le defaut corrige, son hypothese devenait definitivement fausse et il virait au rouge. Ce n'etait pas un garde-fou, c'etait un echafaudage.",
+      "ce_qui_l_a_revele": "dev-backend s'est ARRETE devant la contradiction entre « ne touche pas a ce fichier » et « rends la suite verte », et l'a rapportee au lieu de modifier un fichier interdit ou d'ajuster une assertion. C'est le comportement que les briefs exigent, et il a fonctionne.",
+      "lecon": "Un test de garde-fou doit exercer une violation DELIBEREE ET PERENNE, produite par le test lui-meme. L'adosser a un defaut de production qu'on a justement vocation a faire disparaitre programme sa propre mort. A verifier desormais sur tout test d'architecture : « ce test survit-il a la correction de ce qu'il constate ? »",
+      "cout": "Une mission QA supplementaire. Aucun code de production en cause.",
+      "dette_induite": "BUG-L4-13 — le gel de VersionDevisTest a pousse un graphe d'objets construit a la main dans le constructeur de VersionDevis."
     }
   ],
   "conflits_arbitres": [

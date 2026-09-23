@@ -580,7 +580,7 @@
         "Couche HTTP L4 : FormRequests, Controllers, Resources, routes",
         "Generation PDF (dompdf)"
       ],
-      "bloquant_courant": "L4b-CORRECTIF sous-mission 2 : deplacer l'unique ecriture vers Core\\Services\\ServiceDevis::creerVersion().",
+      "bloquant_courant": null,
       "decoupage_couche_http": {
         "_motif": "API-L4 publie 11 operations et 29 schemas. Une mission unique depasserait la limite de session : quatre interruptions d'agent ont deja ete resorbees dans ce projet par le decoupage, jamais par la relance a l'identique. Le decoupage suit les FRONTIERES METIER, pas un quota de fichiers, pour qu'aucune mission n'ait besoin du travail en cours d'une autre. Les quatre sont SEQUENTIELLES et non paralleles, pour deux raisons mesurees : elles editent toutes routes/api.php, et deux suites de tests lancees en parallele sur ce poste entrent en contention CPU sans qu'aucune n'aboutisse.",
         "L4a": {
@@ -602,7 +602,7 @@
           "effet_de_bord": "A revele deux erreurs DU CONTRAT, corrigees a la source (API-L4 porte a 1.2.0) : categorie_solution_id type nullable alors que la colonne est NOT NULL, et le nom de la contrainte d'unicite inverse."
         },
         "L4b_http": {
-          "statut": "LIVRE",
+          "statut": "VALIDE",
           "depend_de": [
             "L4a"
           ],
@@ -624,7 +624,7 @@
           "_pourquoi_LIVRE_et_non_VALIDE": "Un noeud ne passe VALIDE que si le contrat est conforme ET les criteres satisfaits. Ici le contrat se contredit : la conformite n'est pas etablissable tant que le tech-lead n'a pas tranche."
         },
         "L4c": {
-          "statut": "EN_ATTENTE",
+          "statut": "PRET",
           "depend_de": [
             "L4b_http"
           ],
@@ -666,7 +666,7 @@
           ]
         },
         "L4b_correctif": {
-          "statut": "EN_COURS",
+          "statut": "VALIDE",
           "iteration": 1,
           "titre": "Execution de ARCHI-L4-ADDENDUM : deplacer l'unique ecriture sur core.devis",
           "interruption_1": {
@@ -678,7 +678,7 @@
           },
           "sous_missions": {
             "1_controle_rouge": {
-              "statut": "LIVRE",
+              "statut": "VALIDE",
               "contenu": "Ecrire CTRL-L4-B et le VOIR ECHOUER sur VersionDevis.php:39-57. Plus le pint de CircuitValidationDevis (BUG-L4-09).",
               "_pourquoi_seul": "L'addendum impose que le controle soit ecrit AVANT la correction et vu rouge. Cette contrainte fait une frontiere de mission naturelle : la sous-mission 2 ne peut pas commencer avant que 1 ait rendu son rouge, donc les separer ne coute aucun parallelisme.",
               "iteration": 1,
@@ -700,10 +700,17 @@
               "non_commite_et_pourquoi": "Les fichiers restent sur disque, NON COMMITES. Un commit portant ces 4 rouges ferait tomber un futur git bisect sur un etat rouge qui n'a jamais reellement existe dans l'histoire du projet. Controle et correction seront commites ENSEMBLE, en vert, une fois la sous-mission 2 rendue."
             },
             "2_deplacement": {
-              "statut": "PRET",
+              "statut": "VALIDE",
               "depend_de": "1_controle_rouge",
               "contenu": "Deplacer l'unique Devis::query()->create() vers Core\\Services\\ServiceDevis::creerVersion(). CTRL-L4-A doit rendre EXACTEMENT 1 ligne. VersionDevisHttpTest et VersionDevisTest verts SANS modification."
             }
+          },
+          "resultat": {
+            "CTRL_L4_A": "1 ligne exactement — ServiceDevis.php:180.",
+            "requetes_sql": "4 avant, 4 apres. Mesure, pas postulat.",
+            "comportement_constant": "VersionDevisHttpTest et VersionDevisTest verts SANS aucune modification.",
+            "garde_eprouve_dans_les_deux_sens": "Neutralise -> rouge avec message nommant la cause ; restaure -> vert. TestCase.php restaure par copie de sauvegarde et NON par git checkout : le fichier n'etant pas commite, un checkout aurait detruit la garde. Empreinte SHA-256 identique avant/apres.",
+            "preuve_rendue_perenne": "La violation est desormais DELIBEREE — Modules\\Suivi\\SondesDeTest\\EcrivainDeliberementHorsListe, declaree dans le fichier de test donc hors de app/ et sans effet sur CTRL-L4-A. Elle ne depend plus d'un defaut de production qu'on avait vocation a faire disparaitre."
           }
         }
       }
@@ -755,9 +762,10 @@
   "chemin_critique_lots": "L4 (HTTP + PDF) -> L6 -> L7 -> L8 ; L5 parallelisable, suivi et pilotage ne se parlent pas",
   "tests_reference": {
     "date": "2026-09-23",
-    "total": 703,
-    "verts": 703,
-    "portes": "Pint : 1 echec sur tout app/ (BUG-L4-09, ma faute). PHPStan --memory-limit=256M passed, 0 erreur.",
+    "total": 707,
+    "verts": 707,
+    "assertions": 2171,
+    "portes": "Pint app/ tests/ passed · PHPStan --memory-limit=256M passed, 0 erreur",
     "avertissement": "Toute mesure passe par tests/base-de-test-isolee.sh. Jamais deux suites en parallele sur ce poste."
   },
   "questions_MOA_ouvertes": [
