@@ -1,0 +1,1569 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "CRM Groupe + Pilocom — API module pilotage, lot L5 (lignes d'offre, baremes, entree au pipeline, evaluations, probabilites)",
+    "version": "1.0.0",
+    "description": "Contrat de la COUCHE HTTP du lot L5, module pilotage. Il complete API-L1, API-L2 et API-L3 (geles) et ne les remplace pas : conventions, enveloppes d'erreur, pagination et en-tete de contexte y sont identiques. Ce qui ne figure pas ici ne s'implemente pas ; ce qui y figure s'implemente SANS NEGOCIATION entre dev-backend et dev-frontend (ARCHI-L5 standards._prolonge).\n\nAUTORITES, dans cet ordre. (1) ARCHI-L5.json, CONFORME, 8 ADR, 18 entites auditees — notamment ADR-L5-01 (representation des probabilites), ADR-L5-02 (gel RG-P04 par trigger), ADR-L5-03 (versionnement), ADR-L5-04 (RG-P06), ADR-L5-06 (couverture decisionnelle et regle du null), ADR-L5-08 (probabilite non stockee). (2) docs/api.md section Pilotage lignes 110-129 : AUCUN chemin de ce contrat n'en est absent. (3) ARCHI-L1 et ARCHI-L1-ADDENDUM pour l'autorisation, le Global Scope et l'en-tete de filiale. (4) API-L3 comme modele de forme.\n\nPERIMETRE. L5 couvre : lignes d'offre, baremes d'entree, grilles de scoring, entree au pipeline, evaluations, probabilite, vue pipeline. HORS PERIMETRE, LOT L6, absents a dessein : /pilotage/hypotheses*, /pilotage/cascade*, /pilotage/suivi-periode, /pilotage/previsions/groupe (docs/api.md lignes 131-144).\n\nTROIS INVARIANTS QUI DOMINENT CE CONTRAT.\n\n1. MODULE INACTIF = 404, JAMAIS 403. Le middleware module:pilotage rend 404 quand le module n'est pas actif pour la filiale du contexte. Un 403 ferait de la reponse un ORACLE DE LICENCE : il distinguerait « pilotage n'est pas installe » de « pilotage existe mais ne vous est pas vendu ». Il n'existe AUCUN code metier 'module_inactif' et il ne doit pas en etre cree (ARCHI-L5 conventions.gestion_erreurs).\n\n2. UNE PROBABILITE EST UNE CHAINE DECIMALE A QUATRE DECIMALES, JAMAIS UN NOMBRE JSON. '0.5797', motif ^[01]\\.[0-9]{4}$. ADR-L5-01 : int en dix-milliemes AU CALCUL, chaine a 4 decimales AU TRANSPORT, decimal(5,4) AU STOCKAGE. Un number JSON rendrait 0.71 puis 0.7100000000000001 selon les implementations, et un seuil RG-P06 (0.2500 / 0.5000 / 0.7500) compare a un flottant bascule du mauvais cote au quatrieme chiffre. LES MONTANTS SONT DES ENTIERS FCFA (CLAUDE.md regle 6). Tout number a virgule publie par un developpeur sur une probabilite ou un montant est un rejet de revue.\n\n3. NULL DIT « JE NE SAIS PAS », JAMAIS « ZERO ». Il vaut pour la couverture decisionnelle recue de suivi par Core\\Contracts\\FournisseurCouvertureDecisionnelle (ADR-L5-06 : suivi absent, module suivi inactif, ou spectre de denominateur nul — trois causes, un seul null), pour la probabilite d'une piste pas encore entree au pipeline (docs/calculs.md ligne 16), pour le score d'une piste jamais evaluee, et pour la couverture d'objectif de la vue pipeline qui depend des hypotheses du lot L6. Dans tous ces cas le client affiche « non calculable » ou impose une saisie, jamais « 0 % ». Confondre les deux est un motif de rejet.\n\nAUTRES REGLES OPPOSABLES.\n- AUCUNE ROUTE DELETE DANS TOUT CE CONTRAT. RG-P20 : aucune evaluation n'est supprimable ; EF-P2.4 : une ligne d'offre se desactive ; ADR-L5-03 : une version de bareme s'archive. L'absence de tout chemin de suppression EST le filet (ARCHI-L5 standards.suppression_physique).\n- AUCUNE ROUTE PATCH SUR UNE EVALUATION. Une evaluation erronee se corrige par une NOUVELLE evaluation, qui devient la derniere.\n- par_page : defaut 25, MAXIMUM 100, une valeur superieure est RAMENEE a 100 et JAMAIS rejetee.\n- DEUX FAMILLES DE 422, jamais melangees (ARCHI-L5 standards.regle_du_code_d_erreur) : un refus de FormRequest est un 422 DE FORME, SANS champ 'code' ; un refus de service est un 422 ou un 409 metier AVEC 'code'. Un code dont on ne peut nommer ni le fichier ni la ligne qui le produit n'entre pas dans ce contrat.\n- ISOLATION : aucun CHEMIN, aucun NOM DE CHAMP, aucun NOM DE SCHEMA et aucun EXEMPLE de ce contrat ne nomme le module suivi ; il n'est nomme que dans des descriptions, et toujours pour rappeler l'interdit. La couverture decisionnelle entre par un contrat de core — l'INTERFACE, jamais une implementation — et ressort sous forme de PROPOSITION confirmable. Un client de cette API ne peut pas deduire de ses reponses si l'autre module est installe.\n- PIEGE DE ROUTAGE A NE PAS DECOUVRIR EN RECETTE : /pilotage/pistes/en-attente-entree doit etre declaree AVANT /pilotage/pistes/{id}/... dans le fichier de routes. Declaree apres, « en-attente-entree » est capture comme {id}, et la requete part chercher une piste dont l'identifiant n'est pas un entier — 404 inexplicable, ou 500 selon la contrainte de parametre. Le filet : une contrainte ->whereNumber('id') sur les routes a parametre, qui rend l'ordre indifferent.\n\nARBITRAGES DE L'ARCHITECTE inscrits dans x-arbitrages : ils tranchent des points ou docs/api.md est incomplet ou ambigu. AMBIGUITES MOA NON TRANCHEES inscrites dans x-ambiguites-moa : elles se signalent, elles ne se devinent pas."
+  },
+  "servers": [
+    { "url": "/api/v1", "description": "Base unique. Aucune autre base n'est publiee." }
+  ],
+  "security": [
+    { "bearerAuth": [] }
+  ],
+  "tags": [
+    { "name": "Lignes d'offre", "description": "EF-P2.1 a EF-P2.4, RG-P02 — referentiel de filiale, axe d'analyse de tout Pilocom. Desactivation, jamais suppression." },
+    { "name": "Baremes", "description": "EF-P3.1 a EF-P3.3, EF-P4.1 a EF-P4.3, RG-P02, RG-P06, ADR-L5-03, ADR-L5-04 — baremes d'entree et grilles de scoring, versionnes, immuables des l'activation." },
+    { "name": "Entree au pipeline", "description": "RG-P03, RG-P04, RG-P05, EF-P3.4, EF-P3.6, ADR-L5-02 — entree unique par piste, base et plafond figes, correction motivee par exception." },
+    { "name": "Evaluations", "description": "EF-P4.4 a EF-P4.9, RG-P06, RG-P07, RG-P20, ADR-L5-06 — scoring d'une piste contre une version de grille, jamais modifiable ni supprimable." },
+    { "name": "Pipeline", "description": "EF-P5.3 a EF-P5.8, RG-P08, RG-P09, RG-P11, RG-P13, ADR-L5-08 — probabilite ajustee, valeur de piste, CA pondere, vue et totaux." }
+  ],
+  "paths": {
+    "/pilotage/lignes-offre": {
+      "parameters": [
+        { "$ref": "#/components/parameters/FilialeContextePilotage" }
+      ],
+      "get": {
+        "tags": ["Lignes d'offre"],
+        "operationId": "listerLignesOffre",
+        "summary": "Lister les lignes d'offre de la filiale (EF-P2.1)",
+        "description": "docs/api.md ligne 110. Referentiel de filiale : l'axe d'analyse de tout Pilocom — pipeline, cascade, prevision.\n\nLISTE NON PAGINEE, ET C'EST UNE DECISION ECRITE. ARCHI-L5 standards.pagination._non_paginees_et_pourquoi : les referentiels de parametrage — lignes d'offre, etapes d'un bareme, criteres et options d'une grille — sont rendus ENTIERS. Ce sont des ensembles bornes par nature (quelques lignes par filiale), la borne est posee cote serveur A L'ECRITURE et non a la lecture. Ni 'page' ni 'par_page' ne sont acceptes ici : un client qui les envoie recoit un 422 DE FORME (regle prohibited), il ne les voit pas silencieusement ignores. VOIR x-arbitrages ARB-L5-02 : docs/api.md ligne 4 pose « toute liste est paginee » ; la derogation est motivee et ecrite, elle n'est pas subie.\n\nNATURE DE CLOISONNEMENT : COMMERCIALE, y compris pour ce referentiel (ARCHI-L5 conventions.nature_de_cloisonnement_des_onze_tables_de_L5). La matrice du CDC Pilocom § 9 porte un TIRET pour admin_groupe sur les lignes d'offre : un bareme est une regle commerciale, pas une donnee d'administration. Consequence VOULUE : un compte admin_groupe SEUL obtient l'ensemble vide — zero ligne, 200, pas 403.",
+        "security": [ { "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale", "dirigeant_groupe"] } ],
+        "parameters": [
+          {
+            "name": "actif",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "boolean" },
+            "description": "Filtre sur l'etat. Absent : les lignes actives ET inactives sont rendues — une ligne desactivee reste lisible, sans quoi les entrees au pipeline qui la referencent deviendraient illisibles (EF-P2.4)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ensemble complet des lignes d'offre visibles, triees par 'ordre' puis par 'libelle'.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EnsembleLigneOffre" } } }
+          },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "422": { "$ref": "#/components/responses/Err422" }
+        }
+      },
+      "post": {
+        "tags": ["Lignes d'offre"],
+        "operationId": "creerLigneOffre",
+        "summary": "Creer une ligne d'offre (EF-P2.1)",
+        "description": "docs/api.md ligne 110. Referentiel de PARAMETRAGE COMMERCIAL : l'ecriture est reservee au responsable commercial et au DG de filiale.\n\nPOURQUOI PAS admin_groupe, ALORS QUE C'EST UN REFERENTIEL. Parce que la matrice du CDC Pilocom § 9 porte un TIRET pour admin_groupe sur les lignes d'offre, les baremes et les grilles, alors qu'il a C L M sur le parametrage de filiale de core. Un bareme est une REGLE COMMERCIALE, pas une donnee d'administration. Ce n'est pas une evidence, et c'est pour cela que c'est ecrit (ARCHI-L5 conventions.nature_de_cloisonnement_des_onze_tables_de_L5).\n\nPOURQUOI PAS dirigeant_groupe. ARCHI-L1-ADDENDUM, gele : aucune branche 'dirigeant_groupe' sur une methode d'ECRITURE (RG-P01, RG-06). Son absence refuse par default => false, ce qui preserve la MONOTONIE DE L'OCTROI — ajouter un role a un compte ne lui retire jamais un acces.\n\nfiliale_id est derive du contexte, jamais recu.",
+        "security": [ { "bearerAuth": ["responsable_commercial", "dg_filiale"] } ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureLigneOffre" } } }
+        },
+        "responses": {
+          "201": {
+            "description": "Ligne d'offre creee.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LigneOffre" } } }
+          },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": {
+            "description": "LigneOffrePolicy::create — responsable_commercial, dg_filiale. commercial : false (matrice CDC Pilocom § 9, lecture seule sur le parametrage). admin_groupe : false. dirigeant_groupe : false (aucune branche d'ecriture).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+          },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "422": {
+            "description": "422 DE FORME UNIQUEMENT, SANS champ 'code' : libelle absent, vide apres btrim, superieur a 120 caracteres, ou deja pris dans la filiale (insensible a la casse et aux espaces de bord) ; ordre hors smallint ; categories_solution_ids contenant un identifiant inexistant, hors filiale, ou duplique. Aucun code metier n'est publie sur cette operation : il n'existe aucun service qui refuse une creation de ligne d'offre pour cause d'etat.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } }
+          }
+        }
+      }
+    },
+    "/pilotage/lignes-offre/{id}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/IdChemin" },
+        { "$ref": "#/components/parameters/FilialeContextePilotage" }
+      ],
+      "patch": {
+        "tags": ["Lignes d'offre"],
+        "operationId": "modifierLigneOffre",
+        "summary": "Modifier ou desactiver une ligne d'offre (EF-P2.1, EF-P2.4)",
+        "description": "docs/api.md ligne 110 (« GET /pilotage/lignes-offre | POST | PATCH »), forme identique a celle des referentiels de core en API-L1 et des actions en API-L3.\n\nIL N'Y A PAS DE ROUTE DELETE, ET IL N'Y EN AURA PAS. EF-P2.4 : une ligne d'offre referencee par une entree au pipeline ou par une hypothese de L6 ne se supprime pas. La sortie est actif = false. AUCUNE cle etrangere pointant vers cette table n'est ON DELETE CASCADE ni SET NULL (ARCHI-L5 modele_donnees, pilotage.ligne_offre). La seule protection qui tienne dans le temps est l'absence de chemin, pas un garde-fou applicatif qu'un developpeur presse contournera.\n\nUne ligne d'offre desactivee ne peut plus etre CHOISIE a l'entree au pipeline (422 code ligne_offre_inactive) mais reste affichee sur les entrees qui la portent deja : les rendre illisibles serait reecrire l'historique.",
+        "security": [ { "bearerAuth": ["responsable_commercial", "dg_filiale"] } ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureLigneOffrePartielle" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Ligne d'offre modifiee.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LigneOffre" } } }
+          },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": {
+            "description": "LigneOffrePolicy::update — responsable_commercial, dg_filiale. commercial, dirigeant_groupe, admin_groupe : false.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+          },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "422": {
+            "description": "422 DE FORME UNIQUEMENT, SANS 'code' : corps vide (minProperties 1) ; champ prohibited (id, filiale_id, created_by, created_at) ; libelle vide ou en collision avec une autre ligne de la filiale ; categorie de solution inexistante, hors filiale ou dupliquee.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } }
+          }
+        }
+      }
+    },
+    "/pilotage/baremes": {
+      "parameters": [
+        { "$ref": "#/components/parameters/FilialeContextePilotage" }
+      ],
+      "get": {
+        "tags": ["Baremes"],
+        "operationId": "listerBaremes",
+        "summary": "Lister les versions de bareme d'entree et de grille de scoring (EF-P3.1, EF-P3.3, EF-P4.1, EF-P4.3)",
+        "description": "docs/api.md ligne 112. Rend les VERSIONS des deux familles, chacune portant son champ 'type'. Sans filtre 'type', les deux familles sont melangees dans 'data' : c'est voulu, et c'est pourquoi 'type' est un champ obligatoire du DTO — les bigserial des deux tables se chevauchent, un identifiant seul ne designe rien ici (ARB-L5-03).\n\nPAGINEE, contrairement aux lignes d'offre. Une version est creee a chaque revision du bareme ou de la grille : l'ensemble croit avec le temps sans borne connue, alors que le catalogue de lignes d'offre est borne par nature. par_page : defaut 25, PLAFONNE A 100, une valeur superieure est RAMENEE et non rejetee.\n\nLE CONTENU EST RENDU ENTIER DANS CHAQUE ELEMENT : etapes pour un bareme d'entree, criteres et options pour une grille. Ces ensembles-la ne sont jamais pagines (ARCHI-L5 standards.pagination._non_paginees_et_pourquoi). Sur une liste non filtree cela peut etre volumineux : le filtre 'type' et le filtre 'statut' sont la pour cela, et le client qui affiche une liste de versions passe statut=actif ou pagine court.\n\n'total' est compte APRES le Global Scope commercial et le scope de visibilite, jamais sur la table (CA-19bis). Un compte admin_groupe SEUL lit un total de 0 : c'est la consequence VOULUE du cloisonnement commercial des tables de parametrage de pilotage, pas un defaut.",
+        "security": [ { "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale", "dirigeant_groupe"] } ],
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/ParPage" },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["entree", "scoring"] },
+            "description": "docs/api.md ligne 112. Filtre de FAMILLE. Absent : les deux familles sont rendues. Valeur hors enum : 422 DE FORME, sans code."
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "minimum": 1 },
+            "description": "docs/api.md ligne 112. Filtre sur le numero de version. Combinable avec 'type'. Sans 'type', une meme valeur de version peut ramener une version de chaque famille : c'est correct, elles sont distinctes."
+          },
+          {
+            "name": "statut",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["brouillon", "actif", "archive"] },
+            "description": "Filtre commun de docs/api.md ligne 40. statut=actif rend AU PLUS une version par famille : c'est l'index unique partiel qui le garantit, pas le tri."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Versions visibles, triees par type puis par version DECROISSANTE : la version en vigueur et les plus recentes d'abord.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PageBareme" } } }
+          },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "422": {
+            "description": "422 DE FORME, sans code : type hors enum, statut hors enum, version non entiere, page ou par_page non entier ou inferieur a 1. Rappel : par_page = 500 n'est PAS un 422 — la valeur est ramenee a 100 et 'meta.par_page' rend 100.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } }
+          }
+        }
+      }
+    },
+    "/pilotage/baremes/entree": {
+      "parameters": [
+        { "$ref": "#/components/parameters/FilialeContextePilotage" }
+      ],
+      "post": {
+        "tags": ["Baremes"],
+        "operationId": "creerBaremeEntree",
+        "summary": "Creer une version de bareme d'entree (EF-P3.1, EF-P3.2, EF-P3.3)",
+        "description": "docs/api.md ligne 113. Cree une version EN BROUILLON avec toutes ses etapes, dans UNE transaction. Ne met rien en vigueur : l'activation est un acte distinct et explicite.\n\nEF-P3.2, LES TROIS REGLES DU BAREME, ET OU CHACUNE EST REFUSEE.\n1. BORNES — chaque probabilite dans [0.0100 ; 0.9900]. Contrainte de LIGNE : regle de FormRequest, donc 422 DE FORME, SANS code, plus un CHECK en base comme filet.\n2. sans_concurrence >= avec_concurrence sur CHAQUE etape. Contrainte de LIGNE en base (CHECK) mais refus RENDU PAR LE SERVICE avec le code 'bareme_incoherent' (422), parce qu'ARCHI-L5 conventions.gestion_erreurs rattache explicitement ce cas a ce code : le message nomme l'etape fautive, ce qu'une erreur de champ ne saurait faire lisiblement sur un tableau.\n3. CROISSANCE PAR RANG — la probabilite de rang n+1 est strictement superieure a celle de rang n, DANS LES DEUX COLONNES. Contrainte MULTI-LIGNES : aucun CHECK ne voit la ligne voisine. Refus du SERVICE, 422 code 'bareme_incoherent'. C'est la regle qui donne son sens au plafond : sans croissance, la derniere etape ne serait pas la plus favorable, et le plafond copie dans entree_pipeline pourrait etre inferieur a la base.\n\nCE QUI REND CES REGLES DURABLES N'EST PAS LE SERVICE, C'EST L'IMMUABILITE. Une fois la version activee, plus rien ne peut modifier ses etapes (trigger BEFORE UPDATE/DELETE sur une etape dont le bareme parent n'est plus en brouillon, ADR-L5-03). Si une etape pouvait changer apres coup, le plafond copie dans entree_pipeline et sa source divergeraient EN SILENCE.\n\nRESERVE SUR LA CITATION DE RG-P02. docs/api.md ligne 113 annote cette route « valide RG-P02, EF-P3.2 ». RG-P02 traite de la LIGNE D'OFFRE PRINCIPALE D'UNE PISTE (docs/decisions.md ligne 51, docs/schema-donnees.md ligne 302) et n'a aucune prise sur un bareme d'entree. Aucune validation RG-P02 n'est donc publiee ici ; la citation est signalee en x-ambiguites-moa et n'est pas devinee.",
+        "security": [ { "bearerAuth": ["responsable_commercial", "dg_filiale"] } ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureBaremeEntree" } } }
+        },
+        "responses": {
+          "201": {
+            "description": "Version creee au statut 'brouillon', date_effet null, version = successeur du maximum de la filiale. Le corps porte type = 'entree' et le tableau complet des etapes triees par rang. RIEN N'EST EN VIGUEUR : la version active de la filiale est inchangee.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Bareme" } } }
+          },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": {
+            "description": "BaremeEntreePolicy::create — responsable_commercial, dg_filiale. commercial : false (matrice CDC Pilocom § 9 : lecture seule sur le parametrage). dirigeant_groupe : false (aucune branche d'ecriture, ARCHI-L1-ADDENDUM). admin_groupe : false.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+          },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "422": {
+            "description": "DEUX FAMILLES, JAMAIS MELANGEES.\n(1) AVEC code, jete par Pilotage\\Services\\VersionBareme : 'bareme_incoherent' — une etape dont proba_sans_concurrence < proba_avec_concurrence, OU une suite de rangs non strictement croissante en probabilite dans l'une des deux colonnes. Le message NOMME le rang fautif et les deux valeurs.\n(2) SANS code, refus de FORME : moins de deux etapes ; rang absent, duplique, ou ne formant pas une suite consecutive a partir de 1 ; libelle absent, vide ou duplique dans le tableau ; probabilite absente, non conforme au motif ^0\\.[0-9]{4}$ (y compris un NOMBRE JSON, qui est refuse comme tel), ou hors [0.0100 ; 0.9900] ; champ prohibited (version, statut, date_effet, filiale_id, auteur_id).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } }
+          }
+        }
+      }
+    },
+    "/pilotage/baremes/scoring": {
+      "parameters": [
+        { "$ref": "#/components/parameters/FilialeContextePilotage" }
+      ],
+      "post": {
+        "tags": ["Baremes"],
+        "operationId": "creerGrilleScoring",
+        "summary": "Creer une version de grille de scoring (EF-P4.1, EF-P4.2, RG-P06)",
+        "description": "docs/api.md ligne 114. Cree une version EN BROUILLON avec ses criteres et leurs options, dans UNE transaction.\n\nRG-P06 — LA SOMME DES OPTIONS MAXIMALES VAUT EXACTEMENT 100, ET C'EST UNE CONTRAINTE DE SERVICE. Somme, sur chaque critere, du MAXIMUM de ses points. 99 est refuse, 101 est refuse : « exactement 100 » n'admet pas de tolerance. Refus rendu par Pilotage\\Services\\ActivationGrille et par le service de creation : 422 AVEC LE CODE 'somme_maxima_invalide', ET LE MESSAGE NOMME L'ECART — « la somme des maxima vaut 97, il manque 3 points ». Sans l'ecart, l'utilisateur recompte a la main une grille de douze criteres.\n\nPOURQUOI PAS UN CHECK EN BASE (ADR-L5-04). La somme porte sur TROIS tables — grille, criteres, options — et sur un agregat : aucun CHECK PostgreSQL ne l'exprime. Ce qui la rend durable est ailleurs : une fois la version ACTIVEE, plus rien ne peut modifier ses criteres ni ses options (trigger d'immuabilite, ADR-L5-03). La verification se fait donc une fois, au bon moment, et le resultat ne peut plus deriver. CONSEQUENCE ACCEPTEE ET ECRITE : une grille rendue active par une ecriture HORS SERVICE — seeder, reprise, console — peut porter une somme incoherente ; le defaut est borne, il ne peut pas produire de division par zero, et son filet est un test de service bloquant.\n\nGRILLE DEGENEREE — score_min = somme des options MINIMALES (EF-P4.2), valeur CALCULEE et ECRITE par le service, jamais saisie. Si score_min > 99, le denominateur (100 - score_min) de RG-P08 s'annule : 422 code 'grille_degeneree'. Trois filets independants tiennent ce cas : ce refus de service, le CHECK (statut <> 'actif' OR score_min BETWEEN 0 AND 99), et CalculProbabilite qui teste 100 - score_min <= 0 AVANT de diviser et rend le plafond. Ce n'est pas une redondance decorative : une division par zero dans un calcul de CA pondere est un 500 sur l'ecran d'un directeur general.\n\nPREREMPLISSAGE ET ISOLATION. Un critere peut declarer source_preremplissage = 'couverture_decisionnelle' (EF-P4.7, RG-P06). Cela ne cree AUCUN lien vers le module suivi : la valeur proposee est calculee a l'affichage du formulaire d'evaluation, par un contrat de core, et n'est ecrite nulle part tant que le commercial ne l'a pas confirmee (ADR-L5-06).",
+        "security": [ { "bearerAuth": ["responsable_commercial", "dg_filiale"] } ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureGrilleScoring" } } }
+        },
+        "responses": {
+          "201": {
+            "description": "Version creee au statut 'brouillon', date_effet null. Le corps porte type = 'scoring', score_min CALCULE (valeur indicative tant que la version est en brouillon, recalculee et reecrite a l'activation) et somme_maxima recalculee a la lecture pour que l'ecran de parametrage montre l'ecart a 100.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Bareme" } } }
+          },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": {
+            "description": "GrilleScoringPolicy::create — responsable_commercial, dg_filiale. commercial, dirigeant_groupe, admin_groupe : false.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+          },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "422": {
+            "description": "DEUX FAMILLES, JAMAIS MELANGEES.\n(1) AVEC code, jete par le service : 'somme_maxima_invalide' — la somme des maxima par critere differe de 100, l'ecart est nomme dans le message ; 'grille_degeneree' — la somme des minima depasse 99, le denominateur de RG-P08 s'annulerait.\n(2) SANS code, refus de FORME : aucun critere ; un critere a moins de deux options ; libelle absent, vide ou duplique (grille pour les criteres, critere pour les options) ; ordre absent, duplique ou hors smallint ; points absents, non entiers, ou hors 0..100 ; source_preremplissage hors liste blanche, ou portee par deux criteres de la meme grille ; champ prohibited (version, statut, date_effet, score_min, filiale_id, auteur_id).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } }
+          }
+        }
+      }
+    },
+    "/pilotage/baremes/{id}/activer": {
+      "parameters": [
+        { "$ref": "#/components/parameters/IdChemin" },
+        { "$ref": "#/components/parameters/FilialeContextePilotage" }
+      ],
+      "post": {
+        "tags": ["Baremes"],
+        "operationId": "activerBareme",
+        "summary": "Mettre une version de bareme ou de grille en vigueur (EF-P3.1, EF-P3.3, EF-P4.1, EF-P4.3, ADR-L5-03)",
+        "description": "docs/api.md ligne 115. Appelle Pilotage\\Services\\ActivationBareme ou Pilotage\\Services\\ActivationGrille selon 'type'. Dans UNE transaction : verification complete, archivage de l'ancienne version active, activation de la nouvelle, pose de date_effet au jour courant.\n\nLE PARAMETRE 'type' EST OBLIGATOIRE, ET CE N'EST PAS UN CONFORT. Les deux familles vivent dans DEUX TABLES — pilotage.bareme_entree et pilotage.grille_scoring — dont les bigserial se chevauchent : /pilotage/baremes/7/activer ne designe rien sans discriminant. Trois issues etaient possibles : inventer deux chemins (interdit, docs/api.md ne les publie pas), exposer un identifiant compose (contraire a ARCHI-L5 standards.identifiants), ou exiger le discriminant. J'exige le discriminant. Absent ou hors enum : 422 DE FORME, sans code. Voir x-arbitrages ARB-L5-03.\n\nCE QUE L'ACTIVATION VERIFIE, ET POURQUOI C'EST ICI ET PAS AILLEURS. L'activation est le SEUL INSTANT ou l'ensemble est complet et ou la verification a encore un effet : apres elle, la version est IMMUABLE (trigger BEFORE UPDATE refusant toute modification d'une ligne dont l'ancien statut est 'actif' ou 'archive', a la seule exception de la transition 'actif' -> 'archive'). Un brouillon, lui, a le droit d'etre incoherent — une grille en construction l'est forcement.\n- type = 'entree' : au moins deux etapes ; chaque probabilite dans [0.0100 ; 0.9900] ; sans_concurrence >= avec_concurrence sur chaque etape ; croissance stricte par rang dans les deux colonnes. Refus : 422 code 'bareme_incoherent'.\n- type = 'scoring' : somme des maxima par critere EXACTEMENT 100 (RG-P06) — refus 422 code 'somme_maxima_invalide', ecart nomme ; score_min = somme des minima, CALCULE ET ECRIT sur la version — refus 422 code 'grille_degeneree' si score_min > 99.\n\nAU PLUS UNE VERSION ACTIVE PAR FILIALE ET PAR FAMILLE, garanti par un index unique partiel et non par la discipline du service : deux activations concurrentes le violeraient sans lui, et l'entree au pipeline suivante prendrait une version au hasard de l'ordre des lignes. Une violation d'index en concurrence se traduit en 409, JAMAIS en 500.\n\nCE QUE L'ACTIVATION NE FAIT PAS. Elle ne touche AUCUNE entree au pipeline ni AUCUNE evaluation deja enregistree. RG-P04 et EF-P4.3 : entree_pipeline pointe LA VERSION du bareme, evaluation pointe LA VERSION de la grille, jamais « la version active ». C'est ce qui rend une evaluation de 2026 encore interpretable trois versions plus tard. Une piste deja entree conserve sa probabilite de base : aucune relecture de bareme n'intervient apres l'entree.\n\nACTIVATION DIFFEREE A UNE DATE FUTURE : NON SUPPORTEE EN L5. date_effet est la date d'activation, du jour. Aucune exigence ne demande la programmation, et la supporter couterait la garantie d'unicite de la version en vigueur — il faudrait une contrainte d'exclusion sur intervalles de dates, donc une migration et une reprise (ADR-L5-03, signale en x-ambiguites-moa AMB-L5-05b).",
+        "security": [ { "bearerAuth": ["responsable_commercial", "dg_filiale"] } ],
+        "parameters": [
+          {
+            "name": "type",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string", "enum": ["entree", "scoring"] },
+            "description": "OBLIGATOIRE. Designe la table a laquelle appartient {id} : 'entree' pour pilotage.bareme_entree, 'scoring' pour pilotage.grille_scoring. Sans lui l'identifiant est ambigu."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Version passee au statut 'actif', date_effet posee au jour courant, ancienne version active passee a 'archive'. Pour une grille, score_min est recalcule et REECRIT : la valeur rendue ici fait foi, celle du brouillon etait indicative.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Bareme" } } }
+          },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": {
+            "description": "BaremeEntreePolicy::activer ou GrilleScoringPolicy::activer — responsable_commercial, dg_filiale. commercial, dirigeant_groupe, admin_groupe : false. Mettre un bareme en vigueur change la probabilite de toutes les entrees FUTURES de la filiale : c'est un acte de direction commerciale.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+          },
+          "404": {
+            "description": "Version inexistante DANS LA FAMILLE DESIGNEE PAR 'type', hors perimetre, OU module pilotage inactif. Un identifiant qui existe dans l'AUTRE famille rend 404 et non 409 : dans cet espace de nommage, il ne designe pas une ressource de l'appelant.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+          },
+          "409": {
+            "description": "AVEC code, jete par le service. 'version_figee' — la version n'est pas en 'brouillon' : reactiver une version 'actif' n'a pas de sens, et reactiver une 'archive' violerait l'immuabilite (ADR-L5-03). Egalement rendu sur une violation de l'index unique partiel en activation concurrente : deux activations simultanees, une seule gagne, l'autre recoit 409 et JAMAIS un 500.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+          },
+          "422": {
+            "description": "DEUX FAMILLES.\n(1) AVEC code, jete par ActivationBareme ou ActivationGrille : 'bareme_incoherent' (type = 'entree') ; 'somme_maxima_invalide' ou 'grille_degeneree' (type = 'scoring').\n(2) SANS code, refus de FORME : parametre 'type' absent ou hors enum.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } }
+          }
+        }
+      }
+    },
+    "/pilotage/pistes/en-attente-entree": {
+      "parameters": [
+        { "$ref": "#/components/parameters/FilialeContextePilotage" }
+      ],
+      "get": {
+        "tags": ["Entree au pipeline"],
+        "operationId": "listerPistesEnAttenteEntree",
+        "summary": "File d'attente d'entree au pipeline (RG-P03, EF-P3.4)",
+        "description": "docs/api.md ligne 117 : « pistes qualifiees sans entree_pipeline ». Ensemble DERIVE par difference, jamais une table (voir le DTO et x-ambiguites-moa AMB-L5-01).\n\nDEFINITION EXACTE DE L'ENSEMBLE, pour qu'aucun developpeur ne la reinvente : pistes de la filiale du contexte, statut = 'en_cours' (c'est ce que RG-P03 appelle « qualifiee » : l'entree au pipeline se fait au passage en « En cours », docs/decisions.md ligne 52), non archivees, pour lesquelles il n'existe AUCUNE ligne pilotage.entree_pipeline. Les pistes closes — gagnee, perdue, abandonnee — n'y figurent jamais : entrer au pipeline une affaire terminee n'a pas de sens.\n\nPAGINATION OBLIGATOIRE. core.piste est a volume eleve (500 pistes par filiale, ET-P03) et cette file est l'ecran d'accueil du commercial. par_page : defaut 25, PLAFONNE A 100, ramene et non rejete.\n\nCE QUE CETTE ROUTE NE FAIT PAS : elle n'ecrit rien, ne reserve rien, ne verrouille rien. Deux commerciaux peuvent voir la meme piste ; c'est l'UNIQUE (piste_id) de pilotage.entree_pipeline qui tranche a l'ecriture, en rendant 409 au second (RG-P04).",
+        "security": [ { "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale", "dirigeant_groupe"] } ],
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/ParPage" },
+          {
+            "name": "commercial_id",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "minimum": 1 },
+            "description": "Filtre sur le porteur de la piste (docs/api.md ligne 40). RESTRICTIF SEULEMENT : le serveur restreint toujours au perimetre de l'appelant, quels que soient les filtres. Un commercial qui demande le porteur d'un collegue obtient un ensemble vide, pas les pistes du collegue, et pas un 403 — le scope de visibilite a deja retire les lignes avant que le filtre ne s'applique."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "maxLength": 120 },
+            "description": "Recherche libre sur l'intitule de la piste et la raison sociale du tiers (docs/api.md ligne 40)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File d'attente, triee par date_qualification croissante : les pistes qui attendent depuis le plus longtemps en tete. Une file VIDE est un 200 avec data = [] et meta.total = 0, jamais un 404.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PagePisteEnAttenteEntree" } } }
+          },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "422": {
+            "description": "422 DE FORME, sans code : commercial_id non entier, page ou par_page non entier ou inferieur a 1, q trop long.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } }
+          }
+        }
+      }
+    },
+    "/pilotage/pistes/{id}/entree": {
+      "parameters": [
+        { "$ref": "#/components/parameters/IdPisteChemin" },
+        { "$ref": "#/components/parameters/FilialeContextePilotage" }
+      ],
+      "post": {
+        "tags": ["Entree au pipeline"],
+        "operationId": "entrerPisteAuPipeline",
+        "summary": "Faire entrer une piste au pipeline (RG-P03, RG-P04, RG-P05, EF-P3.4)",
+        "description": "docs/api.md lignes 118-120. Appelle Pilotage\\Services\\EntreeAuPipeline, qui fait TOUT dans UNE transaction : refuse si la piste n'est pas au statut 'en_cours' ; COPIE probabilite_base depuis l'etape choisie et plafond depuis la DERNIERE etape du bareme actif, dans la colonne dictee par la concurrence de la piste ; COPIE cette concurrence dans concurrence_a_entree ; ecrit la premiere ligne d'historique (declencheur 'entree_pipeline'). C'est le SEUL endroit du module qui lit une probabilite dans etape_bareme.\n\nRG-P04 — UNE SEULE ENTREE PAR PISTE, ET LE REFUS EST UN 409.\nSi la piste est deja entree : 409, code 'entree_deja_ouverte', message « Cette piste est deja entree au pipeline. » (docs/api.md lignes 24-29).\nCE 409 EST UN REFUS DE BASE, PAS UN CONTROLE APPLICATIF. Il s'appuie sur UNIQUE (piste_id) de pilotage.entree_pipeline. Un pre-controle « existe-t-il deja une entree ? » suivi d'un INSERT laisse une fenetre entre les deux : deux requetes simultanees la traversent toutes les deux, et l'une des deux remonterait une violation d'index en 500. LE SERVICE INTERCEPTE LA VIOLATION D'INDEX ET LA TRADUIT EN 409, y compris en concurrence. Deux entrees simultanees : une seule gagne, l'autre recoit 409, JAMAIS un 500. C'est un cas de test bloquant.\n\nPOURQUOI CE GEL EXISTE. RG-P04 : « la probabilite de base est attribuee une seule fois, a l'entree au pipeline. » Sans ce gel, reentrer une piste apres une revision du bareme reecrirait son historique de probabilite, et deux affaires entrees le meme jour ne seraient plus comparables. Les valeurs copiees — base, plafond, etape, bareme, concurrence, date — sont ensuite protegees PAR UN TRIGGER, pas par la discipline du code (ADR-L5-02).\n\nPRE-REQUIS REFUSES EN 409, PAS EN 422 : l'entree est un CHANGEMENT D'ETAT, et son refus tient a l'etat d'objets existants, pas a la forme du corps.\n- 'piste_non_qualifiee' : la piste n'est pas au statut 'en_cours' (RG-P03). Une piste en qualification n'a pas encore de pipeline ; une piste close n'en a plus.\n- 'aucun_bareme_actif' : la filiale n'a active aucune version de bareme d'entree. ON NE SUPPOSE PAS UN BAREME et on n'en fabrique pas un par defaut : une probabilite de base inventee est une valeur fausse gelee pour la vie de l'affaire.\n\nCODE DE SUCCES. docs/api.md ligne 120 ecrit « 200 » ; ce contrat publie 201 Created, conforme a la table des conventions de docs/api.md lignes 10 et 75-77 et a API-L1, L2, L3 sur toutes les creations. Le corps est un SUR-ENSEMBLE de celui annonce par docs/api.md — il contient probabilite_base, plafond et ca_pondere. Arbitrage ecrit : x-arbitrages ARB-L5-01.",
+        "security": [ { "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale"] } ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureEntreePipeline" } } }
+        },
+        "responses": {
+          "201": {
+            "description": "Entree creee. Le corps porte probabilite_base et plafond FIGES (chaines a 4 decimales), montant_estime et ca_pondere en ENTIERS FCFA, ainsi que la version de bareme et l'etape referencees. Une premiere ligne d'historique (declencheur 'entree_pipeline') a ete ecrite dans la meme transaction.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EntreePipeline" } } }
+          },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": {
+            "description": "EntreePipelinePolicy::create, droit DERIVE DE LA PISTE qui porte l'entree (ADR-L5-07) : commercial porteur de la piste, responsable_commercial de son equipe, dg_filiale de sa filiale. dirigeant_groupe : false (aucune branche d'ecriture). admin_groupe : false. La piste est chargee PAR ANTICIPATION pour que la Policy n'emette aucune requete.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+          },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "409": {
+            "description": "AVEC code, jete par Pilotage\\Services\\EntreeAuPipeline.\n- 'entree_deja_ouverte' — RG-P04 : la piste a deja une entree. C'EST LE 409 DOCUMENTE PAR docs/api.md LIGNE 120 ET PAR SON EXEMPLE D'ENVELOPPE LIGNE 25. Rendu y compris sur violation de l'index unique en concurrence, jamais un 500.\n- 'piste_non_qualifiee' — RG-P03 : la piste n'est pas au statut 'en_cours'.\n- 'aucun_bareme_actif' — la filiale n'a active aucune version de bareme d'entree.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+          },
+          "422": {
+            "description": "DEUX FAMILLES, JAMAIS MELANGEES.\n(1) AVEC code, jete par le service : 'ligne_offre_inactive' — la ligne d'offre choisie porte actif = false.\n(2) SANS code, refus de FORME : ligne_offre_id, etape_bareme_id ou montant_estime absent ; ligne d'offre inexistante ou hors filiale ; etape inexistante, hors filiale, ou n'appartenant pas a la version ACTIVE du bareme ; montant_estime negatif ou non entier (un nombre a virgule est refuse comme tel) ; 'concurrence' fourni avec une valeur differente de celle de la piste, ou hors enum ; champ prohibited (probabilite_base, plafond, bareme_id, date_entree, filiale_id).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } }
+          }
+        }
+      },
+      "patch": {
+        "tags": ["Entree au pipeline"],
+        "operationId": "modifierEntreePipeline",
+        "summary": "Ajuster la ligne d'offre et le montant estime d'une entree (EF-P5.3, RG-P02, RG-P11)",
+        "description": "CHEMIN AJOUTE SUR ARBITRAGE MOA, PAS SUR INITIATIVE D'ARCHITECTE. Il comble la lacune signalee en x-ambiguites-moa AMB-L5-06 : ARCHI-L5 standards.gel_des_valeurs_a_l_entree declare ligne_offre_id et montant_estime LIBREMENT MODIFIABLES, et EF-P5.3 demande explicitement de pouvoir ajuster le montant estime « tant qu'aucune offre n'est emise » — mais docs/api.md ne publiait AUCUN chemin pour le faire. Ce n'est pas une regle metier nouvelle, c'est le CHEMIN D'ACCES d'une exigence deja ecrite, au meme titre que l'arbitrage des demandes d'attribution en L3. Aucune regle, aucun code, aucun role n'est invente ici : tout est deja dans ARCHI-L5.\n\nAppelle Pilotage\\Services\\ModificationEntreePipeline. L'operation est PARTIELLE : les champs absents ne sont pas touches, et un corps vide est refuse en 422 DE FORME (minProperties 1) plutot que rendu en 200 silencieux — un 200 sur un corps vide laisserait croire a une ecriture qui n'a pas eu lieu.\n\nCE QUE CETTE ROUTE NE PEUT PAS FAIRE, ET C'EST LE POINT DE CONTROLE.\n1. Les SIX colonnes figees SANS EXCEPTION par RG-P04 — piste_id, bareme_id, etape_bareme_id, concurrence_a_entree, plafond, date_entree — sont ABSENTES du schema de corps et declarees 'prohibited' dans la FormRequest : 422 DE FORME, SANS code, avant tout acces a la base. Le trigger trg_entree_pipeline_gel reste le filet (ADR-L5-02), mais ce chemin ne doit JAMAIS le faire se declencher : c'est pourquoi 'entree_figee' N'EST PAS publie sur cette operation. Si un developpeur le voit apparaitre, c'est que la liste blanche a ete elargie — et c'est un bug bloquant.\n2. probabilite_base N'EST PAS MODIFIABLE ICI. Sa derogation garde sa route propre, PATCH /pilotage/pistes/{id}/entree/base, avec son motif obligatoire et son role de supervision (EF-P3.6). LA DUPLIQUER ICI LA RENDRAIT ATTEIGNABLE PAR UN COMMERCIAL, SANS MOTIF ET SANS TRACE. Elle est 'prohibited' : 422 DE FORME.\n\nORDRE D'EVALUATION DES REFUS, PUBLIE PARCE QU'UN CLIENT DOIT POUVOIR S'Y FIER. (a) La piste est-elle close ? Si oui, 409 'piste_close', QUEL QUE SOIT LE CHAMP ENVOYE : une entree au pipeline decrit une affaire en cours ; RG-P03 refuse deja de faire ENTRER une piste qui n'est pas 'en_cours', et retoucher apres coup les chiffres d'une affaire gagnee ou perdue reecrirait l'historique sur lequel les previsions du lot L6 sont batie. Le code porte exactement ce nom. (b) Sinon, si montant_estime est PRESENT dans le corps et qu'un devis a ete emis sur la piste : 409 'offre_deja_emise' (RG-P11). CE SECOND CONTROLE NE S'APPLIQUE QU'A montant_estime : changer la ligne d'offre d'une piste vivante reste permis apres emission d'un devis, RG-P02 ne la lie qu'a la cloture. Une requete qui ne porte QUE ligne_offre_id ne recoit donc JAMAIS 'offre_deja_emise'.\n\nPOURQUOI CES DEUX REFUS SONT DES 409 ET NON DES 422 : ils tiennent a l'ETAT d'objets existants — le statut de la piste, l'existence d'un devis — pas a la forme du corps. Sur un 422 le client corrige et rejoue ; sur un 409 il n'a rien a corriger, il doit expliquer a l'utilisateur pourquoi l'ajustement n'a plus de sens. Meme partage qu'a l'entree au pipeline.\n\nCE QUI NE BOUGE PAS QUAND CE PATCH REUSSIT : probabilite_base, plafond, etape, bareme et concurrence_a_entree sont inchanges, et AUCUNE ligne d'historique de probabilite n'est ecrite — ni 'entree_pipeline' ni 'correction_base'. Le montant estime et la ligne d'offre n'entrent dans AUCUNE formule de probabilite (RG-P08) ; ils n'agissent que sur la VALEUR de la piste, donc sur ca_pondere, qui est derive et recalcule a chaque lecture (ADR-L5-08). Ecrire une ligne d'historique ici polluerait la courbe de probabilite avec un evenement qui ne l'a pas changee.\n\nRELATION AVEC RG-P11, A NE PAS INVERSER : montant_estime n'est JAMAIS ecrase par le total d'un devis, ni ici ni ailleurs. La valeur de piste est une DERIVEE lue a la demande — devis actif s'il existe, sinon montant_estime (docs/calculs.md § 2) — et le champ source_valeur d'EntreePipeline dit laquelle des deux a servi. C'est precisement parce que le devis PREND LE DESSUS sans rien ecraser que modifier le montant estime apres emission n'a plus d'effet, et donc qu'on le refuse au lieu de l'accepter en silence.",
+        "security": [{ "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale"] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureEntreePipelinePartielle" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Entree mise a jour. Le corps est l'entree COMPLETE apres modification : ligne_offre et montant_estime a jour, probabilite_base et plafond INCHANGES (chaines a 4 decimales), montant_estime et ca_pondere en ENTIERS FCFA, ca_pondere et valeur_piste RECALCULES a la lecture, source_valeur disant laquelle du devis ou du montant estime a fourni la valeur.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EntreePipeline" } } }
+          },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": {
+            "description": "AUTHENTIFIE ET MODULE PILOTAGE ACTIF, mais hors droits. EntreePipelinePolicy::update, droit DERIVE DE LA PISTE qui porte l'entree (ADR-L5-07) : commercial porteur de la piste, responsable_commercial de son equipe, dg_filiale de sa filiale. MEME TRIO QUE POST /pilotage/pistes/{id}/entree, ET C'EST VOULU : ajuster une estimation est un acte de saisie courante du commercial (EF-P5.3), pas un acte de supervision comme la correction de la base (EF-P3.6). dirigeant_groupe : false (aucune branche d'ecriture). admin_groupe : false. La piste est chargee PAR ANTICIPATION pour que la Policy n'emette aucune requete. AUCUN 403 DE CETTE OPERATION NE SIGNALE UN MODULE INACTIF : ce cas est un 404.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+          },
+          "404": {
+            "description": "Piste inexistante, piste hors perimetre, MODULE pilotage INACTIF pour la filiale du contexte, role multi-filiale sans X-Filiale-Id, OU PISTE SANS ENTREE AU PIPELINE. Causes INDISTINGUABLES A DESSEIN : un 403 sur le module inactif ferait de la reponse un ORACLE DE LICENCE. Le dernier cas est bien un 404 et non un 409, exactement comme sur PATCH /pilotage/pistes/{id}/entree/base : la ressource visee par ce chemin est l'ENTREE, et elle n'existe pas ; le client doit alors appeler POST sur le meme chemin. Message generique, code 'introuvable', le module n'est jamais nomme.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+          },
+          "409": {
+            "description": "AVEC code, jete par Pilotage\\Services\\ModificationEntreePipeline. CES DEUX CODES ETAIENT RESERVES PAR ARCHI-L5 SANS PRODUCTEUR ; CETTE OPERATION EST LEUR SEUL PRODUCTEUR DANS TOUT LE CONTRAT.\n- 'piste_close' — RG-P02 : la piste n'est plus au statut 'en_cours'. Rendu QUEL QUE SOIT le champ envoye, et evalue EN PREMIER.\n- 'offre_deja_emise' — RG-P11, EF-P5.3 : un devis a ete emis sur la piste, la valeur de l'affaire est desormais celle du devis. Rendu UNIQUEMENT si le corps porte montant_estime ; un corps ne portant que ligne_offre_id passe.\nNI L'UN NI L'AUTRE N'EST UN 422 : le client n'a rien a corriger dans son corps, l'etat de l'affaire a change.\n'entree_figee' N'EST PAS PUBLIE ICI, A DESSEIN : aucune colonne gelee n'est atteignable par ce corps, donc le trigger ne peut pas se declencher sur ce chemin. Publier ce code reviendrait a annoncer un cas que le contrat rend impossible.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+          },
+          "422": {
+            "description": "DEUX FAMILLES, JAMAIS MELANGEES.\n(1) AVEC code, jete par le service : 'ligne_offre_inactive' — la ligne d'offre demandee porte actif = false. Meme code et meme statut qu'a l'entree au pipeline : une ligne desactivee ne peut pas etre CHOISIE, alors qu'une ligne desactivee APRES coup laisse l'entree existante intacte (EF-P2.4).\n(2) SANS code, refus de FORME rendu par la FormRequest : corps vide ou sans aucun des deux champs (minProperties 1) ; ligne_offre_id inexistante ou hors filiale du contexte ; montant_estime negatif, non entier, ou nombre a virgule (refuse comme tel, jamais arrondi) ; CHAMP PROHIBITED — probabilite_base, plafond, etape_bareme_id, bareme_id, concurrence, concurrence_a_entree, date_entree, piste_id, filiale_id, corrige_par, motif_correction, id.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } }
+          }
+        }
+      }
+    },
+    "/pilotage/pistes/{id}/entree/base": {
+      "parameters": [
+        { "$ref": "#/components/parameters/IdPisteChemin" },
+        { "$ref": "#/components/parameters/FilialeContextePilotage" }
+      ],
+      "patch": {
+        "tags": ["Entree au pipeline"],
+        "operationId": "corrigerProbabiliteBase",
+        "summary": "Corriger la probabilite de base d'une entree — derogation motivee (EF-P3.6)",
+        "description": "docs/api.md ligne 121 : « { probabilite_base, motif } — responsable seulement ». Appelle Pilotage\\Services\\CorrectionProbabiliteBase, UNIQUE chemin autorise a modifier entree_pipeline.probabilite_base dans tout le projet.\n\nC'EST LA SEULE DEROGATION AU GEL DE RG-P04, ET ELLE A SA PROPRE ROUTE POUR CETTE RAISON. Elle n'est pas un champ de plus dans un PATCH generique : lui donner un chemin, une Policy et un motif obligatoires est ce qui rend l'exception VISIBLE — dans le code, dans les droits, dans les journaux et a la revue. Un champ noye dans un corps d'objet serait modifie par accident.\n\nCE QUE LE SERVICE ECRIT, DANS LE MEME UPDATE : probabilite_base, corrige_par (l'utilisateur authentifie) et motif_correction. Le trigger trg_entree_pipeline_gel n'admet la modification QUE si les trois y sont ; un UPDATE partiel est refuse EN BASE. Le service ajoute ensuite une ligne d'historique de declencheur 'correction_base'.\n\nCE QUE CETTE ROUTE NE PEUT PAS FAIRE, ET C'EST VOULU : elle ne touche NI le plafond, NI l'etape, NI le bareme, NI concurrence_a_entree, NI date_entree — immuables SANS AUCUNE EXCEPTION. Un corps qui les contiendrait est refuse en 422 de forme (prohibited) avant meme d'atteindre la base.\n\n« RESPONSABLE SEULEMENT » EST UNE REGLE D'AUTORISATION, DONC UN 403, jamais un filtrage d'interface (CLAUDE.md regle 3). Un commercial qui appelle cette route recoit 403, meme s'il porte la piste : la correction d'une base gelee est un acte de supervision.\n\nCORRIGER N'EST PAS RECALCULER. La probabilite courante de la piste change immediatement par effet de RG-P08 — elle est recalculee a chaque lecture, jamais stockee (ADR-L5-08) —, mais les evaluations passees, leur score et leur grille ne sont PAS modifies.",
+        "security": [ { "bearerAuth": ["responsable_commercial", "dg_filiale"] } ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CorrectionProbabiliteBase" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Entree mise a jour. Le corps porte la nouvelle probabilite_base, corrige_par et motif_correction renseignes, le plafond INCHANGE, et la probabilite courante recalculee.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EntreePipeline" } } }
+          },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": {
+            "description": "EntreePipelinePolicy::corrigerBase — responsable_commercial de l'equipe du porteur, dg_filiale de la filiale de la piste. commercial : false, MEME S'IL PORTE LA PISTE (EF-P3.6, « responsable seulement »). dirigeant_groupe : false. admin_groupe : false.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+          },
+          "404": {
+            "description": "Piste inexistante, hors perimetre, module pilotage inactif, OU PISTE SANS ENTREE AU PIPELINE. Ce dernier cas est bien un 404 et non un 409 : la ressource visee par ce chemin est l'entree, et elle n'existe pas. Le client doit alors appeler POST /pilotage/pistes/{id}/entree.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+          },
+          "409": {
+            "description": "AVEC code. 'entree_figee' — le trigger de gel a refuse l'UPDATE (ADR-L5-02). Le service INTERCEPTE le refus du trigger et le TRADUIT : ce cas ne remonte jamais en 500, et le message ne cite ni le nom du trigger ni un SQLSTATE.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+          },
+          "422": {
+            "description": "422 DE FORME UNIQUEMENT, SANS champ 'code'. C'est un point explicitement tranche par ARCHI-L5 conventions.gestion_erreurs : « la correction de base sans motif est un 422 DE FORME — motif 'required' —, PAS un code metier ». Cas : motif absent ou vide apres btrim ; probabilite_base absente, non conforme au motif ^[01]\\.[0-9]{4}$ (y compris un NOMBRE JSON), hors [0.0001 ; 1.0000], ou superieure au plafond fige de l'entree ; champ prohibited (plafond, etape_bareme_id, bareme_id, concurrence, date_entree, montant_estime, ligne_offre_id, corrige_par, motif_correction).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } }
+          }
+        }
+      }
+    },
+    "/pilotage/pistes/{id}/evaluations": {
+      "parameters": [
+        { "$ref": "#/components/parameters/IdPisteChemin" },
+        { "$ref": "#/components/parameters/FilialeContextePilotage" }
+      ],
+      "get": {
+        "tags": ["Evaluations"],
+        "operationId": "listerEvaluationsPiste",
+        "summary": "Historique des evaluations d'une piste et formulaire de saisie (EF-P4.3, EF-P4.7, EF-P4.9)",
+        "description": "docs/api.md ligne 123. Rend DEUX choses dans une seule reponse, et c'est deliberement une seule requete : l'HISTORIQUE pagine des evaluations, et la GRILLE ACTIVE preremplie prete a la saisie. Les separer obligerait le client a deux appels systematiques pour ouvrir un ecran qui montre toujours les deux.\n\nCHAQUE EVALUATION PORTE SA PROPRE VERSION DE GRILLE (EF-P4.3), jamais la version active du jour. Une piste evaluee sur la version 2 puis sur la version 3 rend deux elements pointant deux versions differentes : ce n'est pas une incoherence, c'est la trace exacte de ce qui a ete mesure.\n\nLE PREREMPLISSAGE EST CALCULE ICI, A LA DEMANDE (ADR-L5-06, strategie PULL). Il n'est stocke nulle part et n'est pas un evenement : pilotage interroge Core\\Contracts\\FournisseurCouvertureDecisionnelle au moment ou le formulaire s'ouvre. LA COUVERTURE PEUT ETRE INDISPONIBLE — module fournisseur absent (Pilocom vendu seul), inactif pour la filiale, ou spectre de denominateur nul — et alors preremplissage.source vaut 'indisponible', couverture vaut null, valeur_proposee vaut null, ET AUCUNE OPTION N'EST CHOISIE POUR LE COMMERCIAL. « Indisponible » n'est pas « zero » : afficher 0 % ferait croire a un commercial qu'il n'a rencontre personne alors qu'il n'a personne a rencontrer. CETTE INDISPONIBILITE N'EST PAS UNE ERREUR : la reponse reste 200.\n\nISOLATION DES MODULES. Aucun champ de cette reponse ne nomme un module tiers, aucune requete ne franchit une frontiere de schema : la valeur entre par une interface de core, et le conteneur decide de l'implementation — pilotage ne doit pas pouvoir savoir laquelle a repondu (CLAUDE.md regle 1).\n\nPAGINATION OBLIGATOIRE sur l'historique : pilotage.evaluation est a volume eleve, avec au moins une ligne par piste active tous les 30 jours (RG-P07). par_page defaut 25, PLAFONNE A 100, ramene et non rejete. La grille active, elle, est rendue ENTIERE : paginer une grille rendrait la somme des maxima = 100 invisible.\n\nIL N'EXISTE NI PATCH NI DELETE SUR CETTE RESSOURCE, ET IL N'EN EXISTERA PAS (RG-P20).",
+        "security": [ { "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale", "dirigeant_groupe"] } ],
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/ParPage" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Historique des evaluations, le plus recent d'abord (index (piste_id, date DESC)), plus la grille active preremplie. Une piste jamais evaluee rend data = [], meta.total = 0, score_perime = true et une grille_active exploitable : ce n'est pas un 404. Une filiale sans grille activee rend grille_active = null, et l'historique reste lisible.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PageEvaluation" } } }
+          },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": {
+            "description": "Piste inexistante, hors perimetre, OU module pilotage inactif pour la filiale. CE 404 NE SE CONFOND PAS AVEC UNE COUVERTURE INDISPONIBLE : quand la piste existe et que le module est actif, la reponse est 200 avec preremplissage.source = 'indisponible'.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+          },
+          "422": {
+            "description": "422 DE FORME, sans code : page ou par_page non entier ou inferieur a 1. Rappel : par_page = 1000 n'est pas un 422, la valeur est ramenee a 100.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } }
+          }
+        }
+      },
+      "post": {
+        "tags": ["Evaluations"],
+        "operationId": "enregistrerEvaluationPiste",
+        "summary": "Enregistrer une evaluation (EF-P4.4, EF-P4.9, RG-P06, RG-P08, RG-P20)",
+        "description": "docs/api.md lignes 124-125. Appelle Pilotage\\Services\\Evaluation, qui enregistre contre LA VERSION ACTIVE de la grille, verifie qu'il y a EXACTEMENT UNE option par critere et que chaque option appartient bien a son critere ET a la grille, COPIE les points, calcule le score, puis delegue l'historisation a Pilotage\\Services\\HistoriqueProbabilite — seul ecrivain de l'historique de tout le projet.\n\nUNE EVALUATION EST UN FAIT, PAS UN BROUILLON. RG-P20 : elle n'est NI modifiable NI supprimable. Une erreur se corrige par une NOUVELLE evaluation, qui devient la derniere et porte donc la probabilite courante. L'ancienne demeure, et c'est ce qui permet de tracer une courbe honnete (EF-P4.9). Ce contrat ne publie donc AUCUN PATCH et AUCUN DELETE sur les evaluations ; leur absence est le filet, pas une interdiction ecrite dans un commentaire.\n\nCE QUE LE SERVEUR CALCULE ET QUE LE CLIENT NE PEUT PAS ENVOYER : le score (somme des points COPIES des options), la grille (version ACTIVE au moment de l'enregistrement), la date. Accepter un score du client reviendrait a laisser fixer la probabilite d'une affaire sans toucher a une option.\n\nPROBABILITE APRES, ET LES CHAINES. probabilite_avant et probabilite_apres sont des CHAINES A QUATRE DECIMALES ou null, jamais des nombres JSON (ADR-L5-01). L'algorithme est impose et reproduit ici pour qu'aucune variante ne s'installe : si le score est hors 0..100 -> exception ; D = 100 - score_min ; si D <= 0 -> rendre le plafond (grille degeneree) ; si score <= score_min -> rendre la BASE (bornage bas, docs/calculs.md ligne 24) ; sinon N = base_e4 x D + (plafond_e4 - base_e4) x (score - score_min), rendre intdiv(2N + D, 2D). Le calcul vit en ENTIERS, en dix-milliemes, confine a Pilotage\\Services\\CalculProbabilite, et n'est jamais expose sous cette forme.\n\nPISTE NON ENTREE AU PIPELINE : L'EVALUATION EST ACCEPTEE, et probabilite_avant, probabilite_apres et ca_pondere valent null — « pas de probabilite », jamais « probabilite nulle ». Aucune regle du corpus ne subordonne le scoring a l'entree au pipeline ; le cas est signale en x-ambiguites-moa AMB-L5-07 plutot que tranche par une interdiction inventee.\n\nRG-P07 : l'enregistrement remet a zero l'anciennete du score de la piste, et score_perime redevient faux.",
+        "security": [ { "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale"] } ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EcritureEvaluation" } } }
+        },
+        "responses": {
+          "201": {
+            "description": "Evaluation enregistree. Corps : l'evaluation, le score CALCULE, probabilite_avant et probabilite_apres (chaines a 4 decimales ou null), ca_pondere en ENTIER FCFA (ou null), et le diagnostic. Une ligne d'historique de declencheur 'evaluation' a ete ecrite.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ResultatEvaluation" } } }
+          },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": {
+            "description": "EvaluationPolicy::create, droit DERIVE DE LA PISTE (ADR-L5-07) : commercial porteur, responsable_commercial de son equipe, dg_filiale de sa filiale. dirigeant_groupe : false. admin_groupe : false. La Policy n'emet aucune requete : la piste est chargee par anticipation.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+          },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "409": {
+            "description": "AVEC code. 'aucune_grille_active' — la filiale n'a active aucune version de grille de scoring. ON NE SUPPOSE PAS UNE GRILLE et on n'en fabrique pas une par defaut : un score calcule contre une grille inventee serait faux et figerait une probabilite fausse dans l'historique. Le client doit d'abord faire activer une grille.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+          },
+          "422": {
+            "description": "DEUX FAMILLES, JAMAIS MELANGEES.\n(1) AVEC code, jete par Pilotage\\Services\\Evaluation : 'critere_non_renseigne' — un critere de la grille active n'a recu aucune option, le message nomme le critere ; 'option_hors_grille' — l'option choisie n'appartient pas a son critere ou n'appartient pas a la grille active, cas SANS FILET EN BASE et donc porte par le service et par un test bloquant ; 'score_hors_bornes' — score calcule hors 0..100, ce qui revele une grille incoherente activee hors service (docs/tests.md § 1).\n(2) SANS code, refus de FORME : tableau 'options' absent ou vide ; critere_id ou option_id absent, non entier, ou inexistant ; DEUX choix sur le meme critere_id ; activite_declenchante_id inexistante, hors filiale, ou rattachee a une AUTRE piste ; commentaire trop long ; champ prohibited (score, grille_id, date, filiale_id, auteur_id).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } }
+          }
+        }
+      }
+    },
+    "/pilotage/pistes/{id}/probabilite": {
+      "parameters": [
+        { "$ref": "#/components/parameters/IdPisteChemin" },
+        { "$ref": "#/components/parameters/FilialeContextePilotage" }
+      ],
+      "get": {
+        "tags": ["Pipeline"],
+        "operationId": "consulterProbabilitePiste",
+        "summary": "Detail du calcul de probabilite d'une piste, pour affichage et audit (RG-P08, RG-P09)",
+        "description": "docs/api.md ligne 126. Appelle Pilotage\\Services\\CalculProbabilite (forme unitaire pourPiste) et Pilotage\\Services\\ValeurPiste.\n\nPOURQUOI CETTE ROUTE EXISTE. Une probabilite affichee sans son detail est un nombre que personne ne peut contester ni verifier — et c'est le nombre sur lequel se fonde toute la prevision. Cette route rend TOUS les termes de RG-P08 : la base figee, le plafond fige, la version de bareme, l'etape, la concurrence gelee, le score, le score_min DE LA VERSION DE GRILLE utilisee, la progression, et surtout QUELLE BRANCHE A REPONDU (champ 'source').\n\nORDRE DE PRIORITE DES BRANCHES, tel qu'il doit etre implemente, sans reordonnancement :\n1. RG-P09, LE STATUT PRIME — piste gagnee -> '1.0000' ; perdue ou abandonnee -> '0.0000'. Une piste gagnee rend 1.0000 quel que soit son score, et la sortie du pipeline est un ETAT de la piste dans core, jamais la disparition de son entree (EF-P5.8 conserve les pistes closes dans l'analyse historique).\n2. Pas d'entree au pipeline -> null. « JE NE SAIS PAS », JAMAIS ZERO.\n3. Pas d'evaluation -> la base figee.\n4. Sinon, progression complete, avec bornage bas si score <= score_min et repli sur le plafond si la grille est degeneree.\n\nLES CHAINES, ENCORE. probabilite, probabilite_base, plafond et progression sont des CHAINES A QUATRE DECIMALES ou null. LES VALEURS DE REFERENCE SONT FIGEES ET SE COMPARENT EN CHAINES, SANS TOLERANCE (docs/tests.md § 1) : base 0.0500 / plafond 0.9000 / score_min 31 donnent '0.0500' a 31, '0.2841' a 50, '0.5797' a 74, '0.9000' a 100 ; base 0.1500 / plafond 0.9500 / score 65 donnent '0.5442' ; base 0.1500 / plafond 0.9000 / score 65 donnent '0.5196'. Si le code ne les reproduit pas, c'est le code qui a tort, jamais le test.\n\nAUCUN STOCKAGE, AUCUNE LECTURE DE L'HISTORIQUE. Tout est recalcule (ADR-L5-08). pilotage.probabilite_historique n'est jamais interroge par cette route.",
+        "security": [ { "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale", "dirigeant_groupe"] } ],
+        "responses": {
+          "200": {
+            "description": "Detail du calcul. UNE PISTE HORS PIPELINE EST UN SUCCES : 200, au_pipeline = false, probabilite = null, source = 'hors_pipeline'. Ce n'est NI un 404, NI un 409, NI un corps vide, NI une probabilite a zero.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DetailProbabilite" } } }
+          },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": {
+            "description": "Piste inexistante, hors perimetre, OU module pilotage inactif pour la filiale. NE SE CONFOND PAS avec une probabilite indisponible : quand la piste existe et que le module est actif, la reponse est 200 avec probabilite = null.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+          }
+        }
+      }
+    },
+    "/pilotage/pipeline": {
+      "parameters": [
+        { "$ref": "#/components/parameters/FilialeContextePilotage" }
+      ],
+      "get": {
+        "tags": ["Pipeline"],
+        "operationId": "consulterPipeline",
+        "summary": "Vue pipeline : lignes et totaux (EF-P5.4, EF-P5.5, EF-P5.8)",
+        "description": "docs/api.md lignes 128-129. Appelle Pilotage\\Services\\VuePipeline, qui compose la vue et ses totaux en un nombre CONSTANT de requetes en appelant les formes GROUPEES de CalculProbabilite et de ValeurPiste.\n\nC'EST L'ECRAN LE PLUS EXPOSE DU MODULE — un dg_filiale sans filtre, sur une filiale entiere (500 pistes, ET-P03). Budget serveur : 500 ms (ET-03). Seuil impose et verifie par assertQueryCount, PAS une intention : la probabilite et le CA pondere de N pistes coutent AU PLUS 4 requetes, INDEPENDAMMENT DE N. Ce qu'il faut surveiller n'est pas le calcul de RG-P08 — une poignee d'operations entieres — mais le nombre de requetes qui l'alimentent. L'index (piste_id, date DESC) de pilotage.evaluation est ce qui tient cet ecran : « la derniere evaluation » est l'acces le plus frequent du module, et il est appele pour CHAQUE ligne. SUPPOSE, NON MESURE : a instrumenter des la livraison. Si le budget ne tient pas, l'ordre des remedes est FIXE D'AVANCE pour ne pas etre improvise sous pression — d'abord l'index, puis une vue materialisee rafraichie, JAMAIS une colonne mise a jour par evenement, qui ferait deux verites.\n\nTRI ET FILTRE SUR LA PROBABILITE AJUSTEE ET SUR LE CA PONDERE : NON SUPPORTES EN L5 (ADR-L5-08). C'est une restriction fonctionnelle REELLE sur EF-P5.6, ecrite ici plutot que decouverte a la recette. Raison : ni la probabilite ni le CA pondere ne sont des colonnes. Trier en memoire une page DEJA paginee donnerait un resultat FAUX ET SILENCIEUX — le client croirait voir les dix meilleures affaires alors qu'il verrait les dix meilleures de la premiere page ; et reecrire le calcul en SQL pour trier creerait une seconde implementation de RG-P08, donc une seconde verite. Le parametre 'tri' porte donc une enumeration FERMEE de colonnes reelles, et 'probabilite' ou 'ca_pondere' y sont refuses en 422 DE FORME, explicitement. Si la MOA exige ce tri, il faudra materialiser : x-ambiguites-moa AMB-L5-09.\n\nCE QUE LA VUE CONTIENT. Toutes les pistes de la filiale du contexte ayant une entree au pipeline, y compris les pistes CLOSES : EF-P5.8 conserve les pistes closes dans l'analyse historique, et leur probabilite vaut alors '1.0000' ou '0.0000' par RG-P09. Le filtre 'statut' permet de les ecarter ; il n'est PAS applique par defaut, parce qu'un defaut cache est un defaut qu'on oublie.\n\nTOTAUX SUR L'ENSEMBLE FILTRE, HORS PAGINATION. 'meta.total' comme 'totaux' sont comptes APRES Global Scope et scope de visibilite, jamais sur la table (CA-19bis) : un total non filtre est un canal de fuite inter-filiales aussi surement que les lignes elles-memes.\n\nLA 'couverture' DES TOTAUX VAUT null EN L5 : elle rapporte le pipeline pondere a un objectif de periode, et les objectifs appartiennent au lot L6. null = indisponible, JAMAIS '0.0000'.",
+        "security": [ { "bearerAuth": ["commercial", "responsable_commercial", "dg_filiale", "dirigeant_groupe"] } ],
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/ParPage" },
+          {
+            "name": "ligne_offre_id",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "minimum": 1 },
+            "description": "docs/api.md ligne 128. Axe d'agregation principal de Pilocom, soutenu par l'index (filiale_id, ligne_offre_id) — sans lui, chaque total par ligne d'offre balaierait la table."
+          },
+          {
+            "name": "commercial_id",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "minimum": 1 },
+            "description": "docs/api.md ligne 128. Filtre sur le porteur de la piste. RESTRICTIF SEULEMENT : le serveur restreint toujours au perimetre de l'appelant. Un commercial qui demande un collegue obtient un ensemble vide, pas un 403 et surtout pas les lignes du collegue."
+          },
+          {
+            "name": "score_perime",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "boolean" },
+            "description": "docs/api.md ligne 128. RG-P07, EF-P4.6. true ne rend que les pistes dont la derniere evaluation depasse delai_score_perime_jours (defaut 30) OU qui n'ont JAMAIS ete evaluees — les deux, parce qu'une affaire jamais scoree est au moins aussi a risque qu'une affaire scoree il y a deux mois. Ce choix est ecrit pour ne pas etre inverse par distraction."
+          },
+          {
+            "name": "statut",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["en_cours", "offre_emise", "negociation", "gagnee", "perdue", "abandonnee", "veille"] },
+            "description": "Filtre commun (docs/api.md ligne 40). Absent : les pistes closes SONT incluses (EF-P5.8)."
+          },
+          {
+            "name": "tri",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["date_entree", "valeur_piste", "score", "ligne_offre", "etape", "concurrence"], "default": "date_entree" },
+            "description": "ENUMERATION FERMEE DE COLONNES REELLES. 'probabilite' et 'ca_pondere' EN SONT VOLONTAIREMENT ABSENTS et sont refuses en 422 DE FORME (ADR-L5-08) : ce sont des valeurs calculees, non stockees, et les trier apres pagination donnerait un resultat faux sans le dire. Le refus est EXPLICITE plutot que silencieux, pour que le client sache que la fonction n'existe pas au lieu de croire qu'elle marche."
+          },
+          {
+            "name": "sens",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["asc", "desc"], "default": "desc" },
+            "description": "Sens du tri."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page de lignes de pipeline et totaux de l'ensemble filtre. Un pipeline VIDE est un 200 avec data = [], meta.total = 0 et des totaux a zero — sauf 'couverture', qui reste null : zero pistes donne bien un pipeline pondere de 0 FCFA, mais ne donne pas une couverture d'objectif de 0, qui reste inconnue faute d'objectif.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PagePipeline" } } }
+          },
+          "401": { "$ref": "#/components/responses/Err401" },
+          "403": { "$ref": "#/components/responses/Err403" },
+          "404": { "$ref": "#/components/responses/Err404" },
+          "422": {
+            "description": "422 DE FORME, sans code : tri hors enum — EN PARTICULIER tri=probabilite ET tri=ca_pondere, non supportes en L5 ; sens hors enum ; statut hors enum ; ligne_offre_id ou commercial_id non entier ; score_perime non booleen ; page ou par_page non entier ou inferieur a 1. Rappel : par_page = 1000 n'est pas un 422, la valeur est ramenee a 100 et meta.par_page rend 100.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Jeton personnel Sanctum, en-tete Authorization: Bearer <jeton>. Expiration absolue de 480 minutes evaluee cote serveur a chaque requete (ADR-L1-08). Les listes de roles portees par 'security' sont INDICATIVES et documentent l'intention : l'autorisation reelle est rendue par les six Policies de pilotage (ADR-L5-07), jamais par le client, jamais par un filtrage d'interface (CLAUDE.md regle 3). La branche 'admin_groupe' vaut false sur TOUTES les methodes de L5, lecture comprise, par l'effet du Global Scope commercial : un compte d'administration ne parametre pas un bareme et ne travaille pas un pipeline."
+      }
+    },
+    "parameters": {
+      "Page": {
+        "name": "page",
+        "in": "query",
+        "required": false,
+        "schema": { "type": "integer", "minimum": 1, "default": 1 },
+        "description": "Numero de page."
+      },
+      "ParPage": {
+        "name": "par_page",
+        "in": "query",
+        "required": false,
+        "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25 },
+        "description": "Taille de page. Defaut 25. MAXIMUM 100 : une valeur superieure est RAMENEE a 100 cote serveur, JAMAIS rejetee (ARCHI-L5 standards.pagination, identique a L0, L1, L2 et L3). Le plafond n'est pas negocie par le client. Une valeur non entiere ou inferieure a 1 est en revanche un 422 DE FORME, sans code."
+      },
+      "IdChemin": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "integer", "minimum": 1 },
+        "description": "Identifiant bigserial expose tel quel (ARCHI-L5 standards.identifiants : aucune fusion de bases prevue, exposition authentifiee)."
+      },
+      "IdPisteChemin": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "integer", "minimum": 1 },
+        "description": "Identifiant de la PISTE (core.piste), pas de l'entree ni de l'evaluation. Toutes les routes /pilotage/pistes/{id}/* sont ancrees sur la piste : le droit y derive de la piste qui porte l'objet (ADR-L5-07), et la piste est chargee PAR ANTICIPATION pour que la Policy travaille en memoire sans emettre de requete."
+      },
+      "FilialeContextePilotage": {
+        "name": "X-Filiale-Id",
+        "in": "header",
+        "required": false,
+        "schema": { "type": "integer", "minimum": 1 },
+        "description": "RGL1-03, CA-16, CA-17 — meme en-tete qu'en L1, L2 et L3. Pour commercial, responsable_commercial et dg_filiale : IGNORE sans erreur. Pour dirigeant_groupe et admin_groupe : retrecit le contexte a cette seule filiale, sans jamais elargir au-dela du perimetre ; hors perimetre ou filiale inexistante, 403 code RG-06, journalise avec l'IP.\n\nPARTICULARITE /pilotage/* : le middleware module:pilotage s'execute AVANT contexte.filiale et doit determiner UNE filiale pour interroger core.module_filiale. Pour un role multi-filiale il n'y parvient que par cet en-tete ; en son absence il rend 404 (Modules\\Core\\Http\\Middleware\\ModuleActif, resoudreFilialeDuContexte). Un dirigeant_groupe qui appelle /pilotage/pipeline sans X-Filiale-Id recoit donc 404 et non une liste vide. Ecrit ici pour que le client envoie l'en-tete au lieu d'imputer le 404 aux donnees."
+      }
+    },
+    "responses": {
+      "Err401": {
+        "description": "Non authentifie, jeton expire, ou compte desactive.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+      },
+      "Err403": {
+        "description": "Authentifie, MODULE PILOTAGE ACTIF, mais hors droits ou hors perimetre. Un refus de perimetre porte le code RG-06 et est journalise avec l'IP. AUCUN 403 DE CE CONTRAT NE SIGNALE UN MODULE INACTIF : ce cas est un 404, sans exception.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+      },
+      "Err404": {
+        "description": "Trois causes INDISTINGUABLES A DESSEIN : ressource inexistante, ressource hors perimetre, OU MODULE pilotage INACTIF pour la filiale du contexte (RGL1-02, CA-18). Un 403 sur le troisieme cas ferait de la reponse un ORACLE DE LICENCE : il revelerait a une filiale qui n'a pas achete Pilocom que le module existe et lui est refuse. Egalement rendu a un role multi-filiale qui omet X-Filiale-Id (voir ce parametre). Le corps ne nomme jamais le module : message generique, code 'introuvable'.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+      },
+      "Err409": {
+        "description": "Conflit d'ETAT : l'objet existe, l'appelant a le droit, mais son etat courant interdit l'operation maintenant. Le champ 'code' porte un code metier jete par un SERVICE (Modules\\Core\\Exceptions\\ConflitDonnees). A distinguer d'un 422 : sur un 422 le client corrige et rejoue, sur un 409 il propose un arbitrage a l'utilisateur.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurMetier" } } }
+      },
+      "Err422": {
+        "description": "Validation d'entree. Le champ 'code' n'est present QUE si le refus vient d'un SERVICE (Modules\\Core\\Exceptions\\DonneeInvalideMetier) ; il est ABSENT sur un refus de FORME rendu par une FormRequest. Le client DOIT traiter le cas ou 'code' est absent : c'est le cas le plus frequent.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErreurValidation" } } }
+      }
+    },
+    "schemas": {
+      "LignePipeline": {
+        "type": "object",
+        "description": "EF-P5.4, EF-P5.5 — une piste du pipeline, avec sa probabilite, sa valeur et son CA pondere. Composee par Pilotage\\Services\\VuePipeline en un nombre CONSTANT de requetes, jamais une par ligne : c'est le seul endroit du module ou un N+1 est reellement probable, et CalculProbabilite expose pourPistes() exactement pour cela.",
+        "required": ["piste", "ligne_offre", "probabilite", "valeur_piste", "ca_pondere"],
+        "properties": {
+          "piste": { "$ref": "#/components/schemas/PisteResume" },
+          "ligne_offre": { "$ref": "#/components/schemas/LigneOffreResume" },
+          "commercial": { "$ref": "#/components/schemas/UtilisateurResume" },
+          "date_entree": { "type": "string", "format": "date" },
+          "etape": {
+            "description": "Etape de bareme choisie a l'entree.",
+            "oneOf": [ { "$ref": "#/components/schemas/EtapeResume" }, { "type": "null" } ]
+          },
+          "concurrence_a_entree": { "type": "string", "enum": ["oui", "non", "inconnu"], "description": "Valeur FIGEE a l'entree. Peut differer de piste.concurrence, qui est la valeur courante (RG-P05) : les deux sont rendues, et le client DOIT les nommer differemment." },
+          "probabilite_base": { "type": "string", "pattern": "^[01]\\.[0-9]{4}$" },
+          "plafond": { "type": "string", "pattern": "^0\\.[0-9]{4}$" },
+          "probabilite": {
+            "type": "string",
+            "pattern": "^[01]\\.[0-9]{4}$",
+            "description": "RG-P08, RG-P09. CHAINE A QUATRE DECIMALES, JAMAIS UN NOMBRE JSON. Jamais null sur cette route : une ligne de pipeline a par construction une entree au pipeline. '0.0000' y est possible et REEL — une piste perdue ou abandonnee restee dans l'analyse historique (EF-P5.8)."
+          },
+          "score": { "type": ["integer", "null"], "minimum": 0, "maximum": 100, "description": "Score de la DERNIERE evaluation. null = JAMAIS EVALUEE, jamais zero. Un client qui afficherait 0 laisserait croire a une affaire mal engagee alors qu'elle n'a pas ete mesuree." },
+          "date_dernier_score": { "type": ["string", "null"], "format": "date-time" },
+          "score_perime": { "type": "boolean", "description": "RG-P07, EF-P4.6 — derniere evaluation plus ancienne que delai_score_perime_jours (defaut 30), OU jamais evaluee." },
+          "valeur_piste": { "type": "integer", "minimum": 0, "description": "ENTIER FCFA (RG-P11, RG-P13)." },
+          "source_valeur": { "type": "string", "enum": ["devis", "montant_estime"], "description": "Dit LAQUELLE des deux sources a repondu : sans ce champ, un utilisateur ne comprend pas pourquoi la valeur d'une affaire a change le jour ou un devis a ete emis." },
+          "ca_pondere": { "type": "integer", "minimum": 0, "description": "ENTIER FCFA, produit ENTIER arrondi au demi superieur : intdiv(valeur_piste x probabilite_e4 + 5000, 10000). AUCUN PRODUIT FLOTTANT, ni en PHP ni en SQL." }
+        }
+      },
+      "TotauxPipeline": {
+        "type": "object",
+        "description": "EF-P5.4 — totaux du pipeline, docs/api.md ligne 129 : { pipeline_brut, pipeline_pondere, couverture }.\n\nCALCULES SUR L'ENSEMBLE FILTRE, HORS PAGINATION. Ce ne sont PAS les totaux de la page affichee : un directeur qui lit « pipeline pondere » attend le total de son perimetre filtre, pas celui de vingt-cinq lignes. Obtenus par agregation en une requete de valeurs plus un calcul en memoire ; jamais par un SUM sur une colonne qui n'existe pas, puisque ni la probabilite ni le CA pondere ne sont stockes (ADR-L5-08).",
+        "required": ["pipeline_brut", "pipeline_pondere", "couverture", "nb_pistes"],
+        "properties": {
+          "pipeline_brut": { "type": "integer", "minimum": 0, "description": "ENTIER FCFA. Somme des valeur_piste de l'ensemble filtre." },
+          "pipeline_pondere": { "type": "integer", "minimum": 0, "description": "ENTIER FCFA. Somme des ca_pondere de l'ensemble filtre. SOMME DES ARRONDIS PAR LIGNE, et non arrondi de la somme : chaque ligne est arrondie a l'unite FCFA puis additionnee, jamais l'inverse — c'est la convention d'arrondi de tout le projet (docs/calculs.md ligne 153), et elle garantit que le total affiche est la somme exacte des lignes affichees." },
+          "nb_pistes": { "type": "integer", "minimum": 0, "description": "Nombre de pistes de l'ensemble filtre, APRES Global Scope et scope de visibilite. Egal a meta.total." },
+          "couverture": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9]+\\.[0-9]{4}$",
+            "examples": ["0.8200", "1.3500"],
+            "description": "COUVERTURE DE L'OBJECTIF DE PERIODE — pipeline_pondere rapporte a l'objectif — ET NON LA COUVERTURE DECISIONNELLE : les deux notions portent le meme mot dans docs/api.md (lignes 93 et 129) et n'ont rien de commun. Le client DOIT les nommer differemment a l'ecran.\n\nVAUT null EN L5, TOUJOURS, ET C'EST UNE DECISION ECRITE. L'objectif de periode est porte par les HYPOTHESES, qui appartiennent au lot L6 (docs/api.md lignes 131-139, hors perimetre de L5). Sans objectif, le ratio N'EXISTE PAS. Le champ est publie des maintenant pour que le client ne subisse pas une rupture de contrat en L6, et il est null, JAMAIS '0.0000' : « je ne sais pas » n'est pas « aucune couverture ». Un client qui afficherait 0 % annoncerait a un directeur que son pipeline ne couvre rien, alors que rien n'a ete compare. Porte a la MOA en x-ambiguites-moa AMB-L5-08.\n\nQUAND IL SERA CALCULE : CHAINE A QUATRE DECIMALES, jamais un nombre JSON, et NON BORNEE A 1 — un pipeline peut couvrir 135 % d'un objectif, d'ou le motif qui admet plusieurs chiffres avant la virgule."
+          }
+        }
+      },
+      "PagePipeline": {
+        "type": "object",
+        "description": "Vue pipeline : la page de lignes, la pagination, et les totaux de L'ENSEMBLE FILTRE — pas de la page.",
+        "required": ["data", "meta", "totaux"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/LignePipeline" } },
+          "meta": { "$ref": "#/components/schemas/Meta" },
+          "totaux": { "$ref": "#/components/schemas/TotauxPipeline" }
+        }
+      },
+      "DetailProbabilite": {
+        "type": "object",
+        "description": "RG-P08, RG-P09, RG-P11, RG-P13 — detail du calcul de la probabilite d'une piste, POUR AFFICHAGE ET AUDIT (docs/api.md ligne 126). Toutes les valeurs sont RECALCULEES a la lecture : LA PROBABILITE COURANTE N'EST PAS STOCKEE (ADR-L5-08).\n\npilotage.probabilite_historique EST UNE TRACE ET N'EST JAMAIS UNE SOURCE : ni cette route, ni aucune Resource, ni aucun ecran ne lit « la derniere ligne d'historique » pour afficher la probabilite courante. Un ecart entre l'historique et le calcul est un DEFAUT A INSTRUIRE, jamais une valeur a preferer — et cet ecart est mesurable, donc c'est un test. L'historique peut avoir des trous (file perdue, worker arrete) ; la probabilite affichee, elle, reste juste.",
+        "required": ["piste_id", "statut_piste", "au_pipeline", "probabilite", "source"],
+        "properties": {
+          "piste_id": { "type": "integer" },
+          "statut_piste": { "type": "string", "enum": ["qualification", "en_cours", "offre_emise", "negociation", "gagnee", "perdue", "abandonnee", "veille"] },
+          "au_pipeline": { "type": "boolean", "description": "Vrai si une entree au pipeline existe pour cette piste. Faux : probabilite, ca_pondere et progression valent null." },
+          "probabilite": {
+            "type": ["string", "null"],
+            "pattern": "^[01]\\.[0-9]{4}$",
+            "examples": ["0.5797", "1.0000", "0.0000"],
+            "description": "CHAINE A QUATRE DECIMALES ou null. JAMAIS UN NOMBRE JSON. null = LA PISTE N'EST PAS ENTREE AU PIPELINE — « je ne sais pas », jamais « zero ». '0.0000' est une valeur REELLE et differente : RG-P09 l'impose a une piste perdue ou abandonnee. Les deux ne se confondent jamais ; 'source' permet de les distinguer sans interpreter la chaine."
+          },
+          "source": {
+            "type": "string",
+            "enum": ["hors_pipeline", "statut_gagnee", "statut_perdue", "statut_abandonnee", "base_sans_evaluation", "progression"],
+            "description": "QUELLE BRANCHE DE RG-P08 / RG-P09 A REPONDU. C'est le champ qui rend la route auditable : sans lui, l'utilisateur voit un nombre et doit deviner pourquoi. 'statut_gagnee' -> 1.0000 ; 'statut_perdue' / 'statut_abandonnee' -> 0.0000 ; 'hors_pipeline' -> null ; 'base_sans_evaluation' -> la base, aucune evaluation n'existe ; 'progression' -> formule complete. LE STATUT PRIME SUR TOUT : une piste gagnee rend 1.0000 quel que soit son score."
+          },
+          "probabilite_base": { "type": ["string", "null"], "pattern": "^[01]\\.[0-9]{4}$", "description": "Valeur FIGEE a l'entree (RG-P04). null hors pipeline." },
+          "plafond": { "type": ["string", "null"], "pattern": "^0\\.[0-9]{4}$", "description": "Valeur FIGEE a l'entree, copiee de la derniere etape du bareme. null hors pipeline." },
+          "base_corrigee": { "type": "boolean", "description": "EF-P3.6 — vrai si probabilite_base a ete corrigee a la main. Rendu pour l'audit : une base qui ne correspond plus a l'etape du bareme n'est pas une anomalie si elle a ete corrigee, et l'est si elle ne l'a pas ete." },
+          "motif_correction": { "type": ["string", "null"], "maxLength": 255 },
+          "bareme": {
+            "description": "VERSION du bareme referencee par l'entree — pas la version active du jour (RG-P04).",
+            "oneOf": [ { "$ref": "#/components/schemas/VersionResume" }, { "type": "null" } ]
+          },
+          "etape": {
+            "description": "Etape choisie a l'entree.",
+            "oneOf": [ { "$ref": "#/components/schemas/EtapeResume" }, { "type": "null" } ]
+          },
+          "concurrence_a_entree": { "type": ["string", "null"], "enum": ["oui", "non", "inconnu", null], "description": "Valeur FIGEE, qui a dicte la colonne de probabilite lue dans le bareme. Peut differer de la concurrence courante de la piste (RG-P05) : ce n'est pas une incoherence." },
+          "derniere_evaluation": {
+            "description": "Derniere evaluation de la piste, ou null si elle n'a jamais ete evaluee. null dit « jamais evaluee », jamais « score nul » : un score de zero est une evaluation catastrophique, une absence de score est une affaire jamais mesuree.",
+            "oneOf": [ { "$ref": "#/components/schemas/Evaluation" }, { "type": "null" } ]
+          },
+          "score": { "type": ["integer", "null"], "minimum": 0, "maximum": 100, "description": "Score de la derniere evaluation. null = jamais evaluee." },
+          "score_min": { "type": ["integer", "null"], "minimum": 0, "maximum": 100, "description": "score_min DE LA VERSION DE GRILLE de la derniere evaluation, pas de la version active. C'est le plancher de progression de RG-P08." },
+          "progression": {
+            "type": ["string", "null"],
+            "pattern": "^[01]\\.[0-9]{4}$",
+            "description": "(score - score_min) / (100 - score_min), bornee a [0,1], rendue en CHAINE A QUATRE DECIMALES pour l'affichage du detail. VALEUR D'AUDIT, ARRONDIE : la probabilite N'EST PAS recalculee a partir d'elle — elle est obtenue en une seule operation entiere, sans arrondi intermediaire. Un client qui recomposerait base + (plafond - base) x progression peut trouver une unite de dix-millieme d'ecart ; c'est attendu, et c'est pourquoi 'probabilite' fait foi."
+          },
+          "bornage_bas_applique": { "type": "boolean", "description": "Vrai quand score <= score_min : la probabilite rendue est la BASE (docs/calculs.md ligne 24). Sans ce temoin, un utilisateur ne comprend pas pourquoi deux scores differents donnent la meme probabilite." },
+          "grille_degeneree": { "type": "boolean", "description": "Vrai quand 100 - score_min <= 0 : la probabilite rendue est le PLAFOND. Cas interdit a l'activation par RG-P06, protege ici QUAND MEME — une division par zero dans un calcul de CA pondere est un 500 sur l'ecran d'un directeur general." },
+          "valeur_piste": { "type": ["integer", "null"], "minimum": 0, "description": "ENTIER FCFA. RG-P11, RG-P13 : total HT du devis actif + recurrent mensuel x duree de comptabilisation de la filiale (defaut 12), sinon montant_estime de l'entree. Le budget client n'est JAMAIS une valeur de pipeline." },
+          "source_valeur": { "type": ["string", "null"], "enum": ["devis", "montant_estime", null], "description": "Dit LAQUELLE des deux sources a repondu. null hors pipeline et sans devis." },
+          "ca_pondere": { "type": ["integer", "null"], "minimum": 0, "description": "ENTIER FCFA, produit ENTIER arrondi au demi superieur. null si probabilite est null : une affaire hors pipeline n'a pas un CA pondere nul, elle n'en a pas." },
+          "score_perime": { "type": "boolean", "description": "RG-P07, EF-P4.6 — derniere evaluation plus ancienne que delai_score_perime_jours (defaut 30), OU jamais evaluee." },
+          "delai_score_perime_jours": { "type": "integer", "minimum": 1, "description": "Parametre de la filiale, rendu pour que le client explique la peremption au lieu de l'afficher comme un verdict." }
+        }
+      },
+      "Preremplissage": {
+        "type": "object",
+        "description": "EF-P4.7, RG-P06, ADR-L5-06 — valeur PROPOSEE pour un critere preremplissable, calculee A LA DEMANDE a l'ouverture du formulaire et ECRITE NULLE PART. Ce qui sera enregistre dans le detail de l'evaluation est l'option CHOISIE par le commercial, jamais la proposition.\n\nLA REGLE DU NULL, NON NEGOCIABLE. La couverture decisionnelle parvient a pilotage par Core\\Contracts\\FournisseurCouvertureDecisionnelle — L'INTERFACE, jamais une implementation : pilotage ne doit pas pouvoir savoir qui a repondu. Le contrat rend null dans TROIS cas distincts et indiscernables a dessein : le module fournisseur est absent de l'installation (Pilocom vendu seul), il est inactif pour la filiale, ou la couverture est indefinie (spectre vide, somme des poids nulle). DANS LES TROIS CAS, source = 'indisponible' ET AUCUNE OPTION N'EST PROPOSEE.\n\nIL EST INTERDIT de traduire cette indisponibilite en '0.0000', en l'option « Aucun », en l'option de plus petit rang, ou en une option par defaut. « INDISPONIBLE » N'EST PAS « ZERO » : zero dirait au commercial qu'il n'a rencontre personne, alors que la verite est qu'il n'y a rien a mesurer. Le critere est alors presente NON PREREMPLI et saisi manuellement. Un client qui afficherait « 0 % » sur ce cas est un rejet de revue.\n\nINVARIANT OPPOSABLE, A TESTER : source vaut 'indisponible' SI ET SEULEMENT SI couverture est null.",
+        "required": ["source", "couverture", "valeur_proposee"],
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": ["couverture", "indisponible"],
+            "description": "'couverture' — la valeur est connue et a servi de base a la proposition. 'indisponible' — la valeur n'est pas connue ; le critere est saisi manuellement, sans proposition ni valeur par defaut. Il n'existe AUCUN code d'erreur 'couverture_indisponible' : une couverture indisponible N'EST PAS UNE ERREUR, c'est un etat normal (ARCHI-L5 conventions.gestion_erreurs)."
+          },
+          "couverture": {
+            "type": ["string", "null"],
+            "pattern": "^[01]\\.[0-9]{4}$",
+            "examples": ["0.7100", "0.0000"],
+            "description": "RATIO dans [0,1], CHAINE DECIMALE A QUATRE DECIMALES, JAMAIS UN NOMBRE JSON. Meme grammaire que celle retenue pour la couverture par le module fournisseur : une seule grammaire pour les deux modules (ADR-L5-01, point 5). null = INDISPONIBLE. '0.0000' = MESURE A ZERO — le spectre existe, des poids non nuls existent, et aucun decideur n'a encore ete rencontre : c'est une mesure, et meme l'alerte commerciale la plus utile. LES DEUX NE SE CONFONDENT JAMAIS. Un nombre JSON serait un rejet : les seuils de RG-P06 (0.2500 / 0.5000 / 0.7500) compares a un flottant basculent du mauvais cote au quatrieme chiffre."
+          },
+          "valeur_proposee": {
+            "type": ["integer", "null"],
+            "description": "Identifiant de l'option PROPOSEE, ou null. TRADUCTION RG-P06, bornes fermees comme ADR-L5-06 les a fermees : couverture < 0.2500 -> palier 1 (Aucun) ; 0.2500 <= c < 0.5000 -> palier 2 (Partiel) ; 0.5000 <= c < 0.7500 -> palier 3 (Direct) ; c > 0.7500 AVEC un decideur de poids 4 rencontre -> palier 4 (Engage) ; c > 0.7500 SANS decideur de poids 4 -> palier 3 (Direct, lecture de l'architecte portee a la MOA en x-ambiguites-moa AMB-L5-02). L'appariement palier n -> option de rang n se fait par l'ORDRE des options du critere.\n\nnull EST POSSIBLE MEME QUAND source = 'couverture' : si le critere ne porte pas EXACTEMENT quatre options, AUCUNE proposition n'est faite — on ne devine pas une correspondance, proposer au hasard serait pire que ne rien proposer. Un critere de preremplissage mal parametre desactive donc SILENCIEUSEMENT la proposition ; c'est volontaire et c'est un cas de test bloquant. NE PAS DEDUIRE L'INDISPONIBILITE DE valeur_proposee = null : le temoin d'indisponibilite est 'source', et lui seul."
+          }
+        }
+      },
+      "CritereFormulaire": {
+        "type": "object",
+        "description": "Un critere de la grille ACTIVE, presente pour la saisie d'une evaluation (EF-P4.4).",
+        "required": ["id", "libelle", "ordre", "options", "preremplissage"],
+        "properties": {
+          "id": { "type": "integer" },
+          "libelle": { "type": "string", "maxLength": 120 },
+          "description": { "type": ["string", "null"] },
+          "ordre": { "type": "integer" },
+          "options": { "type": "array", "items": { "$ref": "#/components/schemas/OptionCritere" } },
+          "preremplissage": {
+            "description": "null quand le critere ne declare AUCUNE source de preremplissage, ou quand il declare 'porteur_interne' (EF-P4.8, non implemente en L5). NE PAS CONFONDRE ce null-la avec source = 'indisponible' : ici, rien n'etait cense etre propose ; la, quelque chose devait l'etre et n'a pas pu l'etre.",
+            "oneOf": [
+              { "$ref": "#/components/schemas/Preremplissage" },
+              { "type": "null" }
+            ]
+          }
+        }
+      },
+      "GrilleActivePourSaisie": {
+        "type": "object",
+        "description": "Grille de scoring ACTIVE de la filiale, avec ses criteres, leurs options et leurs valeurs proposees, telle qu'elle doit etre presentee pour saisir une evaluation. Rendue ENTIERE, jamais paginee : paginer une grille rendrait la somme des maxima = 100 invisible a qui la lit.\n\nnull quand la filiale n'a active AUCUNE grille. Le client n'ouvre alors pas le formulaire et affiche « aucune grille de scoring en vigueur » ; POST sur cette meme route rendrait 409 code 'aucune_grille_active'. ON NE SUPPOSE PAS UNE GRILLE.",
+        "required": ["id", "version", "score_min", "criteres"],
+        "properties": {
+          "id": { "type": "integer" },
+          "version": { "type": "integer", "minimum": 1 },
+          "date_effet": { "type": ["string", "null"], "format": "date" },
+          "score_min": { "type": "integer", "minimum": 0, "maximum": 99, "description": "Plancher de progression de RG-P08 : somme des options MINIMALES. Sur une grille active il est borne a 0..99 par un CHECK — 100 annulerait le denominateur." },
+          "criteres": { "type": "array", "items": { "$ref": "#/components/schemas/CritereFormulaire" } }
+        }
+      },
+      "DetailEvaluation": {
+        "type": "object",
+        "description": "EF-P4.4 — l'option retenue pour un critere, dans une evaluation. UNE SEULE OPTION PAR CRITERE, tenu par un index unique (evaluation_id, critere_id) : deux lignes sur le meme critere feraient un score superieur a 100 sans qu'aucune erreur n'apparaisse, et un score superieur a 100 ferait sortir RG-P08 de l'intervalle [base ; plafond].",
+        "required": ["critere_id", "critere_libelle", "option_id", "option_libelle", "points"],
+        "properties": {
+          "critere_id": { "type": "integer" },
+          "critere_libelle": { "type": "string", "maxLength": 120 },
+          "option_id": { "type": "integer" },
+          "option_libelle": { "type": "string", "maxLength": 120 },
+          "points": { "type": "integer", "minimum": 0, "maximum": 100, "description": "ENTIER. COPIE des points de l'option AU MOMENT DE L'EVALUATION. Redondant avec l'option tant que la version de grille est immuable : la copie est un SECOND filet, et elle rend le detail lisible sans jointure sur trois tables." }
+        }
+      },
+      "LigneDiagnostic": {
+        "type": "object",
+        "description": "Une ligne du diagnostic rendu apres une evaluation (docs/api.md ligne 125).\n\nATTENTION — LE CONTENU DE 'diagnostic' N'EST DEFINI NULLE PART DANS LE CORPUS : docs/api.md ligne 125 est sa SEULE occurrence, et ni le CDC ni docs/calculs.md ne le precisent. LA FORME RETENUE ICI N'INVENTE AUCUNE REGLE DE GESTION : elle est purement DERIVEE de donnees deja enregistrees — le detail de l'evaluation et le maximum de chaque critere dans la version de grille utilisee. Elle repond a la seule question exploitable : « ou cette affaire perd-elle des points, et combien ? ». Porte a la MOA en x-ambiguites-moa AMB-L5-04. Si la MOA attend autre chose, c'est cette section qui change, pas le calcul de RG-P08.",
+        "required": ["critere_id", "critere_libelle", "points", "points_max", "ecart"],
+        "properties": {
+          "critere_id": { "type": "integer" },
+          "critere_libelle": { "type": "string", "maxLength": 120 },
+          "option_libelle": { "type": "string", "maxLength": 120 },
+          "points": { "type": "integer", "minimum": 0, "maximum": 100 },
+          "points_max": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Maximum des points des options de ce critere, DANS LA VERSION DE GRILLE UTILISEE par cette evaluation — jamais dans la version active du jour." },
+          "ecart": { "type": "integer", "minimum": 0, "description": "points_max - points. ENTIER. Les lignes sont triees par ecart DECROISSANT : la premiere ligne est ce sur quoi l'affaire a le plus a gagner." }
+        }
+      },
+      "Evaluation": {
+        "type": "object",
+        "description": "EF-P4.3, EF-P4.4, RG-P20 — une evaluation d'une piste contre une VERSION de grille.\n\nNI MODIFIABLE, NI SUPPRIMABLE. RG-P20 et CLAUDE.md regle 4. Une evaluation erronee se corrige par une NOUVELLE evaluation, qui devient la derniere. Consequence imposee et verifiable : AUCUNE route DELETE et AUCUNE route PATCH sur /pilotage/pistes/{id}/evaluations dans ce contrat, aucun SoftDeletes, aucune methode delete ni update dans la Policy, aucune cle etrangere ON DELETE CASCADE ou SET NULL vers core.piste ni core.activite.",
+        "required": ["id", "date", "score", "grille"],
+        "properties": {
+          "id": { "type": "integer" },
+          "date": { "type": "string", "format": "date-time", "description": "MOMENT SYSTEME de l'evaluation (timestamptz), ISO 8601, stockage UTC." },
+          "score": { "type": "integer", "minimum": 0, "maximum": 100, "description": "ENTIER, somme des points des options retenues. Borne a 0..100 par RG-P06 et par un CHECK." },
+          "grille": {
+            "description": "LA VERSION DE GRILLE UTILISEE, pas « la grille active ». EF-P4.3 : c'est cette reference, combinee a l'immuabilite des versions activees, qui rend une evaluation de 2026 encore interpretable trois versions plus tard — son score_min, ses criteres et ses points n'ont pas bouge.",
+            "$ref": "#/components/schemas/VersionResume"
+          },
+          "score_min_grille": { "type": "integer", "minimum": 0, "maximum": 99, "description": "score_min DE LA VERSION UTILISEE, rendu pour que le detail de RG-P08 soit verifiable sans second appel." },
+          "commentaire": { "type": ["string", "null"], "maxLength": 2000 },
+          "auteur": { "$ref": "#/components/schemas/UtilisateurResume" },
+          "activite_declenchante": {
+            "description": "EF-P4.5 — activite a l'origine de l'evaluation (rendez-vous qualifie), ou null. NULL SIGNIFIE « SPONTANEE », JAMAIS « INCONNUE ».",
+            "oneOf": [
+              { "$ref": "#/components/schemas/ReferentielResume" },
+              { "type": "null" }
+            ]
+          },
+          "details": { "type": "array", "items": { "$ref": "#/components/schemas/DetailEvaluation" } },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "PageEvaluation": {
+        "type": "object",
+        "description": "Historique des evaluations d'une piste, PAGINE, le plus recent d'abord. 'grille_active' est rendu a cote de la page pour que le client ouvre le formulaire de saisie sans second appel ; il vaut null quand la filiale n'a active aucune grille.",
+        "required": ["data", "meta", "grille_active"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/Evaluation" } },
+          "meta": { "$ref": "#/components/schemas/Meta" },
+          "grille_active": {
+            "description": "Grille en vigueur de la filiale, avec les valeurs PROPOSEES pour les criteres preremplissables (EF-P4.7). null = aucune grille activee : le formulaire ne s'ouvre pas, et un POST rendrait 409 'aucune_grille_active'.",
+            "oneOf": [
+              { "$ref": "#/components/schemas/GrilleActivePourSaisie" },
+              { "type": "null" }
+            ]
+          },
+          "score_perime": {
+            "type": "boolean",
+            "description": "RG-P07, EF-P4.6 — vrai quand la derniere evaluation est plus ancienne que core.parametre_filiale.delai_score_perime_jours (defaut 30). VRAI AUSSI quand la piste n'a JAMAIS ete evaluee : une affaire jamais scoree est au moins aussi a risque qu'une affaire scoree il y a deux mois. Ce choix est ecrit ici pour qu'il ne soit pas inverse par distraction."
+          }
+        }
+      },
+      "EcritureChoixOption": {
+        "type": "object",
+        "description": "Le choix d'une option pour un critere (docs/api.md ligne 124).",
+        "required": ["critere_id", "option_id"],
+        "properties": {
+          "critere_id": { "type": "integer", "minimum": 1 },
+          "option_id": { "type": "integer", "minimum": 1, "description": "L'OPTION DOIT APPARTENIR A critere_id ET A LA GRILLE ACTIVE. AUCUNE CONTRAINTE DE BASE NE LE VERIFIE (ARCHI-L5 modele_donnees, pilotage.detail_evaluation) : ce sont des contraintes de CHEMIN, portees par Pilotage\\Services\\Evaluation et par un test bloquant. Nomme ici comme une regle SANS FILET EN BASE, pour qu'elle ne soit pas supposee acquise." }
+        }
+      },
+      "EcritureEvaluation": {
+        "type": "object",
+        "description": "Corps d'enregistrement d'une evaluation (docs/api.md ligne 124). 'score', 'grille_id', 'date', 'filiale_id' et 'auteur_id' NE SONT PAS ACCEPTES : le score est CALCULE par somme des points copies, la grille est la version ACTIVE au moment de l'enregistrement, la date est le moment systeme. Accepter le score du client permettrait de fabriquer une probabilite arbitraire sans toucher a une seule option.",
+        "required": ["options"],
+        "properties": {
+          "options": {
+            "type": "array",
+            "minItems": 1,
+            "description": "EXACTEMENT UNE OPTION PAR CRITERE DE LA GRILLE ACTIVE — ni moins, ni plus. Un critere omis est un 422 code 'critere_non_renseigne' ; deux choix sur le meme critere sont refuses en 422 de forme (doublon sur critere_id) et le seraient de toute facon par l'index unique (evaluation_id, critere_id).",
+            "items": { "$ref": "#/components/schemas/EcritureChoixOption" }
+          },
+          "commentaire": { "type": ["string", "null"], "maxLength": 2000 },
+          "activite_declenchante_id": { "type": ["integer", "null"], "minimum": 1, "description": "EF-P4.5 — activite de CETTE piste a l'origine de l'evaluation. Facultatif : une evaluation spontanee est legitime. Une activite d'une autre piste ou d'une autre filiale est refusee en 422 de forme." }
+        }
+      },
+      "ResultatEvaluation": {
+        "type": "object",
+        "description": "docs/api.md ligne 125 — retour d'un enregistrement d'evaluation : { score, probabilite_avant, probabilite_apres, ca_pondere, diagnostic }. Rendu tel quel, enrichi de l'evaluation enregistree et de la source de la valeur de piste.\n\nLES DEUX PROBABILITES SONT DES CHAINES A QUATRE DECIMALES OU null. null = « LA PISTE N'EST PAS AU PIPELINE », jamais zero (docs/calculs.md ligne 16). Le client affiche alors « non applicable — piste non entree au pipeline », et surtout pas « 0 % » : une affaire non entree n'est pas une affaire perdue.",
+        "required": ["evaluation", "score", "probabilite_avant", "probabilite_apres", "ca_pondere", "diagnostic"],
+        "properties": {
+          "evaluation": { "$ref": "#/components/schemas/Evaluation" },
+          "score": { "type": "integer", "minimum": 0, "maximum": 100, "description": "ENTIER, CALCULE par le serveur : somme des points copies des options retenues. Jamais la valeur envoyee par le client, qui n'a pas le droit d'en envoyer une." },
+          "probabilite_avant": {
+            "type": ["string", "null"],
+            "pattern": "^[01]\\.[0-9]{4}$",
+            "description": "Probabilite RG-P08 telle qu'elle etait AVANT cette evaluation — base seule s'il n'y en avait aucune, sinon valeur issue de l'evaluation precedente. null si la piste n'est pas entree au pipeline."
+          },
+          "probabilite_apres": {
+            "type": ["string", "null"],
+            "pattern": "^[01]\\.[0-9]{4}$",
+            "examples": ["0.5797"],
+            "description": "Probabilite RG-P08 APRES cette evaluation. null si la piste n'est pas entree au pipeline. VALEURS DE REFERENCE FIGEES, comparees EN CHAINES et sans tolerance (docs/tests.md § 1) : base 0.0500, plafond 0.9000, score_min 31 -> score 31 rend '0.0500', score 50 rend '0.2841', score 74 rend '0.5797', score 100 rend '0.9000' ; base 0.1500, plafond 0.9500, score 65 rend '0.5442' ; base 0.1500, plafond 0.9000, score 65 rend '0.5196'. Si le code ne les reproduit pas, C'EST LE CODE QUI A TORT."
+          },
+          "ca_pondere": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "description": "ENTIER FCFA, ou null quand probabilite_apres est null. valeur_piste x probabilite en ARITHMETIQUE ENTIERE, arrondi au demi superieur. null ne vaut PAS zero : une affaire non entree au pipeline n'a pas de CA pondere, elle n'en a pas un nul."
+          },
+          "valeur_piste": { "type": ["integer", "null"], "minimum": 0, "description": "ENTIER FCFA. null quand la piste n'est pas entree au pipeline et n'a aucun devis exploitable." },
+          "source_valeur": { "type": ["string", "null"], "enum": ["devis", "montant_estime", null] },
+          "diagnostic": {
+            "type": "array",
+            "description": "Lignes triees par ecart decroissant. FORME DERIVEE, CONTENU NON SPECIFIE PAR LE CDC : voir LigneDiagnostic et x-ambiguites-moa AMB-L5-04.",
+            "items": { "$ref": "#/components/schemas/LigneDiagnostic" }
+          }
+        }
+      },
+      "CorrectionProbabiliteBase": {
+        "type": "object",
+        "description": "EF-P3.6 — corps de l'UNIQUE derogation au gel de RG-P04 (docs/api.md ligne 121). LES DEUX CHAMPS SONT OBLIGATOIRES, ENSEMBLE : le trigger trg_entree_pipeline_gel n'admet la modification de probabilite_base que si corrige_par ET motif_correction sont renseignes par le MEME UPDATE. Un CHECK en base tient l'invariant ((corrige_par IS NULL) = (motif_correction IS NULL)).",
+        "required": ["probabilite_base", "motif"],
+        "properties": {
+          "probabilite_base": {
+            "type": "string",
+            "pattern": "^[01]\\.[0-9]{4}$",
+            "examples": ["0.1200"],
+            "description": "CHAINE A QUATRE DECIMALES, EXACTEMENT QUATRE, JAMAIS UN NOMBRE JSON (ADR-L5-01). '0.12', 0.12 et 12 sont refuses en 422 DE FORME : le serveur ne devine pas une echelle sur une valeur qui pilote le CA pondere de l'affaire. Bornes [0.0001 ; 1.0000] — plus larges que celles d'une etape de bareme, parce qu'une base corrigee a la main n'est plus tenue par le bareme. DOIT RESTER <= plafond : au-dela, RG-P08 ferait DECROITRE la probabilite quand le score monte. Refus en 422 DE FORME, la FormRequest lisant le plafond FIGE de l'entree ; un CHECK en base est le filet."
+          },
+          "motif": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "OBLIGATOIRE, non vide apres suppression des espaces de bord. Une correction sans motif est une valeur dont plus personne ne saura d'ou elle vient : six mois plus tard, personne ne peut dire si 12 % etait un arbitrage commercial ou une faute de frappe. UN MOTIF ABSENT EST UN 422 DE FORME, SANS CODE — la regle est 'required' dans la FormRequest, et ARCHI-L5 conventions.gestion_erreurs le dit explicitement : ce n'est pas un code metier."
+          }
+        }
+      },
+      "VersionResume": {
+        "type": "object",
+        "description": "Projection d'une VERSION de bareme ou de grille, telle que REFERENCEE par un fait (entree, evaluation). Jamais « la version active » : la version referencee est celle qui etait en vigueur au moment du fait, et elle est immuable (RG-P04, EF-P4.3, ADR-L5-03).",
+        "required": ["id", "version", "statut"],
+        "properties": {
+          "id": { "type": "integer" },
+          "version": { "type": "integer", "minimum": 1 },
+          "statut": { "type": "string", "enum": ["brouillon", "actif", "archive"], "description": "Une entree ou une evaluation peut parfaitement pointer une version 'archive' : c'est le cas NORMAL pour un fait ancien, pas une anomalie." },
+          "date_effet": { "type": ["string", "null"], "format": "date" }
+        }
+      },
+      "EtapeResume": {
+        "type": "object",
+        "description": "Projection de l'etape de bareme choisie a l'entree au pipeline.",
+        "required": ["id", "rang", "libelle"],
+        "properties": {
+          "id": { "type": "integer" },
+          "rang": { "type": "integer", "minimum": 1 },
+          "libelle": { "type": "string", "maxLength": 120 }
+        }
+      },
+      "EntreePipeline": {
+        "type": "object",
+        "description": "RG-P03, RG-P04, RG-P05, EF-P3.4, EF-P3.6, EF-P5.3 — l'entree d'une piste au pipeline. UNE SEULE PAR PISTE (UNIQUE (piste_id)).\n\nLE GEL EST PAR COLONNE, PAS PAR LIGNE (ADR-L5-02, trigger trg_entree_pipeline_gel).\n- IMMUABLES SANS AUCUNE EXCEPTION : piste_id, bareme, etape, concurrence_a_entree, plafond, date_entree. Le trigger refuse en base ; une tentative se traduit en 409 code 'entree_figee', jamais en 500.\n- IMMUABLE SAUF ACTE MOTIVE : probabilite_base, modifiable UNIQUEMENT par PATCH /pilotage/pistes/{id}/entree/base, qui ecrit corrige_par ET motif_correction dans le MEME UPDATE (EF-P3.6, seule derogation admise par le trigger).\n- LIBREMENT MODIFIABLES : ligne_offre_id (RG-P02, tant que la piste n'est pas close) et montant_estime (EF-P5.3, tant qu'aucune offre n'est emise).\nCES DEUX COLONNES, ET ELLES SEULES, SE MODIFIENT PAR PATCH /pilotage/pistes/{id}/entree, corps EcritureEntreePipelinePartielle. Ce chemin a ete AJOUTE SUR ARBITRAGE MOA apres la premiere version de ce contrat : docs/api.md ne le publiait pas, la lacune avait ete signalee en x-ambiguites-moa AMB-L5-06, et la MOA a tranche qu'il s'agissait du chemin d'acces manquant d'une exigence deja ecrite (EF-P5.3), non d'une regle nouvelle. Ce chemin N'ATTEINT AUCUNE des colonnes figees ci-dessus, et ne duplique PAS la derogation de probabilite_base.",
+        "required": ["id", "piste", "ligne_offre", "bareme", "etape", "concurrence_a_entree", "probabilite_base", "plafond", "montant_estime", "date_entree"],
+        "properties": {
+          "id": { "type": "integer" },
+          "piste": { "$ref": "#/components/schemas/PisteResume" },
+          "ligne_offre": { "$ref": "#/components/schemas/LigneOffreResume" },
+          "bareme": { "$ref": "#/components/schemas/VersionResume" },
+          "etape": { "$ref": "#/components/schemas/EtapeResume" },
+          "concurrence_a_entree": {
+            "type": "string",
+            "enum": ["oui", "non", "inconnu"],
+            "description": "COPIE de core.piste.concurrence AU MOMENT DE L'ENTREE, et c'est tout le sens du suffixe _a_entree. RG-P05 rend core.piste.concurrence modifiable a tout moment, et cette modification ne doit RIEN changer a la probabilite de base — elle agit sur le SCORE, par un critere de la grille. Deux colonnes distinctes dans deux schemas distincts : le gel ne repose sur aucune discipline de developpeur. Le client qui affiche les deux DOIT les nommer differemment, sans quoi un utilisateur croira a une incoherence."
+          },
+          "probabilite_base": {
+            "type": "string",
+            "pattern": "^[01]\\.[0-9]{4}$",
+            "examples": ["0.0500"],
+            "description": "CHAINE A QUATRE DECIMALES, JAMAIS UN NOMBRE JSON (ADR-L5-01). COPIE — pas derivee — de la probabilite de l'etape choisie, dans la colonne dictee par concurrence_a_entree. C'est le PREMIER PILIER de RG-P04 : aucune valeur du bareme n'est relue apres l'entree. Bornes [0.0001 ; 1.0000], plus larges que celles d'une etape : une base CORRIGEE a la main par un responsable (EF-P3.6) n'est plus tenue par le bareme."
+          },
+          "plafond": {
+            "type": "string",
+            "pattern": "^0\\.[0-9]{4}$",
+            "examples": ["0.9000"],
+            "description": "CHAINE A QUATRE DECIMALES. COPIE de la probabilite de la DERNIERE etape du bareme, dans la colonne dictee par concurrence_a_entree (docs/calculs.md lignes 30-32). Bornes [0.0100 ; 0.9900] : il provient toujours d'une etape. IMMUABLE SANS EXCEPTION. INVARIANT : probabilite_base <= plafond, tenu par un CHECK — avec une base superieure au plafond, RG-P08 ferait DECROITRE la probabilite quand le score monte, et personne ne le verrait avant d'avoir compare deux pistes."
+          },
+          "montant_estime": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA, sans centimes (CLAUDE.md regle 6). JAMAIS ECRASE PAR LE MONTANT D'UN DEVIS : la valeur de piste est une DERIVEE lue a la demande (devis actif, sinon ce montant, docs/calculs.md § 2), et la dupliquer ici violerait l'interdit « aucune colonne dupliquant une donnee core »."
+          },
+          "date_entree": { "type": "string", "format": "date", "description": "DATE METIER SANS HEURE. Immuable." },
+          "auteur": { "$ref": "#/components/schemas/UtilisateurResume" },
+          "corrige_par": {
+            "description": "EF-P3.6 — utilisateur ayant corrige la probabilite de base, ou null si elle n'a jamais ete corrigee. INVARIANT tenu par un CHECK en base : corrige_par est null SI ET SEULEMENT SI motif_correction est null.",
+            "oneOf": [
+              { "$ref": "#/components/schemas/UtilisateurResume" },
+              { "type": "null" }
+            ]
+          },
+          "motif_correction": { "type": ["string", "null"], "maxLength": 255, "description": "EF-P3.6 — motif OBLIGATOIRE de la correction. Non vide apres btrim. Une correction sans motif est une valeur dont plus personne ne saura d'ou elle vient." },
+          "probabilite": {
+            "type": ["string", "null"],
+            "pattern": "^[01]\\.[0-9]{4}$",
+            "description": "RG-P08, RG-P09 — probabilite COURANTE, RECALCULEE a chaque lecture, JAMAIS STOCKEE (ADR-L5-08). Egale a probabilite_base tant qu'aucune evaluation n'existe. null est impossible ici : une entree existe, donc la probabilite existe."
+          },
+          "valeur_piste": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA. RG-P11, RG-P13, docs/calculs.md § 2 : total HT du devis actif + (recurrent mensuel x duree de comptabilisation de la filiale, defaut 12 mois) ; a defaut de devis, montant_estime. Derivee, jamais stockee."
+          },
+          "source_valeur": { "type": "string", "enum": ["devis", "montant_estime"], "description": "Dit LAQUELLE des deux sources a fourni valeur_piste. Sans ce champ, un utilisateur ne peut pas comprendre pourquoi la valeur a change quand un devis a ete emis." },
+          "ca_pondere": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA. valeur_piste x probabilite, arrondi au demi superieur EN ARITHMETIQUE ENTIERE : intdiv(valeur_piste x probabilite_e4 + 5000, 10000). AUCUN PRODUIT FLOTTANT N'INTERVIENT, ni en PHP ni en SQL (ADR-L5-01)."
+          },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "EcritureEntreePipeline": {
+        "type": "object",
+        "description": "Corps d'entree au pipeline (docs/api.md lignes 118-119). filiale_id, bareme_id, plafond, probabilite_base et date_entree NE SONT PAS ACCEPTES : ils sont DERIVES ou COPIES par Pilotage\\Services\\EntreeAuPipeline. Accepter probabilite_base ou plafond du client reviendrait a laisser le navigateur fixer la probabilite d'une affaire, c'est-a-dire a vider RG-P04 de son sens.",
+        "required": ["ligne_offre_id", "etape_bareme_id", "montant_estime"],
+        "properties": {
+          "ligne_offre_id": { "type": "integer", "minimum": 1, "description": "RG-P02 — ligne d'offre principale de la piste. Doit appartenir a la filiale et etre ACTIVE : une ligne desactivee est refusee en 422 code 'ligne_offre_inactive'. Le choix est libre : il n'est PAS contraint a l'ensemble propose par EF-P2.2." },
+          "etape_bareme_id": { "type": "integer", "minimum": 1, "description": "EF-P3.4 — etape du bareme ACTIF de la filiale, choisie par le commercial. Une etape appartenant a une version 'brouillon' ou 'archive' est refusee en 422 DE FORME : la probabilite de base doit venir de la version en vigueur, sans quoi RG-P04 gelerait une valeur qui n'a jamais ete en vigueur." },
+          "montant_estime": { "type": "integer", "minimum": 0, "description": "ENTIER FCFA, sans centimes. Un nombre a virgule est refuse en 422 DE FORME. EF-P5.3 : c'est une estimation, remplacee dans les calculs par le devis des qu'il en existe un — mais jamais ecrasee en base." },
+          "concurrence": {
+            "type": ["string", "null"],
+            "enum": ["oui", "non", "inconnu", null],
+            "description": "CONFIRMATION FACULTATIVE, PAS UNE SAISIE. docs/api.md ligne 118 publie ce champ dans le corps ; ARCHI-L5 impose que concurrence_a_entree soit COPIE de core.piste.concurrence, et INTERDIT a pilotage d'ecrire dans core. L'arbitrage (x-arbitrages ARB-L5-04) : si le champ est absent, la valeur courante de la piste est copiee ; s'il est FOURNI et DIFFERENT de core.piste.concurrence, la requete est refusee en 422 DE FORME — la vue du client est perimee, et geler une valeur que l'utilisateur croit differente de celle affichee produirait une base inexplicable. Ce champ ne modifie JAMAIS core.piste.concurrence : pour la changer, il faut passer par PATCH /pistes/{id} du module core."
+          }
+        }
+      },
+      "EcritureEntreePipelinePartielle": {
+        "type": "object",
+        "description": "RG-P02, RG-P11, EF-P5.3 — corps de l'UNIQUE chemin de modification d'une entree deja ouverte, hors derogation de base. IL N'ACCEPTE QUE DEUX CHAMPS, ET C'EST TOUT SON INTERET.\n\nCE SCHEMA EST LA LISTE BLANCHE DU GEL RG-P04. ARCHI-L5 standards.gel_des_valeurs_a_l_entree classe les colonnes de pilotage.entree_pipeline en trois familles ; ce corps n'expose QUE la troisieme.\n- FIGEES SANS AUCUNE EXCEPTION, ABSENTES D'ICI : piste_id, bareme_id, etape_bareme_id, concurrence_a_entree, plafond, date_entree. Elles ne sont pas « facultatives », elles n'existent pas dans ce corps : la FormRequest les declare 'prohibited' et les refuse en 422 DE FORME, SANS code, AVANT tout acces a la base. Le trigger trg_entree_pipeline_gel (ADR-L5-02) reste le filet en dessous, mais il ne doit jamais avoir a se declencher sur ce chemin — c'est pourquoi 'entree_figee' n'est PAS publie sur cette operation.\n- FIGEE SAUF ACTE MOTIVE, ABSENTE D'ICI AUSSI : probabilite_base. Sa derogation a SA PROPRE ROUTE, PATCH /pilotage/pistes/{id}/entree/base, parce qu'elle exige corrige_par et motif_correction dans le MEME UPDATE et un role de supervision. LA DUPLIQUER ICI LA RENDRAIT MODIFIABLE PAR ACCIDENT, PAR UN COMMERCIAL, ET SANS MOTIF — exactement ce que EF-P3.6 interdit. Elle est donc 'prohibited' ici : un corps qui la porte est un 422 DE FORME.\n- LIBREMENT MODIFIABLES, LES SEULES ICI : ligne_offre_id et montant_estime.\n\nAUCUN AUTRE CHAMP N'EST ACCEPTE : id, filiale_id, corrige_par, motif_correction, created_by, created_at sont refuses en 422 DE FORME.\n\nCE CORPS NE SUPPRIME RIEN ET N'ANNULE RIEN : il n'existe aucune route DELETE sur une entree au pipeline, ni ici ni ailleurs (CLAUDE.md regle 4). Une piste qui ne doit plus etre au pipeline est close dans core, elle ne perd pas son entree.",
+        "minProperties": 1,
+        "properties": {
+          "ligne_offre_id": { "type": "integer", "minimum": 1, "description": "RG-P02 — nouvelle ligne d'offre principale de la piste. MODIFIABLE TANT QUE LA PISTE N'EST PAS CLOSE : sur une piste close, 409 code 'piste_close'. Memes controles qu'a l'entree : la ligne doit appartenir a la filiale du contexte — sinon 422 DE FORME, comme une ligne inexistante — et etre ACTIVE — sinon 422 code 'ligne_offre_inactive'. CHANGER LA LIGNE D'OFFRE NE TOUCHE NI probabilite_base NI plafond NI etape : la ligne d'offre ne participe pas au bareme d'entree, elle qualifie CE QUI est vendu, pas la maturite de l'affaire. Les evaluations passees ne sont ni rejouees ni invalidees." },
+          "montant_estime": { "type": "integer", "minimum": 0, "description": "EF-P5.3 — ENTIER FCFA, sans centimes (CLAUDE.md regle 6). Un nombre a virgule, une chaine ou un negatif sont refuses en 422 DE FORME. MODIFIABLE TANT QU'AUCUNE OFFRE N'EST EMISE : des qu'un devis est emis sur la piste, RG-P11 fait de la valeur de piste le total de ce devis, le montant estime ne pilote plus rien, et le modifier ne ferait que donner l'illusion d'agir sur le CA pondere — d'ou le refus en 409 code 'offre_deja_emise'. LE MONTANT DEJA EN BASE N'EST JAMAIS EFFACE POUR AUTANT : il reste la trace de l'estimation d'origine et redevient la source de valeur si le devis cesse d'etre actif (champ source_valeur d'EntreePipeline)." }
+        }
+      },
+      "LigneOffreResume": {
+        "type": "object",
+        "description": "Projection minimale d'une ligne d'offre, pour rattacher une entree ou une ligne de pipeline sans rendre le referentiel entier.",
+        "required": ["id", "libelle"],
+        "properties": {
+          "id": { "type": "integer" },
+          "libelle": { "type": "string", "maxLength": 120 },
+          "actif": { "type": "boolean", "description": "Rendu pour que le client puisse signaler une ligne d'offre desactivee encore portee par une entree existante. Une entree n'est PAS invalidee par la desactivation de sa ligne d'offre (EF-P2.4)." }
+        }
+      },
+      "PisteEnAttenteEntree": {
+        "type": "object",
+        "description": "Une piste qualifiee qui n'a pas encore d'entree au pipeline (docs/api.md ligne 117).\n\nCET ENSEMBLE EST DERIVE, IL N'EST PAS UNE TABLE. docs/architecture.md ligne 48 annonce que l'ecouteur OuvrirEntreePipeline « cree une entree en attente de bareme » ; c'est IMPOSSIBLE avec le dictionnaire — pilotage.entree_pipeline exige ligne_offre_id, bareme_id, etape_bareme_id, concurrence_a_entree, probabilite_base, plafond et montant_estime, dont aucun ne peut etre renseigne par un automate (EF-P3.4, EF-P5.3 les font choisir par le commercial). L'ecouteur n'insere donc rien, et la file est la difference « pistes au statut en_cours SANS entree_pipeline » (ADR-L5-05). Contradiction documentaire portee a la MOA : x-ambiguites-moa AMB-L5-01.",
+        "required": ["piste", "date_qualification"],
+        "properties": {
+          "piste": { "$ref": "#/components/schemas/PisteResume" },
+          "date_qualification": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "DATE METIER du passage au statut 'en_cours' (RG-P03), lue dans l'historique de statut de core. null si la piste porte le statut sans trace d'historique — reprise de donnees. null dit « date inconnue », jamais « aujourd'hui » : un automate qui substituerait now() fabriquerait une anciennete fausse."
+          },
+          "anciennete_jours": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "description": "Nombre de jours depuis date_qualification. null quand date_qualification est null — et alors le client n'affiche pas 0, il affiche « inconnue »."
+          },
+          "lignes_offre_proposees": {
+            "type": "array",
+            "description": "EF-P2.2, RG-P02 — PROPOSITION, jamais imposition. Lignes d'offre dont au moins une categorie de solution figure parmi les categories visees par la piste (core.piste_categorie_solution x pilotage.ligne_offre_categorie). Le commercial tranche : aucune contrainte ne force entree_pipeline.ligne_offre_id a appartenir a cet ensemble. Tableau VIDE quand aucune correspondance n'existe — un tableau vide dit ici « rien a proposer », ce qui n'est pas une indisponibilite : l'appariement, lui, a bien ete calcule.",
+            "items": { "$ref": "#/components/schemas/LigneOffreResume" }
+          },
+          "montant_estime_devis": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "description": "ENTIER FCFA, ou null. Valeur du devis actif de core s'il en existe un (statut emis ou accepte, version la plus haute), pour aider a saisir montant_estime. null = aucun devis exploitable, PAS zero : un montant a zero serait une affaire sans valeur, une absence de devis est une affaire non chiffree. Le budget client (core.piste.budget_alloue) n'est JAMAIS une valeur de pipeline (docs/calculs.md ligne 61) et n'est pas rendu ici."
+          }
+        }
+      },
+      "PagePisteEnAttenteEntree": {
+        "type": "object",
+        "required": ["data", "meta"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/PisteEnAttenteEntree" } },
+          "meta": { "$ref": "#/components/schemas/Meta" }
+        }
+      },
+      "EcritureOptionCritere": {
+        "type": "object",
+        "description": "Une option soumise a la creation d'une grille de scoring (EF-P4.1).",
+        "required": ["libelle", "points", "ordre"],
+        "properties": {
+          "libelle": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "points": { "type": "integer", "minimum": 0, "maximum": 100, "description": "ENTIER. Jamais un decimal, jamais une chaine : les points sont des points, pas une probabilite. Borne de ligne 0..100 ; la somme des MAXIMA vaut 100 (RG-P06), ce qui se verifie sur l'ensemble et non sur la ligne." },
+          "ordre": { "type": "integer", "minimum": 0, "maximum": 32767, "description": "Unique dans le critere. SUR UN CRITERE source_preremplissage = 'couverture_decisionnelle', L'ORDRE EST SEMANTIQUE : ADR-L5-06 apparie le palier n de RG-P06 a l'option de rang n — 1 Aucun, 2 Partiel, 3 Direct, 4 Engage. Un tel critere qui ne porte pas EXACTEMENT quatre options est accepte mais ne recevra AUCUNE proposition : on ne devine pas une correspondance, proposer au hasard serait pire que ne rien proposer." }
+        }
+      },
+      "EcritureCritereScoring": {
+        "type": "object",
+        "description": "Un critere soumis a la creation d'une grille de scoring (EF-P4.1, EF-P4.7).",
+        "required": ["libelle", "ordre", "options"],
+        "properties": {
+          "libelle": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "description": { "type": ["string", "null"], "maxLength": 2000 },
+          "ordre": { "type": "integer", "minimum": 0, "maximum": 32767, "description": "Unique dans la grille." },
+          "source_preremplissage": {
+            "type": ["string", "null"],
+            "enum": ["couverture_decisionnelle", "concurrence", "porteur_interne", null],
+            "default": null,
+            "description": "LISTE BLANCHE, refusee en 422 DE FORME hors enum. La liste blanche existe parce qu'une faute de frappe sur cette colonne ne provoquerait AUCUNE erreur : elle desactiverait SILENCIEUSEMENT le preremplissage, et le commercial saisirait a la main un critere qu'il croyait propose. AU PLUS UN critere par grille peut porter une source donnee : deux criteres 'couverture_decisionnelle' rendraient la proposition ambigue. Refus en 422 de forme."
+          },
+          "options": {
+            "type": "array",
+            "minItems": 2,
+            "description": "AU MOINS DEUX OPTIONS. LECTURE DE L'ARCHITECTE, NOMMEE COMME TELLE (ADR-L5-04, x-ambiguites-moa AMB-L5-05a) : le CDC ne l'ecrit pas. Un critere a option unique ne discrimine rien, et son point minimal gonfle mecaniquement le plancher score_min sans jamais recompenser un progres. Regle de FormRequest, donc 422 DE FORME ; ActivationGrille la reverifie.",
+            "items": { "$ref": "#/components/schemas/EcritureOptionCritere" }
+          }
+        }
+      },
+      "EcritureGrilleScoring": {
+        "type": "object",
+        "description": "Corps de creation d'une VERSION de grille de scoring (docs/api.md ligne 114). LA VERSION NAIT EN BROUILLON. 'version', 'statut', 'date_effet', 'score_min', 'filiale_id' et 'auteur_id' NE SONT PAS ACCEPTES EN ENTREE — score_min en particulier est une VALEUR CALCULEE (somme des options minimales, EF-P4.2), JAMAIS SAISIE : l'accepter du client permettrait de fabriquer une grille dont le plancher ne correspond pas a ses options, ce qui fausserait RG-P08 sans qu'aucune erreur n'apparaisse.",
+        "required": ["criteres"],
+        "properties": {
+          "criteres": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/components/schemas/EcritureCritereScoring" }
+          }
+        }
+      },
+      "EcritureEtapeBareme": {
+        "type": "object",
+        "description": "Une etape soumise a la creation d'un bareme d'entree (EF-P3.1, EF-P3.2).",
+        "required": ["rang", "libelle", "proba_avec_concurrence", "proba_sans_concurrence"],
+        "properties": {
+          "rang": { "type": "integer", "minimum": 1, "maximum": 32767, "description": "Unique dans le tableau soumis. Les rangs doivent former une suite d'entiers CONSECUTIFS a partir de 1 : un trou rendrait « la derniere etape », d'ou est copie le plafond, dependante de l'ordre de lecture." },
+          "libelle": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Unique dans le bareme, insensible a la casse et aux espaces de bord." },
+          "proba_avec_concurrence": {
+            "type": "string",
+            "pattern": "^0\\.[0-9]{4}$",
+            "examples": ["0.0500"],
+            "description": "CHAINE A QUATRE DECIMALES, EXACTEMENT QUATRE. '0.05', '0.050', 0.05 (nombre JSON) et 5 sont TOUS refuses en 422 DE FORME. Ce n'est pas du purisme : le serveur ne doit jamais avoir a deviner une echelle, et un nombre JSON ne survit pas au quatrieme chiffre dans certaines implementations clientes (ADR-L5-01). Valeur dans [0.0100 ; 0.9900] (EF-P3.2)."
+          },
+          "proba_sans_concurrence": {
+            "type": "string",
+            "pattern": "^0\\.[0-9]{4}$",
+            "examples": ["0.1000"],
+            "description": "Memes regles. Doit etre >= proba_avec_concurrence (EF-P3.2) : une affaire sans concurrent ne se gagne pas moins souvent qu'avec."
+          }
+        }
+      },
+      "EcritureBaremeEntree": {
+        "type": "object",
+        "description": "Corps de creation d'une VERSION de bareme d'entree (docs/api.md ligne 113). LA VERSION NAIT EN BROUILLON : la creation ne met rien en vigueur, l'activation est un acte distinct (POST /pilotage/baremes/{id}/activer, ADR-L5-03). 'version', 'statut', 'date_effet', 'filiale_id' et 'auteur_id' NE SONT PAS ACCEPTES EN ENTREE — version est le successeur du maximum de la filiale, statut vaut 'brouillon', date_effet est posee a l'activation, filiale_id vient du contexte, auteur_id de l'utilisateur authentifie. Tout autre champ est refuse en 422 de forme (prohibited).",
+        "required": ["etapes"],
+        "properties": {
+          "etapes": {
+            "type": "array",
+            "minItems": 2,
+            "description": "AU MOINS DEUX ETAPES. Un bareme a une seule etape n'a pas de progression : sa base et son plafond seraient la meme valeur, et RG-P08 rendrait une constante. Le minimum est une regle de FormRequest, donc un 422 DE FORME sans code ; ActivationBareme le reverifie a l'activation (ADR-L5-03).",
+            "items": { "$ref": "#/components/schemas/EcritureEtapeBareme" }
+          }
+        }
+      },
+      "EtapeBareme": {
+        "type": "object",
+        "description": "EF-P3.1, EF-P3.2 — une etape du bareme d'entree. Rendue ENTIERE avec son bareme, jamais paginee.",
+        "required": ["id", "rang", "libelle", "proba_avec_concurrence", "proba_sans_concurrence"],
+        "properties": {
+          "id": { "type": "integer" },
+          "rang": { "type": "integer", "minimum": 1, "description": "smallint >= 1, unique dans le bareme. Le rang ordonne la progression commerciale ; la DERNIERE etape porte le plafond copie dans entree_pipeline." },
+          "libelle": { "type": "string", "maxLength": 120, "description": "Unique dans le bareme, insensible a la casse et aux espaces de bord." },
+          "proba_avec_concurrence": {
+            "type": "string",
+            "pattern": "^0\\.[0-9]{4}$",
+            "examples": ["0.0500", "0.9000"],
+            "description": "CHAINE DECIMALE A QUATRE DECIMALES, JAMAIS UN NOMBRE JSON (ADR-L5-01, CLAUDE.md regle 6). Bornes [0.0100 ; 0.9900] tenues par un CHECK : c'est la lecture PRECISE d'EF-P3.2 (« comprises entre 1 et 99 % »), qui satisfait le « valeurs dans ]0,1[ » de docs/schema-donnees.md ligne 542."
+          },
+          "proba_sans_concurrence": {
+            "type": "string",
+            "pattern": "^0\\.[0-9]{4}$",
+            "examples": ["0.1000"],
+            "description": "Memes regles. INVARIANT DE LIGNE, tenu par un CHECK en base : proba_sans_concurrence >= proba_avec_concurrence (EF-P3.2). Une comparaison de CHAINES a 4 decimales de meme forme est equivalente a la comparaison numerique ; le client n'a donc aucune raison de convertir en flottant pour verifier."
+          }
+        }
+      },
+      "OptionCritere": {
+        "type": "object",
+        "description": "EF-P4.1 — une option d'un critere de scoring. Rendue ENTIERE avec sa grille, jamais paginee : paginer une grille rendrait la somme des maxima = 100 invisible a l'utilisateur qui la parametre (ARCHI-L5 standards.pagination).",
+        "required": ["id", "libelle", "points", "ordre"],
+        "properties": {
+          "id": { "type": "integer" },
+          "libelle": { "type": "string", "maxLength": 120 },
+          "points": { "type": "integer", "minimum": 0, "maximum": 100, "description": "ENTIER, jamais un decimal. Borne de LIGNE seulement (CHECK 0..100) : « la somme des maxima vaut 100 » (RG-P06) est une contrainte d'AGREGAT sur trois tables, elle ne peut pas etre un CHECK et est portee par ActivationGrille (ADR-L5-04)." },
+          "ordre": { "type": "integer", "minimum": 0, "maximum": 32767, "description": "Unique dans le critere. PORTE UNE SEMANTIQUE pour un critere preremplissable : ADR-L5-06 apparie le palier n de RG-P06 a l'option de rang n. Un critere 'couverture_decisionnelle' qui ne porte pas EXACTEMENT quatre options ne recoit AUCUNE proposition — on ne devine pas une correspondance." }
+        }
+      },
+      "CritereScoring": {
+        "type": "object",
+        "description": "EF-P4.1, EF-P4.7 — un critere d'une grille de scoring, avec toutes ses options.",
+        "required": ["id", "libelle", "ordre", "options"],
+        "properties": {
+          "id": { "type": "integer" },
+          "libelle": { "type": "string", "maxLength": 120 },
+          "description": { "type": ["string", "null"] },
+          "ordre": { "type": "integer", "minimum": 0, "maximum": 32767, "description": "Unique dans la grille." },
+          "source_preremplissage": {
+            "type": ["string", "null"],
+            "enum": ["couverture_decisionnelle", "concurrence", "porteur_interne", null],
+            "description": "LISTE BLANCHE. Dit DE QUOI le critere se prerempli, JAMAIS AVEC QUOI : aucune valeur n'est stockee ici. null = saisie entierement manuelle. 'couverture_decisionnelle' porte EF-P4.7 et RG-P06, 'concurrence' porte RG-P05 — les deux sont implementes en L5. 'porteur_interne' (EF-P4.8, priorite Could) est ADMIS PAR LE SCHEMA MAIS NON IMPLEMENTE EN L5 : un critere qui le porte est rendu avec preremplissage = null, ce qui est le comportement d'un critere sans source. La valeur est admise des maintenant pour qu'ajouter la fonction ne coute pas une migration de CHECK."
+          },
+          "options": { "type": "array", "items": { "$ref": "#/components/schemas/OptionCritere" } }
+        }
+      },
+      "Bareme": {
+        "type": "object",
+        "description": "UNE VERSION de bareme d'entree OU de grille de scoring. Les deux familles partagent le chemin /pilotage/baremes (docs/api.md lignes 112-115), le meme cycle de vie (brouillon -> actif -> archive), la meme unicite (filiale_id, version) et la meme garantie d'AU PLUS UNE version 'actif' par filiale et par famille (index unique partiel, ADR-L5-03).\n\nLE CHAMP 'type' EST OBLIGATOIRE ET N'EST PAS DECORATIF : les deux familles vivent dans DEUX TABLES distinctes, dont les bigserial se chevauchent. Un identifiant seul est donc AMBIGU dans cet espace de nommage. C'est pourquoi POST /pilotage/baremes/{id}/activer exige un parametre 'type' (voir x-arbitrages ARB-L5-03).\n\nUNE VERSION ACTIVEE EST IMMUABLE : trigger BEFORE UPDATE refusant toute modification d'une ligne dont l'ancien statut est 'actif' ou 'archive', a la seule exception de la transition 'actif' -> 'archive'. Un bareme ne se corrige pas : on en cree une nouvelle version. C'est ce qui fait qu'une relecture de la version referencee par une entree rend TOUJOURS la meme valeur (RG-P04).",
+        "required": ["id", "type", "version", "statut", "created_at", "updated_at"],
+        "properties": {
+          "id": { "type": "integer" },
+          "type": {
+            "type": "string",
+            "enum": ["entree", "scoring"],
+            "description": "'entree' = pilotage.bareme_entree (RG-P02, EF-P3.1) ; 'scoring' = pilotage.grille_scoring (RG-P06, EF-P4.1). DISCRIMINANT OBLIGATOIRE : sans lui, un identifiant de cet espace de nommage ne designe rien."
+          },
+          "version": { "type": "integer", "minimum": 1, "description": "smallint >= 1, unique par filiale et par famille. Une version est une LIGNE, jamais un champ modifie (ADR-L5-03)." },
+          "date_effet": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "DATE METIER SANS HEURE (ARCHI-L5 standards.format_date). null tant que la version est en brouillon ; NOT NULL des l'activation (CHECK). Une version active sans date d'effet rendrait RG-P04 inauditable : on ne pourrait plus dire quelle version etait en vigueur a une entree donnee. ACTIVATION DIFFEREE A UNE DATE FUTURE NON SUPPORTEE EN L5 : date_effet est la date d'activation, passee ou du jour (ADR-L5-03, signale en x-ambiguites-moa)."
+          },
+          "statut": {
+            "type": "string",
+            "enum": ["brouillon", "actif", "archive"],
+            "description": "AU PLUS UN 'actif' par filiale et par famille, garanti par un index unique partiel et non par une discipline applicative : deux activations concurrentes le violeraient sans lui, et l'entree suivante prendrait une version au hasard de l'ordre des lignes."
+          },
+          "score_min": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "GRILLES DE SCORING UNIQUEMENT ; null quand type = 'entree'. VALEUR CALCULEE — somme des options MINIMALES de chaque critere (EF-P4.2) —, JAMAIS SAISIE. Elle est le plancher de progression de RG-P08. Sur une version 'actif' elle est bornee a 0..99 par un CHECK : score_min = 100 annulerait le denominateur (100 - score_min) de RG-P08. Sur un brouillon la valeur est INDICATIVE, recalculee et reecrite par ActivationGrille ; seule celle d'une version 'actif' fait foi."
+          },
+          "auteur": { "$ref": "#/components/schemas/UtilisateurResume" },
+          "etapes": {
+            "type": ["array", "null"],
+            "description": "type = 'entree' UNIQUEMENT ; null ou absent quand type = 'scoring'. Ensemble COMPLET, non pagine, trie par rang croissant.",
+            "items": { "$ref": "#/components/schemas/EtapeBareme" }
+          },
+          "criteres": {
+            "type": ["array", "null"],
+            "description": "type = 'scoring' UNIQUEMENT ; null ou absent quand type = 'entree'. Ensemble COMPLET, non pagine, trie par ordre croissant, options comprises.",
+            "items": { "$ref": "#/components/schemas/CritereScoring" }
+          },
+          "somme_maxima": {
+            "type": ["integer", "null"],
+            "description": "type = 'scoring' UNIQUEMENT. Somme des points MAXIMAUX par critere, RECALCULEE A LA LECTURE et rendue pour que l'ecran de parametrage montre l'ecart a 100 AVANT l'activation (RG-P06). Ce n'est pas une colonne : c'est une aide a la saisie. Sur une version 'actif' elle vaut necessairement 100 si l'activation est passee par ActivationGrille."
+          },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "PageBareme": {
+        "type": "object",
+        "required": ["data", "meta"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/Bareme" } },
+          "meta": { "$ref": "#/components/schemas/Meta" }
+        }
+      },
+      "EcritureLigneOffre": {
+        "type": "object",
+        "description": "Corps de creation d'une ligne d'offre (EF-P2.1). filiale_id N'EST JAMAIS ACCEPTE EN ENTREE : il est derive du contexte de filiale par le service — l'accepter du client rouvrirait le cloisonnement par la porte d'entree. created_by et updated_by sont derives de l'utilisateur authentifie.",
+        "required": ["libelle"],
+        "properties": {
+          "libelle": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Non vide apres suppression des espaces de bord (CHECK btrim <> ''). Unique par filiale, insensible a la casse : un doublon est un 422 DE FORME (regle unique), sans code." },
+          "description": { "type": ["string", "null"], "maxLength": 2000 },
+          "ordre": { "type": "integer", "minimum": 0, "maximum": 32767, "default": 0 },
+          "actif": { "type": "boolean", "default": true },
+          "categories_solution_ids": {
+            "type": "array",
+            "description": "EF-P2.2 — identifiants de core.categorie_solution de la MEME filiale. Un identifiant hors filiale ou inexistant est un 422 DE FORME. Les doublons dans le tableau sont refuses (regle distinct) : uq_ligne_offre_categorie les refuserait en base, et un doublon doublerait silencieusement le poids d'une categorie dans la PROPOSITION de ligne d'offre (RG-P02).",
+            "items": { "type": "integer", "minimum": 1 },
+            "uniqueItems": true
+          }
+        }
+      },
+      "EcritureLigneOffrePartielle": {
+        "type": "object",
+        "description": "Corps de modification d'une ligne d'offre. Tous les champs sont facultatifs, AUCUN AUTRE CHAMP N'EST ACCEPTE : id, filiale_id, created_by, created_at sont refuses en 422 DE FORME (regle prohibited). LA DESACTIVATION PASSE PAR actif = false ET C'EST LE SEUL CHEMIN DE SORTIE (EF-P2.4) : il n'existe aucune route DELETE sur cette ressource, ni dans ce contrat, ni ailleurs.",
+        "minProperties": 1,
+        "properties": {
+          "libelle": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "description": { "type": ["string", "null"], "maxLength": 2000 },
+          "ordre": { "type": "integer", "minimum": 0, "maximum": 32767 },
+          "actif": { "type": "boolean", "description": "Passer a false DESACTIVE la ligne : elle disparait des propositions et des listes filtrees actif=true, mais reste lisible et reste referencee par les entrees au pipeline existantes, qui ne sont PAS modifiees. Aucune verification « y a-t-il des pistes ? » n'est faite : la desactivation est toujours autorisee." },
+          "categories_solution_ids": {
+            "type": "array",
+            "description": "REMPLACE l'ensemble des categories rattachees. Un tableau vide detache tout. Memes regles de validation qu'a la creation.",
+            "items": { "type": "integer", "minimum": 1 },
+            "uniqueItems": true
+          }
+        }
+      },
+      "Meta": {
+        "type": "object",
+        "description": "Bloc de pagination unique de toute l'API, identique a API-L1, L2 et L3. 'total' est compte APRES le Global Scope de filiale et le scope de visibilite, JAMAIS sur la table entiere (CA-19bis, defaut mesure en L1 : total = 7 au lieu de 2). Un total non filtre est un canal de fuite inter-filiales aussi surement que les elements eux-memes.",
+        "required": ["page", "par_page", "total", "total_pages"],
+        "properties": {
+          "page": { "type": "integer", "minimum": 1 },
+          "par_page": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Valeur EFFECTIVEMENT appliquee apres plafonnement a 100. Un client qui a demande 500 lit 100 ici : le plafonnement est visible, il n'est pas silencieux." },
+          "total": { "type": "integer", "minimum": 0 },
+          "total_pages": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "ErreurValidation": {
+        "type": "object",
+        "required": ["message", "errors"],
+        "properties": {
+          "message": { "type": "string", "examples": ["Les donnees sont invalides."] },
+          "errors": {
+            "type": "object",
+            "additionalProperties": { "type": "array", "items": { "type": "string" } }
+          },
+          "code": {
+            "type": "string",
+            "description": "PRESENT uniquement quand le refus vient d'un SERVICE (DonneeInvalideMetier). Codes 422 fermes de L5 (ARCHI-L5 conventions.gestion_erreurs, NON NEGOCIABLES) : bareme_incoherent, somme_maxima_invalide, grille_degeneree, score_hors_bornes, option_hors_grille, critere_non_renseigne, ligne_offre_inactive. ABSENT sur tout refus de FORME rendu par une FormRequest — champ manquant, valeur hors enum, champ prohibited, motif absent, par_page non entier. N'EXISTE PAS ET NE DOIT PAS ETRE CREE : 'module_inactif' (c'est un 404) et 'couverture_indisponible' (ce n'est pas une erreur, c'est un etat normal).",
+            "examples": ["somme_maxima_invalide"]
+          }
+        }
+      },
+      "ErreurMetier": {
+        "type": "object",
+        "required": ["message", "code"],
+        "properties": {
+          "message": { "type": "string", "examples": ["Cette piste est deja entree au pipeline (RG-P04)."] },
+          "code": {
+            "type": "string",
+            "description": "Code metier ferme de L5 (ARCHI-L5 conventions.gestion_erreurs) ou identifiant de regle du CDC. Codes 409 de L5 : entree_deja_ouverte, piste_non_qualifiee, entree_figee, aucun_bareme_actif, aucune_grille_active, version_figee, offre_deja_emise, piste_close. Jamais un code technique, jamais un SQLSTATE, jamais un nom de classe.",
+            "examples": ["entree_deja_ouverte"]
+          }
+        }
+      },
+      "UtilisateurResume": {
+        "type": "object",
+        "description": "Projection minimale d'un utilisateur, identique a API-L2 et API-L3. N'expose ni e-mail de connexion, ni role, ni perimetre : ce DTO sert a AFFICHER un nom, pas a deduire des droits.",
+        "required": ["id", "nom", "prenom"],
+        "properties": {
+          "id": { "type": "integer" },
+          "nom": { "type": "string", "maxLength": 100 },
+          "prenom": { "type": "string", "maxLength": 100 }
+        }
+      },
+      "TiersResume": {
+        "type": "object",
+        "description": "Projection courte d'un tiers de core, identique a API-L2 et API-L3.",
+        "required": ["id", "raison_sociale"],
+        "properties": {
+          "id": { "type": "integer" },
+          "raison_sociale": { "type": "string", "maxLength": 200 }
+        }
+      },
+      "PisteResume": {
+        "type": "object",
+        "description": "Projection courte d'une piste de core, identique a API-L3. pilotage LIT core par ses modeles Eloquent : ce n'est pas une violation de module, core est le proprietaire du dictionnaire (ARCHI-L5 conventions.ce_que_pilotage_a_le_droit_de_faire_et_qui_surprend, point a).",
+        "required": ["id", "intitule", "statut"],
+        "properties": {
+          "id": { "type": "integer" },
+          "intitule": { "type": "string", "maxLength": 200 },
+          "statut": {
+            "type": "string",
+            "enum": ["qualification", "en_cours", "offre_emise", "negociation", "gagnee", "perdue", "abandonnee", "veille"]
+          },
+          "concurrence": {
+            "type": "string",
+            "enum": ["oui", "non", "inconnu"],
+            "description": "Valeur COURANTE de core.piste.concurrence, modifiable a tout moment (RG-P05). Elle ne dit RIEN de la valeur figee a l'entree au pipeline : celle-la est entree_pipeline.concurrence_a_entree, et les deux divergent legitimement."
+          },
+          "tiers": { "$ref": "#/components/schemas/TiersResume" },
+          "porteur": { "$ref": "#/components/schemas/UtilisateurResume" }
+        }
+      },
+      "LigneOffre": {
+        "type": "object",
+        "description": "EF-P2.1, EF-P2.4, RG-P02. Referentiel de filiale. AUCUNE SUPPRESSION : une ligne d'offre utilisee par une entree au pipeline ou par une hypothese (L6) ne se supprime pas, elle passe a actif = false. Le filet n'est pas un controle applicatif « y a-t-il des pistes ? » : c'est l'ABSENCE DE TOUT CHEMIN DE SUPPRESSION dans ce contrat.",
+        "required": ["id", "libelle", "ordre", "actif", "created_at", "updated_at"],
+        "properties": {
+          "id": { "type": "integer" },
+          "libelle": { "type": "string", "maxLength": 120, "description": "Unique par filiale, insensible a la casse et aux espaces de bord (uq_ligne_offre_libelle). Deux lignes homonymes rendraient toute repartition de cascade (L6) ininterpretable." },
+          "description": { "type": ["string", "null"] },
+          "ordre": { "type": "integer", "description": "smallint, defaut 0. Ordre d'affichage, pas une cle." },
+          "actif": { "type": "boolean" },
+          "categories_solution": {
+            "type": "array",
+            "description": "EF-P2.2, RG-P02 — categories de solution de core rattachees a cette ligne d'offre (pilotage.ligne_offre_categorie). core.categorie_solution est LA TABLE PIVOT VOULUE entre ce qui est installe chez le tiers et ce qui est vendu : les deux modules pointent vers core, jamais l'un vers l'autre. Sert a PROPOSER une ligne d'offre a l'entree au pipeline ; la proposition n'est jamais imposee.",
+            "items": { "$ref": "#/components/schemas/ReferentielResume" }
+          },
+          "created_at": { "type": "string", "format": "date-time", "description": "ISO 8601, stockage UTC." },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "ReferentielResume": {
+        "type": "object",
+        "description": "Projection minimale d'une entree de referentiel de core (categorie de solution, type d'activite).",
+        "required": ["id", "libelle"],
+        "properties": {
+          "id": { "type": "integer" },
+          "libelle": { "type": "string", "maxLength": 120 }
+        }
+      },
+      "EnsembleLigneOffre": {
+        "type": "object",
+        "description": "Ensemble COMPLET, non pagine (ARCHI-L5 standards.pagination). Aucun bloc 'meta' : il n'y a pas de page a decrire. 'total' est rendu pour confort d'affichage et vaut exactement la taille de 'data' — il n'ouvre aucune fuite, contrairement a un total de pagination calcule hors scope.",
+        "required": ["data", "total"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/LigneOffre" } },
+          "total": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  },
+  "x-arbitrages": [
+    {
+      "id": "ARB-L5-01",
+      "objet": "POST /pilotage/pistes/{id}/entree — 201 Created au lieu du 200 annonce par docs/api.md ligne 120",
+      "constat": "docs/api.md ligne 120 ecrit « -> 200 { probabilite_base, plafond, ca_pondere } ». La meme page, table des conventions ligne 10, admet « 200 / 201 succes » sans discriminer, et TOUTES les creations d'API-L1, API-L2 et API-L3 publient 201.",
+      "decision": "201 Created. Le corps est un SUR-ENSEMBLE de celui annonce : il contient probabilite_base, plafond et ca_pondere, plus la version de bareme, l'etape et la concurrence figees, qui sont necessaires a l'affichage et a l'audit.",
+      "justification": "Un generateur de client produit un chemin d'erreur different selon le code attendu. Publier 200 ici et 201 partout ailleurs sur une creation obligerait chaque client a traiter le cas particulier, et le traitera mal une fois sur deux. Le contrat ne se negocie pas entre dev-backend et dev-frontend : il est tranche ici.",
+      "a_corriger_dans": "docs/api.md ligne 120, par le redacteur du document."
+    },
+    {
+      "id": "ARB-L5-02",
+      "objet": "GET /pilotage/lignes-offre non paginee, contre docs/api.md ligne 4",
+      "constat": "docs/api.md ligne 4 pose « toute liste est paginee (defaut 25, max 100) ». ARCHI-L5 standards.pagination._non_paginees_et_pourquoi impose au contraire de rendre ENTIERS les referentiels de parametrage, lignes d'offre nommement.",
+      "decision": "La ligne d'offre est rendue entiere ; 'page' et 'par_page' sont refuses en 422 de forme sur cette seule route. Toutes les autres listes de L5 — baremes, file d'attente, evaluations, pipeline — sont paginees avec par_page defaut 25, plafond 100, RAMENE et non rejete.",
+      "justification": "Un referentiel de parametrage est borne A L'ECRITURE, pas a la lecture : une filiale a quelques lignes d'offre, et paginer un ensemble de sept elements ajoute un etat au client sans rien proteger. Le refus explicite de 'par_page' vaut mieux qu'une acceptation silencieusement ignoree, qui ferait croire a une pagination inexistante.",
+      "a_corriger_dans": "docs/api.md ligne 4, par une exception nommee pour les referentiels de parametrage."
+    },
+    {
+      "id": "ARB-L5-03",
+      "objet": "POST /pilotage/baremes/{id}/activer — parametre 'type' obligatoire",
+      "constat": "Le chemin /pilotage/baremes couvre DEUX tables, pilotage.bareme_entree et pilotage.grille_scoring (docs/api.md lignes 112-115). Leurs bigserial se chevauchent : /pilotage/baremes/7/activer ne designe aucune ressource de facon certaine.",
+      "decision": "Le parametre de requete 'type' (entree | scoring) est OBLIGATOIRE sur l'activation, et facultatif comme filtre sur la liste. Le DTO Bareme porte un champ 'type' obligatoire, de sorte qu'un identifiant lu dans une liste soit toujours accompagne de sa famille. Un identifiant qui existe dans l'AUTRE famille rend 404, jamais 409.",
+      "justification": "Les deux autres issues etaient pires : inventer deux chemins violerait l'interdiction d'ajouter un chemin absent de docs/api.md ; exposer un identifiant compose contredirait ARCHI-L5 standards.identifiants (bigserial expose tel quel). Exiger le discriminant ne coute qu'un parametre et rend l'ambiguite impossible a ignorer.",
+      "a_corriger_dans": "docs/api.md ligne 115, qui gagnerait a publier ?type."
+    },
+    {
+      "id": "ARB-L5-04",
+      "objet": "POST /pilotage/pistes/{id}/entree — le champ 'concurrence' du corps est une CONFIRMATION, pas une saisie",
+      "constat": "docs/api.md ligne 118 publie 'concurrence' dans le corps. ARCHI-L5 impose que entree_pipeline.concurrence_a_entree soit COPIE de core.piste.concurrence, et INTERDIT a pilotage toute ecriture dans une table de core (conventions.ce_que_pilotage_n_a_pas_le_droit_d_ecrire, point 3).",
+      "decision": "Champ FACULTATIF. Absent : la valeur courante de la piste est copiee. Fourni et EGAL a celle de la piste : accepte, sans effet. Fourni et DIFFERENT : 422 de forme. Il ne modifie JAMAIS core.piste.concurrence ; pour la changer, il faut PATCH /pistes/{id} du module core.",
+      "justification": "Ignorer le champ silencieusement ferait geler une probabilite de base que l'utilisateur croit fondee sur une autre concurrence — une valeur inexplicable, et gelee pour la vie de l'affaire. Le refuser en 'prohibited' contredirait docs/api.md. La confirmation preserve les deux et detecte une vue de client perimee.",
+      "a_corriger_dans": "docs/api.md ligne 118, qui gagnerait a marquer 'concurrence' comme confirmation."
+    },
+    {
+      "id": "ARB-L5-05",
+      "objet": "Le preremplissage est rendu SUR GET /pilotage/pistes/{id}/evaluations, sans chemin nouveau",
+      "constat": "ADR-L5-06 impose que la reponse d'API porte explicitement { valeur_proposee, source } pour les criteres preremplissables. Aucun chemin de formulaire n'est publie par docs/api.md.",
+      "decision": "Le bloc 'grille_active' est rendu A COTE de la page d'historique, sur la route deja publiee. Aucun chemin n'est invente.",
+      "justification": "L'ecran qui saisit une evaluation affiche toujours l'historique ; les separer imposerait deux appels systematiques. Et surtout : inventer /pilotage/pistes/{id}/evaluations/formulaire serait creer une route que le cahier des charges ne porte pas.",
+      "a_corriger_dans": "rien — la forme tient dans le chemin publie."
+    }
+  ],
+  "x-ambiguites-moa": [
+    {
+      "id": "AMB-L5-01",
+      "objet": "CONTRADICTION DOCUMENTAIRE — docs/architecture.md ligne 48 contre docs/schema-donnees.md lignes 554-559 et docs/api.md ligne 117",
+      "constat": "docs/architecture.md annonce que l'ecouteur OuvrirEntreePipeline « cree une entree en attente de bareme ». C'est impossible avec le dictionnaire : pilotage.entree_pipeline exige ligne_offre_id, bareme_id, etape_bareme_id, concurrence_a_entree, probabilite_base, plafond et montant_estime, dont aucun ne peut etre renseigne par un automate. docs/api.md ligne 117 definit d'ailleurs la file comme un ensemble DERIVE.",
+      "effet_sur_ce_contrat": "GET /pilotage/pistes/en-attente-entree rend un ensemble DERIVE par difference. Aucune ligne n'est creee par un automate.",
+      "a_trancher_par": "MOA / redacteur de docs/architecture.md : corriger la ligne 48, ou ajouter au dictionnaire un etat « en attente » — ce qui rendrait sept colonnes nullables et RG-P04 ininterpretable.",
+      "reprise_de": "ARCHI-L5 ambiguites_moa_a_trancher AMB-L5-01, non levee a ce jour."
+    },
+    {
+      "id": "AMB-L5-02",
+      "objet": "RG-P06 — couverture strictement superieure a 75 % SANS decideur de poids 4 rencontre",
+      "constat": "RG-P06 et docs/calculs.md lignes 138-141 enumerent quatre paliers, mais ne nomment nulle part le cas « au-dela de 75 % sans decideur de poids 4 ».",
+      "effet_sur_ce_contrat": "Classe au palier 3 (Direct), choix conservateur qui ne surevalue jamais l'acces au spectre. La valeur restant CONFIRMABLE par le commercial, une erreur est corrigeable a la saisie.",
+      "a_trancher_par": "MOA. Si la reponse est « Engage », le predicat du poids 4 devient inutile et RG-P06 se simplifie.",
+      "reprise_de": "ARCHI-L5 ambiguites_moa_a_trancher AMB-L5-02, non levee a ce jour."
+    },
+    {
+      "id": "AMB-L5-03",
+      "objet": "docs/api.md ligne 113 annote POST /pilotage/baremes/entree « valide RG-P02, EF-P3.2 »",
+      "constat": "RG-P02 traite de la LIGNE D'OFFRE PRINCIPALE D'UNE PISTE (docs/decisions.md ligne 51, docs/schema-donnees.md ligne 302). Elle n'a aucune prise sur un bareme d'entree, qui ne reference aucune ligne d'offre.",
+      "effet_sur_ce_contrat": "Aucune validation RG-P02 n'est publiee sur cette route. Seul EF-P3.2 y est verifie. RG-P02 est en revanche bien porte par POST /pilotage/pistes/{id}/entree, qui choisit la ligne d'offre.",
+      "a_trancher_par": "MOA / redacteur de docs/api.md : confirmer qu'il s'agit d'une citation erronee, ou nommer la regle reellement visee."
+    },
+    {
+      "id": "AMB-L5-04",
+      "objet": "Le champ 'diagnostic' de la reponse d'evaluation n'est defini NULLE PART",
+      "constat": "docs/api.md ligne 125 est sa SEULE occurrence dans tout le corpus documentaire. Ni le CDC Pilocom, ni docs/calculs.md, ni ARCHI-L5 n'en precisent le contenu.",
+      "effet_sur_ce_contrat": "Forme DERIVEE retenue, n'inventant AUCUNE regle de gestion : par critere, l'option retenue, ses points, le maximum du critere DANS LA VERSION DE GRILLE UTILISEE, et l'ecart ; lignes triees par ecart decroissant. Voir le schema LigneDiagnostic.",
+      "a_trancher_par": "MOA. Si le diagnostic attendu comporte des seuils, des libelles de conseil ou une segmentation, c'est une regle de gestion a ecrire et a numeroter — elle n'est pas devinee ici."
+    },
+    {
+      "id": "AMB-L5-05",
+      "objet": "Deux lectures de l'architecte, deja nommees en ARCHI-L5 et reprises telles quelles",
+      "constat": "(a) « Un critere de scoring a au moins deux options » : le CDC ne l'ecrit pas ; un critere a option unique ne discrimine rien et gonfle mecaniquement le plancher score_min. (b) « Activation differee a une date future non supportee » : aucune exigence ne demande la programmation.",
+      "effet_sur_ce_contrat": "(a) minItems 2 sur les options, refus en 422 de forme. (b) date_effet est posee au jour de l'activation ; aucun parametre de date future n'est accepte.",
+      "a_trancher_par": "MOA, sans urgence : (a) est un assouplissement possible sans migration ; (b) exigerait une contrainte d'exclusion sur intervalles de dates, donc une migration et une reprise.",
+      "reprise_de": "ARCHI-L5 ambiguites_moa_a_trancher AMB-L5-05."
+    },
+    {
+      "id": "AMB-L5-06",
+      "statut": "TRANCHE PAR LA MOA — CHEMIN OUVERT. Reponse : PATCH /pilotage/pistes/{id}/entree, operationId modifierEntreePipeline, corps EcritureEntreePipelinePartielle. Motif de l'arbitrage : ce n'est pas une decision metier nouvelle, c'est le CHEMIN D'ACCES manquant d'une exigence DEJA ECRITE (EF-P5.3) — meme famille que AMB-L3-01, ou les demandes d'attribution ne pouvaient pas etre arbitrees. LA CONDITION POSEE CI-DESSOUS EN a_trancher_par EST RESPECTEE A LA LETTRE : le corps n'accepte QUE ligne_offre_id et montant_estime ; les six colonnes figees par RG-P04 et probabilite_base sont 'prohibited', donc 422 de forme. Les codes 'piste_close' et 'offre_deja_emise' ont desormais UN producteur, et un seul. CETTE ENTREE N'EST PAS SUPPRIMEE : elle trace la lacune, sa date et sa resolution.",
+      "objet": "[RESOLU] AUCUNE ROUTE NE PERMETTAIT DE MODIFIER ligne_offre_id NI montant_estime D'UNE ENTREE — LACUNE REELLE DU CORPUS",
+      "constat": "ARCHI-L5 standards.gel_des_valeurs_a_l_entree declare ces deux colonnes LIBREMENT MODIFIABLES : ligne_offre_id tant que la piste n'est pas close (RG-P02), montant_estime tant qu'aucune offre n'est emise (EF-P5.3). Le contrat prevoit meme les codes de refus correspondants — 'piste_close' et 'offre_deja_emise'. MAIS docs/api.md ne publie AUCUN chemin pour le faire : la section Pilotage ne comporte ni PATCH /pilotage/pistes/{id}/entree, ni equivalent.",
+      "effet_sur_ce_contrat": "ETAT INITIAL, CONSERVE POUR MEMOIRE : aucune route n'avait ete inventee, les deux colonnes etaient inaccessibles a la modification par l'API, et les codes 'piste_close' et 'offre_deja_emise' n'avaient aucun producteur — ils n'etaient donc publies dans aucune reponse, conformement a la regle « un code dont on ne peut nommer ni le fichier ni la ligne qui le produit n'entre pas dans le contrat ».\n\nETAT APRES ARBITRAGE : le chemin PATCH /pilotage/pistes/{id}/entree est publie, et il est LE SEUL PRODUCTEUR de 'piste_close' (409, RG-P02, evalue en premier, quel que soit le champ envoye) et de 'offre_deja_emise' (409, RG-P11 et EF-P5.3, uniquement si le corps porte montant_estime). Aucun code n'a ete cree : les deux etaient deja dans la liste fermee d'ARCHI-L5 conventions.gestion_erreurs, ils etaient simplement orphelins. 'entree_figee' n'est PAS publie sur ce chemin, parce qu'aucune colonne gelee n'y est atteignable et que le trigger ne peut donc pas s'y declencher.",
+      "a_trancher_par": "MOA / redacteur de docs/api.md. C'EST LE POINT LE PLUS OPERATIONNEL DE CETTE LISTE : EF-P5.3 demande explicitement de pouvoir ajuster le montant estime tant qu'aucune offre n'est emise, et la fonction est aujourd'hui sans chemin. Si le chemin est ouvert, le corps n'acceptera QUE ligne_offre_id et montant_estime, tout autre champ etant refuse en 422 de forme (ARCHI-L5 standards.gel_des_valeurs_a_l_entree.consequence_api)."
+    },
+    {
+      "id": "AMB-L5-07",
+      "objet": "Peut-on evaluer une piste qui n'est pas entree au pipeline ?",
+      "constat": "Aucune regle du corpus ne subordonne le scoring a l'entree au pipeline. docs/calculs.md ligne 16 prevoit explicitement le cas « entree absente -> null », ce qui suppose qu'une piste puisse avoir un score sans entree.",
+      "effet_sur_ce_contrat": "L'evaluation est ACCEPTEE, et probabilite_avant, probabilite_apres et ca_pondere valent null — « pas de probabilite », jamais « probabilite nulle ». Aucune interdiction n'est inventee.",
+      "a_trancher_par": "MOA : si le scoring doit etre reserve aux pistes du pipeline, c'est un 409 a ajouter, et la valeur du code est a nommer."
+    },
+    {
+      "id": "AMB-L5-08",
+      "objet": "'couverture' dans les totaux du pipeline (docs/api.md ligne 129) — deux sens du meme mot, et un terme manquant",
+      "constat": "docs/api.md emploie « couverture » ligne 93 pour la COUVERTURE DECISIONNELLE d'une piste et ligne 129 dans les totaux du pipeline. Le second sens ne peut etre que le rapport du pipeline pondere a un OBJECTIF de periode — objectif porte par les hypotheses, c'est-a-dire par le lot L6, hors perimetre de L5.",
+      "effet_sur_ce_contrat": "Le champ est publie des maintenant pour eviter une rupture de contrat en L6, et il VAUT null EN L5, jamais '0.0000'. Le DTO nomme les deux sens et impose au client de les distinguer a l'ecran.",
+      "a_trancher_par": "MOA : confirmer le sens du mot ligne 129, et de preference le renommer — 'couverture_objectif' leverait l'ambiguite definitivement."
+    },
+    {
+      "id": "AMB-L5-09",
+      "objet": "EF-P5.6 — tri et filtre sur la probabilite ajustee et sur le CA pondere",
+      "constat": "Ni la probabilite ni le CA pondere ne sont des colonnes (ADR-L5-08). Les trier suppose soit un tri en memoire apres pagination — resultat FAUX et silencieux —, soit une seconde implementation de RG-P08 en SQL — deux verites.",
+      "effet_sur_ce_contrat": "NON SUPPORTES. Le parametre 'tri' porte une enumeration fermee de colonnes reelles, et tri=probabilite comme tri=ca_pondere sont refuses en 422 de forme, EXPLICITEMENT plutot que silencieusement.",
+      "a_trancher_par": "MOA : si le tri est exige, il faudra materialiser (vue materialisee rafraichie), ce qui est une decision de cout et de fraicheur a prendre avec elle, pas un ajustement de controleur.",
+      "reprise_de": "ARCHI-L5 ADR-L5-08 consequences_acceptees, point 1."
+    },
+    {
+      "id": "AMB-L5-10",
+      "objet": "Delai acceptable entre un fait commercial et sa trace dans pilotage.probabilite_historique",
+      "constat": "Budget jamais formule par la MOA, deja signale en ARCHI-L2, ARCHI-L3 puis ARCHI-L5. Le backoff [10, 60, 300, 900] des ecouteurs fixe de fait une enveloppe de l'ordre de vingt minutes avant echec definitif.",
+      "effet_sur_ce_contrat": "AUCUN. Aucune valeur publiee par ce contrat ne depend de ce delai : la probabilite, le CA pondere et les totaux sont RECALCULES, jamais lus dans l'historique (ADR-L5-08). Un ecouteur en retard n'altere que l'exhaustivite d'une courbe.",
+      "a_trancher_par": "MOA avec l'ingenieur-devops, AVANT L6 : la cascade et le suivi de periode, eux, LIRONT l'historique.",
+      "reprise_de": "ARCHI-L5 ambiguites_moa_a_trancher AMB-L5-04."
+    }
+  ],
+  "x-ruptures-de-compatibilite": []
+}

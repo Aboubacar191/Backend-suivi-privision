@@ -1,0 +1,2529 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "CRM Groupe + Pilocom — API module suivi, lot L4 (catalogue d'articles, lignes de devis, circuit de validation, numerotation, PDF)",
+    "version": "1.1.0",
+    "description": "Contrat de la COUCHE HTTP du lot L4, module suivi. Il complete API-L1, API-L2 et API-L3 (geles) et ne les remplace pas : conventions, enveloppes, pagination et en-tete de contexte y sont identiques. Ce qui ne figure pas ici ne s'implemente pas ; ce qui y figure s'implemente sans negociation entre dev-backend et dev-frontend.\n\nL4 ACHEVE LE MODULE suivi et rend le CRM vendable seul : le catalogue, les lignes de devis, le calcul des totaux, le circuit de validation, la numerotation et le document PDF sont les six briques qui manquaient a un cycle commercial complet.\n\nAUTORITES, DANS CET ORDRE. (1) docs/api.md section Suivi lignes 99-104 : les SIX chemins publies. AUCUN chemin de ce contrat n'en est absent, et aucun chemin de ces lignes n'y manque. (2) ARCHI-L4 (ADR-L4-01 a ADR-L4-08, standards, conventions, modele_donnees, seuils_qualite) : les types, les longueurs de chaine, les codes d'erreur et les Policies en viennent et ne se renegocient pas ici. (3) ARCHI-L1 et ARCHI-L1-ADDENDUM, GELES, sur l'autorisation, le Global Scope et l'en-tete de filiale. (4) API-L3, modele de conventions de ce document.\n\nCONVENTIONS REPRISES SANS CHANGEMENT :\n- Base /api/v1, Sanctum (Bearer), JSON, messages en francais, casse snake_case identique aux colonnes (ARCHI-L4 standards.casse_json).\n- Toute liste est paginee : ?page (defaut 1) et ?par_page (defaut 25, MAXIMUM 100). Une valeur superieure a 100 est RAMENEE a 100, jamais honoree, jamais rejetee. UNE SEULE liste existe en L4 — GET /suivi/articles — et elle est paginee sans exception. GET /suivi/devis/{id}/lignes n'est PAS paginee, et c'est motive sur place (ARCHI-L4 standards.pagination._non_paginee_et_pourquoi).\n- meta.total est le total APRES Global Scope de filiale et scope de visibilite, jamais le total de la table (CA-19bis).\n- Enveloppe de liste : { data: [...], meta: { page, par_page, total, total_pages } }. Aucun bloc links.\n- 422 : { message, errors } (+ code SI et seulement si le refus vient d'un service metier). 401/403/404/409 : { message, code }.\n- 404 signifie inexistant, hors perimetre, OU module inactif pour la filiale : indistinctement.\n- AUCUNE OPERATION DELETE sur aucun chemin (RG-22, ARCHI-L4 standards.suppression_physique). Un article sort par actif = false, un devis par un statut, une validation par la decision 'rejete'. Le PUT des lignes d'un BROUILLON supprime physiquement les lignes retirees : c'est une exception NOMMEE et BORNEE d'ARCHI-L4, interne a la transaction du service, et ce n'est pas une operation HTTP.\n\nMIDDLEWARE module:suivi — LE POINT LE PLUS IMPORTANT DE CE CONTRAT. TOUTES les operations ci-dessous vivent dans un groupe de routes portant le middleware 'module:suivi' (Modules\\Core\\Http\\Middleware\\ModuleActif, livre en L1), place EN PREMIER, avant contexte.filiale et avant toute Policy. Module inactif pour la filiale du contexte, ou ligne core.module_filiale absente : 404, JAMAIS 403. Les deux produits sont vendus separement ; un 403 ferait de la reponse HTTP un ORACLE DE LICENCE — il revelerait qu'un module existe mais n'a pas ete achete par cette filiale (OWASP A01, RGL1-02, CA-18). Aucune operation de ce contrat ne declare 403 pour un motif de module : les 403 publies ici sont TOUS des refus de droit, de perimetre ou de separation des taches sur un module ACTIF.\n\nCONSEQUENCE SUR X-Filiale-Id : ModuleActif resout la filiale du contexte AVANT contexte.filiale. Pour un role MULTI-FILIALE (dirigeant_groupe, admin_groupe), cette resolution passe par X-Filiale-Id ; sans l'en-tete, aucune filiale unique n'est determinable et le middleware rend 404 (etat le plus sur, RGL1-02). L'en-tete est donc PRATIQUEMENT OBLIGATOIRE pour ces deux roles sur /suivi/*, alors qu'il reste ignore sans erreur pour commercial, responsable_commercial et dg_filiale.\n\nNATURE DES TABLES DE L4 (ARCHI-L4 modele_donnees) : suivi.article, suivi.ligne_devis et suivi.validation_devis sont de nature COMMERCIALE — leur Global Scope lit perimetreCommercial(). Un compte admin_groupe SEUL obtient l'ensemble vide : zero article, zero ligne, zero validation, et 403 sur toute ecriture (branche 'admin_groupe' => false dans les quatre Policies de L4). Ce n'est pas un defaut a corriger. suivi.article n'est PAS un referentiel de structure malgre les apparences : elle porte prix_plancher et prix_revient, c'est-a-dire la marge de la filiale.\n\nTYPES DES MONTANTS, QUANTITES ET TAUX — REGLE 6 DE CLAUDE.md, ADR-L4-01, NON NEGOCIABLE ET MESUREE. (a) UN MONTANT est un ENTIER FCFA sans centimes, en JSON comme en base : prix_ht, prix_plancher, prix_revient, prix_unitaire_ht, total_ht de la ligne, les quatre totaux de l'en-tete, les deux seuils. Jamais un decimal, jamais une chaine, jamais un flottant. (b) UNE QUANTITE est une CHAINE DECIMALE a deux decimales ('3.33'), jamais un nombre JSON. (c) UN TAUX — taux_tva, remise_pct, remise_globale, remise_max — est une CHAINE DECIMALE a deux decimales ('18.00'), jamais un nombre JSON. LA RAISON EST MESUREE, pas esthetique : ARCHI-L4 a mesure le 17/09/2026 que l'arithmetique flottante diverge de l'arithmetique exacte dans 177 cas sur 84 000 combinaisons realistes, toujours d'un franc en moins, sur un document contractuel signe par un client ; et que le produit q x prix x 10000 bascule silencieusement en `double` a 1.0E+19, le type changeant tout seul au moment precis ou le montant devient grand. Un nombre JSON a virgule serait relu en float par n'importe quel client : la chaine est ce qui interdit la reconversion silencieuse.\n\nRG-34 — ARRONDI LIGNE PAR LIGNE, PUIS SOMME, JAMAIS L'INVERSE. Le serveur RECALCULE SYSTEMATIQUEMENT les cinq colonnes de totaux apres toute modification de lignes (docs/api.md ligne 100). Un total envoye par le client est IGNORE EN SILENCE et non rejete : la FormRequest ne declare pas ces champs, ils n'existent pas pour le serveur. La TVA est agregee PAR TAUX DISTINCT, sur la base APRES remise globale. CONSEQUENCE A CONNAITRE AVANT D'OUVRIR UN TICKET : core.devis.total_ht N'EST PAS egal a la somme des total_ht des lignes des que remise_globale > 0. Ce n'est pas une incoherence, c'est la definition (ADR-L4-01).\n\nRG-32 — NUMEROTATION. Le numero a la forme {CODE_FILIALE}-DEV-{AAAA}-{NNNN}, sequentiel PAR FILIALE ET PAR ANNEE, SANS TROU, attribue A LA VALIDATION et JAMAIS au brouillon. Un devis en validation n'a pas de numero : numero vaut null, et le client doit l'afficher comme tel. Une version herite du numero de la racine suffixe '-V2', '-V3', SANS consommer de rang. Un rejet ne produit ni ne consomme aucun numero.\n\nRG-33 — IMMUTABILITE. Un devis 'valide', 'emis', 'accepte', 'refuse', 'expire' ou 'remplace' n'est plus modifiable : ni ses lignes, ni ses totaux, ni son numero. Toute modification passe par POST /suivi/devis/{id}/version (RG-14). La regle est portee par un TRIGGER PostgreSQL en plus de la garde de service : une violation de trigger (SQLSTATE 23000) se traduit en 409 'devis_non_modifiable' et JAMAIS en 500.\n\nRG-30 — GEL DU CATALOGUE. designation, prix_unitaire_ht et taux_tva sont COPIES du catalogue a la creation de la ligne. Une modification ulterieure d'un article n'atteint JAMAIS un devis existant : aucun chemin de lecture ne repasse par suivi.article. article_id ne sert qu'a la tracabilite et au controle RG-31.\n\npdf_path NE SORT JAMAIS DE L'API (ET-09, ADR-L4-07, seuil occurrences_de_pdf_path_dans_une_sortie = 0). Ni dans un corps de reponse, ni dans un en-tete, ni dans un corps d'erreur. Ce qui est publie est `pdf_url` — URL SIGNEE de 900 secondes — et `pdf_url_expire_at`, exactement comme bon_accord_url livre en L2. Le point de LIVRAISON du fichier vit dans core et n'est pas un chemin de ce contrat : il est documente en extension x-livraison-pdf, comme API-L2 l'a fait pour le bon pour accord.\n\nREGLE DU CODE D'ERREUR, IMPOSEE (ARCHI-L4 conventions.gestion_erreurs, issue de trois occurrences du meme defaut : ARB-L2-03, ARB-L2-04, ARB-L3-01). Tout code publie ici est adosse SOIT a une regle de FormRequest — et c'est alors un 422 DE FORME, SANS champ 'code' — SOIT a un jet d'exception identifiable dans un service, et c'est alors 409 / 403 / 422 AVEC code. Chaque 409 et chaque 403 metier de ce contrat NOMME LE SERVICE ET LA METHODE qui le produisent. Un code dont on ne peut nommer le producteur n'entre pas dans le contrat : il ferait ecrire au client une branche morte dans son chemin d'erreur.\n\nN'EXISTE PAS ET NE DOIT PAS ETRE CREE : aucun code d'erreur pour « remise trop elevee » ni pour « prix sous le plancher ». Ce ne sont PAS des erreurs, ce sont les declencheurs normaux du circuit de validation (RG-31). Les transformer en refus viderait RG-31 de son objet et rendrait le devis inetablissable.\n\nCORRESPONDANCE EXCEPTION -> CODE HTTP (classes livrees en L1/L2, non modifiees) : Modules\\Core\\Exceptions\\ConflitDonnees -> 409 { message, code } ; RefusMetier -> 403 { message, code } ; DonneeInvalideMetier -> 422 { message, code } ; AccesHorsPerimetre -> 403 code RG-06. Elles rendent deja leur reponse HTTP elles-memes : le controleur ne les attrape pas pour les retraduire.\n\nLONGUEURS DE CHAINE : toutes RECOPIEES d'ARCHI-L4 modele_donnees, AUCUNE INVENTEE. C'est la lecon de BUG-L1-05 / ARB-L1-01, ou un contrat d'API gele portait des maxLength superieures aux colonnes et a impose une migration d'elargissement.\n\nHORS PERIMETRE DE CE CONTRAT : tout pilotage (L5, L6), les tableaux de bord et la consolidation (L7), suivi.modele_devis et suivi.texte_type — migres par L4 mais exposes par AUCUN chemin de docs/api.md, et une route inventee serait un besoin invente. Les notifications du circuit (devis_a_valider, devis_valide, devis_rejete) relevent de core.notification, table NON MIGREE : L4 ne les emet pas.\n\nNOTE DE CONFORMITE DTO : aucun schema de reponse n'expose de mot de passe, de hachage, de jeton ni de chemin de stockage. Les entites brutes ne sont jamais rendues : chaque reponse passe par un DTO nomme.",
+    "contact": {
+      "name": "tech-lead",
+      "url": "https://exemple.invalid/archi-l4"
+    }
+  },
+  "servers": [
+    {
+      "url": "/api/v1",
+      "description": "Base unique. Aucune autre base n'est publiee."
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Catalogue",
+      "description": "EF-11.x, RG-30, RG-31 — catalogue d'articles de la filiale : liste, creation, modification, import, retrait logique"
+    },
+    {
+      "name": "Lignes de devis",
+      "description": "RG-30, RG-34, RG-33 — composition d'un devis et recalcul serveur systematique des totaux"
+    },
+    {
+      "name": "Validation",
+      "description": "RG-31, RG-32, RG-33 — soumission, circuit de validation a un ou deux niveaux, numerotation a la validation"
+    },
+    {
+      "name": "Document",
+      "description": "ET-09, ET-12, RG-14 — generation du PDF, URL signee, versionnement du devis"
+    }
+  ],
+  "paths": {
+    "/suivi/articles": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/FilialeContexteSuivi"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Catalogue"
+        ],
+        "operationId": "listerArticles",
+        "summary": "Lister le catalogue d'articles de la filiale",
+        "description": "docs/api.md ligne 99. Liste PAGINEE sans exception (ARCHI-L4 standards.pagination : suivi.article est a volume attendu moyen — quelques milliers de references par filiale — et n'est JAMAIS purgee, un article retire passant a actif = false).\n\nAutorisation : ArticlePolicy::viewAny pour l'acces, puis le Global Scope de filiale (nature COMMERCIALE, perimetreCommercial). UN COMPTE admin_groupe SEUL OBTIENT UNE PAGE VIDE, et c'est voulu : un catalogue porte prix_plancher et prix_revient, c'est-a-dire la marge de la filiale, et « admin groupe : gere structure et acces, jamais le contenu commercial » (docs/securite-droits.md ligne 118).\n\nCONFIDENTIALITE DU PRIX DE REVIENT — ARCHI-L4 conventions.confidentialite_du_prix_de_revient. Deux projections distinctes, choisies par le SERVEUR selon le role de l'appelant et jamais par un parametre de requete : ArticleResource (sans prix_revient) pour un compte portant 'commercial', ArticleDetailResource (avec prix_revient) pour responsable_commercial et dg_filiale. La regle vit dans la RESOURCE, jamais dans le SELECT : une colonne retiree d'une requete revient au premier developpeur qui ajoute un champ. Meme patron que mot_de_passe_hache.\n\nPar defaut, TOUS LES ARTICLES sont rendus, actifs et retires : le catalogue est aussi l'historique des references vendues, et une ligne de devis emise peut pointer vers un article retire (RG-30). Le selecteur d'articles de la saisie d'un devis filtre explicitement actif=true — il s'appuie sur l'index partiel (filiale_id, designation) WHERE actif.",
+        "security": [
+          {
+            "bearerAuth": [
+              "commercial",
+              "responsable_commercial",
+              "dg_filiale",
+              "dirigeant_groupe"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/ParPage"
+          },
+          {
+            "name": "actif",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "true : seulement les articles vendables (index partiel (filiale_id, designation) WHERE actif). false : seulement les retires. Absent : tous. C'est le filtre du selecteur d'articles a la saisie d'un devis."
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "materiel",
+                "licence",
+                "service",
+                "abonnement"
+              ]
+            },
+            "description": "docs/schema-donnees.md ligne 513, CHECK en base. Valeur hors enum : 422 de FORME, sans code metier."
+          },
+          {
+            "name": "categorie_solution_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "core.categorie_solution — table pivot volontaire entre le catalogue de suivi et les lignes d'offre de pilotage (ARCHI-L2). Une valeur hors perimetre rend une page VIDE, jamais 403."
+          },
+          {
+            "name": "recurrent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Articles a facturation recurrente (CHECK recurrent = (periodicite IS NOT NULL)). Une ligne de devis n'est RECURRENTE que si son article l'est : une ligne libre est toujours ponctuelle (ADR-L4-01, AMB-L4-01)."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 180
+            },
+            "description": "docs/api.md ligne 40. Recherche de PREFIXE sur reference et designation (ILIKE 'valeur%'), servie par l'index partiel. AUCUNE recherche plein texte n'est publiee : ARCHI-L4 refuse l'extension pg_trgm faute d'exigence qui la porte."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page d'articles, triee par designation croissante. Les elements sont des Article pour un commercial et des ArticleDetail pour responsable_commercial et dg_filiale : la difference est le champ prix_revient, et elle est decidee par le SERVEUR. meta.total est compte APRES Global Scope (CA-19bis). Une page vide est une reponse normale — notamment pour un compte admin_groupe seul.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageArticle"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Err403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Err422"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Catalogue"
+        ],
+        "operationId": "creerArticle",
+        "summary": "Creer un article au catalogue de la filiale",
+        "description": "docs/api.md ligne 99. Appelle Modules\\Suivi\\Services\\CatalogueArticle::creer (ARCHI-L4 conventions.services_imposes). Le controleur ne valide rien lui-meme et n'ecrit aucun champ : la logique metier vit dans les Services, jamais dans les controleurs.\n\nfiliale_id EST DERIVE DU CONTEXTE ET N'EST JAMAIS ACCEPTE EN ENTREE. C'est la garantie qu'un responsable ne pose pas un article dans une filiale voisine, et elle ne repose pas sur une Policy : le champ n'existe pas pour le serveur (regle prohibited, 422 de forme s'il est envoye).\n\nRESERVE AUX ROLES QUI PORTENT LA MARGE : responsable_commercial et dg_filiale. 'commercial' => false dans ArticlePolicy::create, et ce n'est pas une precaution administrative — un article porte prix_plancher et prix_revient, c'est-a-dire la borne que RG-31 utilisera pour controler les remises de ce meme commercial. Laisser le controle s'ecrire par le controle viderait RG-31 de son objet. 'admin_groupe' => false (ADR-L4-08) et, de toute facon, perimetreCommercial() lui rend l'ensemble vide.\n\nUNICITE DE LA REFERENCE — DEUX CHEMINS, ET ILS SONT DISTINCTS A DESSEIN. Le cas NOMINAL est un 422 DE FORME rendu par la regle unique de la FormRequest, portee sur la filiale du contexte : le client voit une erreur de champ sur 'reference' et corrige. Le cas CONCURRENT — deux creations de la meme reference a la meme seconde — echappe par construction a toute verification prealable et remonte de l'index unique (filiale_id, reference) : c'est le 409 ci-dessous.",
+        "security": [
+          {
+            "bearerAuth": [
+              "responsable_commercial",
+              "dg_filiale"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EcritureArticle"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Article cree, actif par defaut. La projection rendue est ArticleDetail (prix_revient inclus) : les deux seuls roles autorises a creer sont precisement ceux autorises a lire le prix de revient.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArticleLu"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "ArticlePolicy::create — responsable_commercial (sa filiale) et dg_filiale (sa filiale) uniquement. 'commercial' => false : un commercial ne fixe pas les bornes qui controleront ses propres remises. 'dirigeant_groupe' : AUCUNE BRANCHE sur une ecriture (RG-06), son absence refuse par default => false, ce qui preserve la monotonie de l'octroi. 'admin_groupe' => false.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "409": {
+            "description": "code = article_reference_existante — collision CONCURRENTE sur l'index unique (filiale_id, reference). CE CAS N'EST PAS ATTEIGNABLE HORS CONCURRENCE : le cas nominal est un 422 de forme.\n\nPRODUCTEUR PRESCRIT, NON ENCORE ECRIT — ARB-L4-03, sur le modele exact d'ARB-L3-02. Modules\\Suivi\\Services\\CatalogueArticle::creer DOIT attraper la QueryException de code SQLSTATE 23505 portant le nom de contrainte uq_article_reference_filiale et jeter ConflitDonnees('article_reference_existante'), comme le fait deja Modules\\Suivi\\Services\\AffectationCompte::creerUneLigne (lignes 142-151, livre et teste en L3). SANS CE catch, CE 409 EST UNE BRANCHE MORTE ET L'OPERATION REND 500 EN CONCURRENCE — ce serait la cinquieme occurrence du meme defaut sur ce projet. La correction est un ajout au service, pas une modification de signature : aucun test vert n'est casse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Refus de FORME, SANS code metier : reference absente, vide ou deja prise dans la filiale ; designation absente ou vide ; type ou periodicite hors enum ; prix_ht absent, non entier, a virgule ou negatif ; taux_tva absent, non conforme au motif decimal, ou hors [0,100] ; prix_plancher > prix_ht ; recurrent=true sans periodicite ou recurrent=false avec periodicite ; categorie_solution_id inexistante ou hors filiale ; filiale_id, created_by, updated_by, id envoyes (champs prohibited). Enveloppe ErreurValidation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/suivi/articles/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/IdChemin"
+        },
+        {
+          "$ref": "#/components/parameters/FilialeContexteSuivi"
+        }
+      ],
+      "patch": {
+        "tags": [
+          "Catalogue"
+        ],
+        "operationId": "modifierArticle",
+        "summary": "Modifier un article du catalogue, ou le retirer par actif = false",
+        "description": "docs/api.md ligne 99 (« PATCH »). Appelle Modules\\Suivi\\Services\\CatalogueArticle::modifier. Modification PARTIELLE : seuls les champs presents sont ecrits.\n\nIL N'EXISTE AUCUNE ROUTE DELETE SUR CE CHEMIN NI SUR AUCUN AUTRE (RG-22 pour le devis, RG-30 pour la tracabilite). Le retrait d'un article est { \"actif\": false } : il disparait du selecteur de saisie, il reste lisible, et il reste la source des lignes de devis deja etablies. La cle etrangere suivi.ligne_devis.article_id est en ON DELETE NO ACTION — meme un DELETE en SQL direct serait refuse des qu'une ligne pointe vers l'article.\n\nRG-30, ET C'EST LE POINT QU'UN RELECTEUR PRENDRA POUR UN DEFAUT : modifier prix_ht, taux_tva ou designation N'ATTEINT AUCUN DEVIS, meme un BROUILLON. Les trois valeurs ont ete copiees sur la ligne a sa creation et rien ne les relit. Un devis dont on veut le nouveau prix se recompose ligne par ligne, explicitement. Le client n'affiche donc AUCUN avertissement de propagation : il n'y a rien a propager.\n\nCE QUI N'EST PAS GELE, ET QUI EST DIT PLUTOT QUE LAISSE DECOUVRIR : prix_plancher et remise_max sont relus EN DIRECT par ControleRemise. Baisser un plancher ne change pas un devis deja soumis — ses totaux sont figes et son circuit est ouvert — mais un devis RESOUMIS apres correction est controle avec le plancher du jour (ADR-L4-03, dette assumee et datee, AMB-L4-07).\n\nAucune modification concurrente n'est arbitree : il n'existe pas de jeton de version sur suivi.article. Deux responsables qui modifient le meme article a la meme seconde ecrivent l'un apres l'autre, le dernier gagne. C'est accepte sur un catalogue a volume moyen et a ecriture rare ; ce serait inacceptable sur un devis, et c'est pourquoi le devis est protege par un trigger et non par une convention.",
+        "security": [
+          {
+            "bearerAuth": [
+              "responsable_commercial",
+              "dg_filiale"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EcritureArticlePartielle"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Article modifie, dans son etat complet APRES ecriture. Projection ArticleDetail (prix_revient inclus).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArticleLu"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "ArticlePolicy::update — responsable_commercial et dg_filiale sur leur filiale. 'commercial' => false, 'admin_groupe' => false, aucune branche 'dirigeant_groupe' (RG-06).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "409": {
+            "description": "code = article_reference_existante — la nouvelle reference est deja prise dans la filiale, cas CONCURRENT uniquement. Hors concurrence, c'est un 422 de forme. Producteur prescrit : Modules\\Suivi\\Services\\CatalogueArticle::modifier, meme catch 23505 qu'a la creation (ARB-L4-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Refus de FORME, SANS code metier : corps vide (aucun champ a ecrire) ; memes regles qu'a la creation sur chaque champ present ; prix_plancher rendu superieur a prix_ht par la combinaison de l'existant et du corps — la coherence est evaluee sur l'etat RESULTANT, pas sur le seul corps recu, sinon la regle se contourne en n'envoyant qu'un champ sur deux.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/suivi/articles/import": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/FilialeContexteSuivi"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Catalogue"
+        ],
+        "operationId": "importerArticles",
+        "summary": "Importer un lot d'articles au catalogue, en une transaction",
+        "description": "docs/api.md ligne 99 (« POST /suivi/articles/import »). Appelle Modules\\Suivi\\Services\\CatalogueArticle::importer.\n\nARB-L4-04 — docs/api.md PUBLIE LE CHEMIN ET RIEN D'AUTRE : ni format, ni mode, ni bornes, ni comportement sur une reference existante. Les trois decisions sont rendues ici et sont imposees : corps JSON (aucun televersement de fichier, aucun analyseur CSV a maintenir) ; transaction ATOMIQUE tout ou rien ; mode EXPLICITE dont le defaut est le moins destructeur ('creation_seule'). Voir EcritureImportArticles pour la justification de chacune.\n\nATOMICITE — CONSEQUENCE POUR LE CLIENT : sur un 422, AUCUN article n'a ete cree ni modifie, y compris ceux qui precedaient la ligne fautive. Le client corrige son lot et rejoue le lot ENTIER ; il ne cherche pas ce qui serait passe. Les cles de l'objet errors designent la ligne par son index : 'articles.12.prix_ht'.\n\nBORNE DE 500 ARTICLES PAR APPEL, appliquee par la FormRequest. Ce n'est pas un etat metier mais une regle de charge : donc un 422 de forme, sans code.\n\nRG-30 VAUT AUSSI ICI, ET C'EST LE PIEGE DE L'OPERATION : en mode 'creation_et_mise_a_jour', un import met a jour des prix catalogue et NE TOUCHE AUCUN DEVIS, pas meme un brouillon. Un responsable qui recharge son tarif annuel ne doit pas croire que ses devis en cours se sont mis a jour : ils ne l'ont pas fait, par construction.",
+        "security": [
+          {
+            "bearerAuth": [
+              "responsable_commercial",
+              "dg_filiale"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EcritureImportArticles"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Import commis. crees + mis_a_jour egale total_soumis. data porte les N articles dans leur etat final, dans l'ordre de soumission. LE 201 ET NON LE 200 : l'operation a cree des ressources, et au moins une dans tous les cas ou elle reussit en mode 'creation_seule'.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultatImportArticles"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "ArticlePolicy::create — responsable_commercial et dg_filiale. Un import est une creation en lot : il n'ouvre aucun droit que la creation unitaire n'ouvre pas. 'commercial' => false, 'admin_groupe' => false, aucune branche 'dirigeant_groupe'.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "409": {
+            "description": "code = article_reference_existante — collision CONCURRENTE entre deux imports, ou entre un import et une creation unitaire. Hors concurrence, une reference deja presente est un 422 de forme en mode 'creation_seule' et une mise a jour en mode 'creation_et_mise_a_jour'. Producteur prescrit : Modules\\Suivi\\Services\\CatalogueArticle::importer, meme catch 23505 (ARB-L4-03). L'import entier est annule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Refus de FORME, SANS code metier, et AUCUN article n'a ete ecrit : tableau articles absent, vide ou au-dela de 500 elements ; mode hors enum ; une reference en double A L'INTERIEUR du lot (deux lignes du meme envoi portant la meme reference : le lot est incoherent avec lui-meme, quel que soit le mode) ; une reference deja presente dans la filiale en mode 'creation_seule' ; toute violation de champ d'EcritureArticle sur l'une des lignes. Les cles de errors portent l'index de la ligne fautive.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/suivi/devis/{id}/lignes": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/IdChemin"
+        },
+        {
+          "$ref": "#/components/parameters/FilialeContexteSuivi"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Lignes de devis"
+        ],
+        "operationId": "listerLignesDevis",
+        "summary": "Lire toutes les lignes d'un devis, avec ses totaux recalcules",
+        "description": "docs/api.md ligne 100. NON PAGINEE, et c'est motive : un devis est un ensemble BORNE par nature, et paginer ses lignes rendrait le total incomprehensible pour le client, qui verrait une somme partielle a cote d'un total complet. La borne est posee COTE SERVEUR et chiffree a 200 lignes, refusees a l'ECRITURE et jamais tronquees a la LECTURE (ARCHI-L4 standards.pagination).\n\nLES TOTAUX RENDUS SONT CEUX STOCKES SUR L'EN-TETE, qui font autorite (ADR-L2-05). Cette lecture NE RECALCULE RIEN et n'ecrit rien : le recalcul a lieu au PUT. Un devis fige (valide, emis, accepte) rend donc exactement les chiffres du document remis au client, et c'est la propriete voulue.\n\nAutorisation : LigneDevisPolicy::viewAny sur le DEVIS PARENT — une ligne n'a pas de droit propre, elle herite de son devis, qui derive le sien de sa piste. Un commercial ne voit que ses devis, un responsable ceux de son equipe, un dg_filiale ceux de sa filiale, un dirigeant_groupe ceux des filiales qu'il supervise EN LECTURE SEULE. Un compte admin_groupe SEUL obtient 404 sur le devis : perimetreCommercial() lui rend l'ensemble vide.\n\nCHARGEMENT ANTICIPE OBLIGATOIRE, et c'est un point de performance NOMME : les Policies de L4 derivent leur droit du devis, qui derive le sien de sa piste. Sans eager loading, une liste de 200 lignes coute une requete par ligne. Le seuil requetes_max_ecran_liste = 12 d'ARCHI-L4 est garde par assertQueryCount sur ce chemin.\n\nAUCUN RECALCUL N'EST DECLENCHE PAR UNE LECTURE, meme si les prix du catalogue ont change depuis : RG-30 gele la ligne, et relire l'article pour « rafraichir » serait exactement la faute que ce lot est concu pour rendre impossible.",
+        "security": [
+          {
+            "bearerAuth": [
+              "commercial",
+              "responsable_commercial",
+              "dg_filiale",
+              "dirigeant_groupe"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lignes triees par (ordre, id), en-tete et totaux. Un tableau data VIDE est une reponse normale : c'est l'etat d'un brouillon qui vient de naitre.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnsembleLignesDevis"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Err403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Err422"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Lignes de devis"
+        ],
+        "operationId": "remplacerLignesDevis",
+        "summary": "Remplacer l'ensemble des lignes d'un devis et recalculer ses totaux",
+        "description": "docs/api.md ligne 100 : « recalcul serveur systematique (RG-34) ». Appelle Modules\\Suivi\\Services\\LigneDevis (remplacement, RG-30) puis Modules\\Suivi\\Services\\CalculDevis (totaux, RG-34), dans UNE transaction. Le controleur ne calcule rien et n'ecrit aucun total lui-meme.\n\nREMPLACEMENT D'ENSEMBLE : ce que le client envoie EST le devis apres l'appel. Les lignes retirees sont supprimees physiquement — exception NOMMEE et BORNEE a RG-22, interne a la transaction, sur des lignes de composition d'un BROUILLON et non sur des faits commerciaux. Il n'existe AUCUNE route DELETE sur une ligne, et aucun POST/PATCH unitaire : le seul chemin d'ecriture est ce PUT.\n\nRG-34 — LE SERVEUR RECALCULE, LE CLIENT N'ENVOIE AUCUN TOTAL. Ni ligne.total_ht, ni les cinq totaux de l'en-tete ne sont acceptes : la FormRequest ne les declare pas, ils n'existent pas pour le serveur, et une valeur envoyee est IGNOREE EN SILENCE — elle n'est pas rejetee. La difference avec le 422 'totaux_calcules_par_le_module_suivi' d'API-L2 est voulue : sur POST /devis (core), le client PRETEND fixer les totaux et doit etre detrompe ; ici il envoie des lignes, et les totaux ne sont pas a lui.\n\nL'ARITHMETIQUE EST ENTIERE, ET C'EST MESURE : quantites et taux sont convertis en centiemes entiers, une seule division intervient a la fin avec son arrondi, ligne par ligne, puis somme. ARCHI-L4 a mesure le 17/09/2026 que la variante flottante diverge dans 177 cas sur 84 000 — toujours d'un franc en moins, donc toujours invisible et toujours en faveur du client — et qu'un produit non garde bascule en `double` a 1.0E+19. La garde de debordement est une comparaison d'entiers posee AVANT toute multiplication : c'est elle qui produit le 422 montant_ligne_hors_bornes.\n\nRG-30 — LA COPIE EST FAITE ICI, UNE FOIS. Quand article_id est fourni sans designation, prix_unitaire_ht ni taux_tva, les trois sont copies du catalogue COURANT. Modules\\Suivi\\Services\\LigneDevis est le SEUL endroit du projet qui lit article.prix_ht, article.taux_tva et article.designation, et il ne les lit qu'ici. Apres cet instant, aucun chemin de lecture ne repasse par l'article.\n\nRG-33 — SEUL UN DEVIS 'brouillon' OU 'en_validation' EST MODIFIABLE. Tout autre statut : 409 devis_non_modifiable. Le refus est porte TROIS FOIS et ce n'est pas de la redondance decorative : la Policy couvre la route, le service couvre l'appel interne, et un TRIGGER PostgreSQL couvre la commande artisan, le seeder et le correctif SQL a chaud — c'est-a-dire les trois chemins qu'aucune revue de code ne voit. Une violation de trigger (SQLSTATE 23000) se traduit en 409 avec code, JAMAIS en 500.\n\nECRIRE SUR UN DEVIS 'en_validation' EST AUTORISE PAR LE TRIGGER ET DOIT ETRE ARBITRE PAR LE SERVICE : les lignes d'un devis en cours de validation restent techniquement modifiables, parce que le rejet le ramene en brouillon. LE SERVICE DOIT REFUSER l'ecriture tant qu'une validation est 'en_attente' — sinon un commercial modifierait le devis sous les yeux de son valideur, qui approuverait un contenu qu'il n'a pas lu. Code impose : devis_non_modifiable, meme code, cause differente, message explicite.",
+        "security": [
+          {
+            "bearerAuth": [
+              "commercial",
+              "responsable_commercial",
+              "dg_filiale"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EcritureLignesDevis"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Lignes remplacees et totaux RECALCULES ET PERSISTES sur core.devis. Le corps rendu est l'etat complet : le client rafraichit son ecran a partir de lui et ne recalcule JAMAIS un total de son cote. RAPPEL : totaux.total_ht differe de la somme des data[].total_ht des que remise_globale > 0 — c'est la definition de RG-34, pas une erreur.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnsembleLignesDevis"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "LigneDevisPolicy::update, evaluee sur le DEVIS PARENT : commercial AUTEUR du devis (ou porteur de sa piste), responsable_commercial sur son equipe, dg_filiale sur sa filiale. AUCUNE branche 'dirigeant_groupe' — il lit un devis, il ne le compose pas (RG-06) ; son absence refuse par default => false, ce qui preserve la monotonie de l'octroi. 'admin_groupe' => false.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "409": {
+            "description": "code = devis_non_modifiable (RG-33). DEUX CAUSES, MEME CODE, MESSAGES DISTINCTS : (1) le devis n'est ni 'brouillon' ni 'en_validation' — il est valide, emis, accepte, refuse, expire ou remplace, et son contenu est fige ; la sortie est POST /suivi/devis/{id}/version (RG-14). (2) le devis est 'en_validation' avec au moins une ligne de validation 'en_attente' : on ne modifie pas un devis pendant qu'un valideur le lit.\n\nPRODUCTEURS : Modules\\Suivi\\Services\\LigneDevis::remplacer (ConflitDonnees) pour la garde applicative, et la TRADUCTION du trigger trg_ligne_devis_immuable (SQLSTATE 23000) pour le chemin que la garde ne couvre pas. Les deux rendent le MEME code : le client n'a pas a savoir lequel des deux filets l'a arrete.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "DEUX FAMILLES POUR LE PUT DES LIGNES, ET LE CHAMP 'code' LES DISTINGUE.\n\nSANS code — refus de FORME, rendu par la FormRequest : tableau lignes absent ou au-dela de 200 elements ; quantite absente, non conforme au motif decimal, nulle, negative ou a plus de deux decimales ; prix_unitaire_ht non entier, a virgule ou negatif ; remise_pct ou taux_tva hors [0,100] ou a plus de deux decimales ; designation, prix_unitaire_ht ou taux_tva absents sur une LIGNE LIBRE (article_id null) ; article_id inexistant ou hors filiale ; total_ht, id, devis_id ou filiale_id envoyes (champs prohibited) ; remise_globale hors [0,100].\n\nAVEC code — refus de SERVICE (DonneeInvalideMetier) : 'montant_ligne_hors_bornes', garde de debordement d'ADR-L4-01, jetee par Modules\\Suivi\\Services\\CalculDevis AVANT toute multiplication — elle n'est atteignable qu'au-dela d'environ 4 611 686 018 426 FCFA sur une ligne, montant commercialement absurde, et elle existe precisement parce que personne ne l'ecrirait s'il ne fallait pas l'imposer ; 'lignes_libres_non_autorisees' (EF-11.2), jetee par Modules\\Suivi\\Services\\LigneDevis quand le parametre de filiale lignes_libres_autorisees vaut 0 ; 'trop_de_lignes', jetee par le meme service, atteignable par un appel interne qui n'est pas passe par la FormRequest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/suivi/devis/{id}/soumettre": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/IdChemin"
+        },
+        {
+          "$ref": "#/components/parameters/FilialeContexteSuivi"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Validation"
+        ],
+        "operationId": "soumettreDevis",
+        "summary": "Soumettre un devis : valide et numerote immediatement, ou ouvre le circuit de validation",
+        "description": "docs/api.md ligne 101 : « 200 valide+numerote, ou 202 en validation (RG-31) ». Appelle Modules\\Suivi\\Services\\CircuitValidationDevis, qui appelle Modules\\Suivi\\Services\\ControleRemise puis, s'il n'y a rien a valider, Modules\\Suivi\\Services\\NumerotationDevis — le tout dans UNE transaction. AUCUN CORPS DE REQUETE : la soumission ne porte aucune donnee, tout est deja sur le devis.\n\nRG-31 — QUATRE DECLENCHEURS, ET AUCUN N'EST UNE ERREUR. Une validation de NIVEAU 1 est requise des qu'UN seul est vrai : (1) une remise de ligne superieure au taux autorise ; (2) un prix unitaire sous le prix plancher de l'article ; (3) une ligne hors catalogue (article_id null) ; (4) total_ht superieur au seuil de niveau 1. Une validation de NIVEAU 2 est requise EN PLUS, et jamais A LA PLACE, si et seulement si total_ht depasse le seuil de niveau 2.\n\nLE TAUX AUTORISE EST LE MINIMUM des valeurs NON NULLES parmi core.utilisateur.taux_remise_max de l'AUTEUR du devis et suivi.article.remise_max de l'article de la ligne. UN taux_remise_max NULL VAUT ZERO, ET NON « AUCUNE LIMITE » (ADR-L4-04, AMB-L4-03) : un NULL lu comme illimite ferait d'une colonne jamais renseignee une dispense generale de RG-31, c'est-a-dire l'exact silence que le cahier des charges cherche a empecher. Consequence assumee : des validations de trop les premiers jours, tant que la colonne n'est pas renseignee — visible, reversible, et preferable au silence inverse.\n\nLES DEUX SEUILS N'ONT AUCUNE VALEUR PAR DEFAUT, ET LEUR ABSENCE LEVE. Ils vivent dans core.parametre_filiale sous les cles seuil_validation_devis_niveau_1 et seuil_validation_devis_niveau_2 (docs/schema-donnees.md lignes 174-176). Si l'une manque : 409 seuil_validation_devis_absent, LE DEVIS RESTE BROUILLON, il n'est ni soumis ni valide. AUCUN DEFAUT N'EXISTE NULLE PART — ni en base, ni en configuration, ni dans un seed. Un defaut a l'infini rendrait RG-31 muette : aucune validation ne se declencherait jamais et personne ne le verrait, puisque le symptome serait l'ABSENCE d'un evenement. Un defaut a zero enverrait tous les devis en validation. LES DEUX SILENCES SONT PIRES QUE L'ERREUR. Consequence d'exploitation a porter au chef-de-projet : les deux seuils font partie de la liste d'ouverture d'une filiale, au meme titre que son code.\n\nRG-32 — LE NUMERO EST ATTRIBUE ICI, ET SEULEMENT SI LE DEVIS PART EN 'valide'. Un 202 ne produit AUCUN numero et n'en consomme aucun : le numero arrivera a l'approbation du dernier niveau requis. L'allocation est la DERNIERE instruction de la transaction — aucun PDF, aucune notification, aucun appel reseau ne la suit, parce que le verrou de core.compteur_devis serialise toutes les validations de la filiale et de l'annee. Le protocole a ete MESURE le 17/09/2026 sous 50 processus concurrents : 150 tentatives dont 30 annulees, 120 numeros CONTIGUS, aucun trou, aucun doublon — la contre-epreuve d'une SEQUENCE PostgreSQL laissant, elle, trois trous sur vingt allocations.\n\nARB-L4-02 — AUTO-VALIDATION DU DEVIS D'UN DIRIGEANT, DECISION MOA DU 17/09/2026. Un devis dont l'AUTEUR est un dirigeant, au-dessus du seuil 2, est AUTO-VALIDE : statut 'valide', numero attribue, reponse 200, auto_validee = true, AUCUNE ligne de validation creee — et motifs_declenchement NON VIDE, pour que la trace dise ce qui aurait declenche. La raison est structurelle et pas seulement hierarchique : le niveau 2 revient au DG, la separation des taches lui interdit de valider son propre devis, et aucun autre valideur n'existe — sans cette regle, le devis resterait bloque indefiniment dans un circuit sans issue.\n\nCE QUE CETTE REGLE NE COUVRE PAS, ET QUE JE SIGNALE PLUTOT QUE DE LE DEVINER (AMB-L4-10) : la decision MOA ne parle QUE du seuil 2. Un devis de dirigeant qui declenche uniquement le niveau 1 — remise, plancher, ligne libre, ou seuil 1 — OUVRE NORMALEMENT un circuit de niveau 1, decidable par un responsable_commercial de l'equipe de l'auteur. C'est la lecture litterale de la decision, et c'est la plus restrictive ; si la MOA voulait dire « un dirigeant n'est jamais soumis au circuit », le cout du changement est une condition dans CircuitValidationDevis.\n\nAutorisation : LigneDevisPolicy sur le devis parent pour l'acces, puis les gardes du service. AUCUNE branche 'dirigeant_groupe' (RG-06) : soumettre est une ecriture.",
+        "security": [
+          {
+            "bearerAuth": [
+              "commercial",
+              "responsable_commercial",
+              "dg_filiale"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "AUCUN DECLENCHEUR, OU AUTO-VALIDATION (ARB-L4-02). Le devis est passe a 'valide' ET A RECU SON NUMERO dans la meme transaction. validations est vide. auto_validee dit laquelle des deux voies a ete prise — et motifs_declenchement n'est pas vide dans le second cas. AUCUN PDF n'a ete genere : la generation est un acte separe et explicite (POST /suivi/devis/{id}/pdf), hors de toute transaction.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultatSoumission"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "AU MOINS UN DECLENCHEUR. Le devis est passe a 'en_validation' et N'A PAS DE NUMERO — numero vaut null, et le client doit l'afficher comme tel plutot que d'inventer un provisoire. validations porte une ligne 'en_attente' par niveau requis (une, ou deux au-dela du seuil 2) et motifs_declenchement dit pourquoi. LE 202 EST LE BON CODE : la demande est acceptee et le traitement n'est pas termine, il attend une decision humaine.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultatSoumission"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "LigneDevisPolicy / DevisPolicy sur le devis : commercial AUTEUR du devis (ou porteur de sa piste), responsable_commercial sur son equipe, dg_filiale sur sa filiale. AUCUNE branche 'dirigeant_groupe' — soumettre est une ECRITURE (RG-06). 'admin_groupe' => false.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "409": {
+            "description": "SIX CODES, CHACUN AVEC SON PRODUCTEUR NOMME, TOUS JETES PAR Modules\\Suivi\\Services\\CircuitValidationDevis OU Modules\\Suivi\\Services\\ControleRemise (ConflitDonnees). Dans TOUS les cas, le devis reste dans son statut d'origine et AUCUN numero n'est consomme.\n\n'seuil_validation_devis_absent' — l'une des deux cles manque dans core.parametre_filiale pour cette filiale, ou sa valeur est vide. LE MESSAGE NOMME LA CLE ET LA FILIALE : une erreur de configuration doit dire quoi faire, sinon elle devient un ticket. Jete par ControleRemise via Modules\\Suivi\\Services\\ParametreFiliale, qui N'A AUCUNE BRANCHE DE DEFAUT pour ces deux cles.\n\n'seuils_validation_incoherents' — seuil_2 <= seuil_1. Aucun CHECK de base ne peut le voir, les deux valeurs vivant sur DEUX LIGNES ; c'est donc le service qui le constate. Jete par ControleRemise.\n\n'devis_non_modifiable' (RG-33) — le devis n'est pas un 'brouillon' : deja valide, emis, accepte, refuse, expire, remplace, ou deja en validation. On ne soumet pas deux fois.\n\n'devis_sans_lignes' — le devis n'a aucune ligne. Un devis vide n'a pas de total, donc aucun seuil a comparer, et rien a faire valider.\n\n'devis_sans_auteur' — core.devis.created_by est NULL sur une donnee ancienne. LE CONTROLE DE SEPARATION DES TACHES EST ALORS IMPOSSIBLE, faute de valeur a comparer, et le trigger lui-meme ne peut pas s'appliquer : ce qu'on ne peut pas controler, on ne le laisse pas entrer dans le circuit. Refus explicite plutot que garde silencieusement contournee.\n\n'devis_deja_numerote' (RG-32) — le devis porte deja un numero. Jete par NumerotationDevis::attribuer a sa premiere etape : un devis deja numerote ne consomme JAMAIS un second rang, et c'est ce qui rend le rejeu inoffensif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Refus de FORME, SANS code metier. L'operation n'accepte AUCUN corps : tout champ envoye est refuse (regle prohibited). En particulier, le client ne choisit ni le niveau requis, ni le numero, ni le statut d'arrivee — ces trois valeurs sont des CONSEQUENCES, pas des entrees.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/suivi/validations-devis": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/FilialeContexteSuivi"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Validation"
+        ],
+        "operationId": "listerValidationsDevisEnAttente",
+        "summary": "Lister la file des devis en attente de MA validation",
+        "description": "ARB-L4-07 (IDENTIFIANT RESERVE — voir la note de tracabilite en fin de description), RG-31 — CHEMIN AJOUTE PAR AMENDEMENT, TRANCHE PAR LA MOA. docs/api.md ligne 102 ne publie que POST /suivi/devis/{id}/validation, c'est-a-dire LA DECISION, et aucun chemin pour savoir qu'une decision est attendue. L'ambiguite AMB-L4-13, signalee par la version 1.0.0 de ce contrat et NON tranchee par l'architecte, a ete arbitree : ce n'est pas un choix produit ouvert, c'est une CONDITION DE FONCTIONNEMENT d'un flux deja specifie. Sans ce chemin, un valideur ne peut apprendre qu'un devis l'attend qu'en ouvrant les devis un par un — les notifications (devis_a_valider) relevent de core.notification, table NON MIGREE, et de L7. MEME FAMILLE QUE DEUX PRECEDENTS DEJA ARBITRES : AMB-L3-01 / ARB-L3-06 (GET /suivi/demandes-attribution, une demande qu'aucun responsable ne pouvait voir) et AMB-L5-06. ARCHI-L4 attendait deja ce chemin : l'index partiel (filiale_id, niveau, created_at) WHERE decision = 'en_attente' y est decrit mot pour mot comme « la file d'attente du valideur, l'ecran le plus sollicite du circuit ». L'architecture l'avait prevu, seul le contrat d'API ne l'avait pas ecrit. COUT REEL DE L'AMENDEMENT : un chemin en LECTURE, une FormRequest de deux filtres, une Resource. AUCUN service nouveau, AUCUNE migration, AUCUN code d'erreur nouveau, AUCUN index a poser.\n\nMIDDLEWARE : cette operation vit dans LE MEME groupe de routes 'module:suivi' que tout le reste de ce contrat, middleware place EN PREMIER, avant contexte.filiale et avant toute Policy. Module suivi inactif pour la filiale du contexte, ou ligne core.module_filiale absente : 404, JAMAIS 403 — AUCUNE EXCEPTION N'EST FAITE POUR UN CHEMIN AJOUTE PAR AMENDEMENT, sinon cette seule route deviendrait l'oracle de licence que tout le reste du contrat evite (RGL1-02, CA-18, OWASP A01). Un dirigeant_groupe ou un admin_groupe qui appelle sans X-Filiale-Id recoit 404 comme partout ailleurs sur /suivi/* (voir le parametre FilialeContexteSuivi).\n\nLISTE PAGINEE SANS EXCEPTION (ARCHI-L4 standards.pagination) : memes parametres partages #/components/parameters/Page et ParPage que GET /suivi/articles. Defaut 25, MAXIMUM 100, une valeur superieure etant RAMENEE a 100 COTE SERVEUR — jamais honoree, jamais rejetee, et jamais negociee par le client. par_page=5000 rend donc 100 elements et meta.par_page = 100.\n\nAUTORISATION — ValidationDevisPolicy::viewAny, ET SA TABLE DE ROLES EST IDENTIQUE, BRANCHE POUR BRANCHE, A CELLE DE ValidationDevisPolicy::valider. C'est la decision centrale de ce chemin et elle n'est pas negociable : LA FILE EST LA PROJECTION DE LA DECISION. Toute divergence entre viewAny et valider produirait l'un des deux defauts qu'un amendement de confort introduit toujours — une file qui montre ce qu'on ne peut pas decider (le valideur clique et recoit 403), ou une file qui cache ce qu'on peut decider (le devis dort). responsable_commercial : true, NIVEAU 1 SEULEMENT, sur l'equipe de l'AUTEUR du devis. dg_filiale : true, LES DEUX NIVEAUX, sur sa filiale. 'commercial' => false — il lit ses propres devis par les chemins de core, pas par une file de valideur. 'admin_groupe' => false (il n'a aucun acces au contenu commercial, docs/securite-droits.md ligne 118). AUCUNE BRANCHE 'dirigeant_groupe' : il lit, il n'arbitre pas, il n'a aucune branche dans valider() — lui ouvrir la file lui rendrait une page VIDE en permanence, c'est-a-dire une route qui ment sur son utilite. Forme imposee des Policies appliquee sans amenagement (ARCHI-L1-ADDENDUM, ADR-L4-08) : une seule instruction, octroi conditionnel dans chaque branche, monotonie preservee.\n\nCE QUE LA FILE CONTIENT, EXACTEMENT — CINQ CONDITIONS CONJOINTES, TOUTES APPLIQUEES COTE SERVEUR :\n(1) validation_devis.decision = 'en_attente'. C'est la condition de l'index partiel, et c'est ce qui fait de cette route UNE FILE ET NON UN JOURNAL. Aucun parametre 'decision' n'est publie : l'historique d'un circuit se lit dans ResultatValidation.validations, sur le devis.\n(2) Global Scope de filiale (nature COMMERCIALE, perimetreCommercial) — premiere colonne de l'index.\n(3) NIVEAU DECIDABLE PAR L'APPELANT : niveau IN (1) pour un responsable_commercial, niveau IN (1,2) pour un dg_filiale. UN RESPONSABLE NE VOIT JAMAIS LA FILE DE NIVEAU 2 DU DG (RG-31, « un second niveau (DG) »). Le parametre de requete 'niveau' ne peut que RETRECIR cet ensemble, jamais l'elargir.\n(4) RG-31, SEPARATION DES TACHES — LES DEVIS DONT L'APPELANT EST L'AUTEUR SONT EXCLUS : core.devis.created_by <> id de l'appelant (docs/securite-droits.md ligne 119). UNE FILE QUI MONTRE CE QU'ON NE PEUT PAS VALIDER EST UNE FILE FAUSSE : le responsable qui saisit lui-meme un devis remise le verrait remonter dans sa propre file, cliquerait, et recevrait 403 valideur_est_l_auteur. CE N'EST PAS ICI QUE LA REGLE EST PROTEGEE, ET IL FAUT LE DIRE : un filtre de liste n'est jamais une protection (CLAUDE.md regle 3). La protection reste les TROIS FILETS du POST — le trigger PostgreSQL, ValidationDevisPolicy::valider, et Modules\\Suivi\\Services\\CircuitValidationDevis. Cette clause-ci ne protege rien : ELLE REND LA FILE VRAIE. Les deux sont necessaires, et les confondre serait la faute. CAS LIMITE HERITE, DEJA ECRIT EN ADR-L4-04 : un devis dont created_by est NULL echappe a la comparaison ; il n'entre pas dans cette file pour autant, parce qu'un tel devis est refuse EN AMONT a la soumission (409 devis_sans_auteur) et n'ouvre donc aucune ligne 'en_attente'.\n(5) ORDRE DES NIVEAUX IMPOSE — une ligne de NIVEAU 2 n'entre dans la file QUE si la ligne de niveau 1 du meme devis n'est plus 'en_attente'. Les deux lignes sont ouvertes ENSEMBLE a la soumission (voir ResultatSoumission.validations), mais le niveau 2 n'est decidable qu'APRES approbation du niveau 1 : le publier plus tot ferait cliquer le DG sur un 409 validation_niveau_precedent_en_attente, et lui ferait croire qu'il desavoue un responsable qui ne s'est pas encore prononce. Un dg_filiale voit donc d'abord le devis au niveau 1, et le meme devis reapparait au niveau 2 une fois le niveau 1 approuve — par lui-meme ou par le responsable.\n\nTRI IMPOSE, UNE SEULE DEFINITION, AUCUN PARAMETRE 'tri' : created_at CROISSANT sur la ligne de validation — LA PLUS ANCIENNE ATTENTE D'ABORD. C'est une FILE, pas un journal : le devis qui attend depuis trois jours immobilise un commercial devant un client, et le trier par date decroissante l'enterrerait sous les arrivees du jour. Egalite parfaite de created_at (deux niveaux ouverts dans LA MEME transaction) : departagee par niveau croissant puis par id croissant, pour que l'ordre soit TOTAL et la pagination STABLE — un ordre partiel fait apparaitre deux fois le meme element sur deux pages successives.\n\nALIGNEMENT SUR L'INDEX, DIT SANS EMBELLISSEMENT (ARCHI-L4, (filiale_id, niveau, created_at) WHERE decision = 'en_attente'). Avec le parametre niveau RENSEIGNE — ou pour un responsable_commercial, dont l'ensemble est le singleton {1} — les trois colonnes sont utilisees dans l'ordre et les lignes sortent DEJA TRIEES : aucun tri en memoire. Pour un dg_filiale SANS parametre niveau, l'ensemble est {1,2} : deux plages de l'index sont lues puis fusionnees, et un tri final porte sur le resultat. CE TRI N'EST PAS UN PROBLEME ET JE NE PRETENDS PAS L'AVOIR SUPPRIME : ARCHI-L4 chiffre suivi.validation_devis a « zero a quatre lignes par devis, la plupart des devis ne declenchent aucune validation », et l'index partiel ne contient QUE les lignes en attente — l'ensemble trie est celui des devis d'une filiale en cours d'arbitrage, soit des dizaines de lignes, pas des millions. L'exclusion de l'auteur (4) et la garde d'ordre des niveaux (5) sont des jointures vers core.devis et vers la meme table, appliquees SUR CE PETIT ENSEMBLE et non sur la table entiere.\n\nAUCUNE ECRITURE, AUCUN EFFET DE BORD, AUCUNE NOTIFICATION. Cette operation ne marque rien comme lu, ne pose aucun verrou, ne reserve aucune decision a son appelant : deux valideurs peuvent lire la meme file, et le premier qui decide gagne — le second recoit 409 validation_deja_decidee sur le POST, ce que ce contrat assume explicitement. Les types devis_a_valider, devis_valide et devis_rejete appartiennent a core.notification et relevent de L7 : LE CLIENT RAFRAICHIT CETTE FILE, IL N'ATTEND PAS DE COURRIEL.\n\nCE QUI N'EST PAS PUBLIE, ET POURQUOI. Aucun parametre 'decision' (ce serait un journal, pas une file, et l'historique existe deja ailleurs). Aucun parametre 'auteur_id' ni 'devis_id' : filtrer une file de quelques dizaines de lignes par l'auteur qu'on cherche est un travail de client, et un devis precis se lit par son propre chemin. Aucun compteur separe : meta.total EST le compteur de la pastille.\n\nTRACABILITE — DETTE NOMMEE ET DATEE DU 22/09/2026, A NE PAS DECOUVRIR PLUS TARD. L'arbitrage qui autorise ce chemin porte l'identifiant ARB-L4-07, mais IL N'EST PAS ENCORE INSCRIT dans l'extension x-arbitrages de ce document ni dans registre.json : la mission d'amendement bornait l'ecriture a ce chemin et a ses schemas, et une dette nommee vaut mieux qu'un depassement de mandat. LE POINTEUR EST DONC PENDANT TANT QUE L'INSCRIPTION N'EST PAS FAITE. L'ancrage qui, lui, EXISTE DEJA dans ce document est l'ambiguite AMB-L4-13 (x-ambiguites-moa), que cet amendement LEVE — et dont le texte, ecrit pour la version 1.0.0, dit encore « je ne fais pas l'amendement de ma propre autorite : je le signale ». C'ETAIT VRAI DE LA VERSION 1.0.0 ET CA NE L'EST PLUS : l'arbitrage demande a ete rendu.\n\nTROIS ECRITURES RESTENT DONC A FAIRE PAR LA MISSION QUI EN A LE MANDAT, et aucune n'est optionnelle : (1) inscrire ARB-L4-07 dans x-arbitrages, sur la forme des six arbitrages deja presents ; (2) inscrire la meme decision dans registre.json ; (3) porter info.version de 1.0.0 a 1.1.0 — un chemin AJOUTE est une version MINEURE au sens semantique, aucune rupture de compatibilite n'est introduite, et laisser deux documents differents sous le meme numero fait qu'un client genere sur 1.0.0 ne verra JAMAIS cette route et imputera son absence au serveur.",
+        "security": [
+          {
+            "bearerAuth": [
+              "responsable_commercial",
+              "dg_filiale"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/ParPage"
+          },
+          {
+            "name": "niveau",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "enum": [
+                1,
+                2
+              ]
+            },
+            "description": "RETRECIT la file au seul niveau demande. IL NE PEUT JAMAIS L'ELARGIR : l'ensemble effectif est l'INTERSECTION de ce parametre et des niveaux que l'appelant peut decider. Un responsable_commercial qui demande niveau=2 recoit une PAGE VIDE, jamais 403 — meme regle que categorie_solution_id sur GET /suivi/articles et demandeur_id sur GET /suivi/demandes-attribution : un 403 confirmerait l'existence d'une file de niveau 2 et le nombre de ses elements. Absent : tous les niveaux decidables par l'appelant. Valeur hors { 1, 2 } : 422 de FORME, sans code metier. RENSEIGNER CE PARAMETRE EST CE QUI ALIGNE EXACTEMENT LA REQUETE SUR L'INDEX PARTIEL (filiale_id, niveau, created_at) : un client qui affiche deux onglets « niveau 1 » et « niveau 2 » obtient deux parcours d'index ordonnes, sans tri."
+          },
+          {
+            "name": "motif",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/MotifDeclenchement"
+            },
+            "description": "Ne rend que les lignes dont motif_declenchement CONTIENT ce code. ARCHI-L4 standards.motifs_de_declenchement_RG_31 nomme explicitement cet usage — « la file du valideur peut filtrer » — comme l'une des trois raisons de stocker des CODES et non une phrase : un responsable qui veut traiter d'abord toutes les remises hors taux n'a pas a lire cinquante lignes. Valeur hors enum : 422 de FORME, sans code metier.\n\nCOUT ET LIMITE, ECRITS PLUTOT QUE TUS : la colonne stocke une LISTE DE CODES separee par des virgules dans un varchar(255) et n'est pas indexee pour cet usage ; le filtre est donc une correspondance de sous-chaine appliquee APRES l'index partiel, c'est-a-dire sur les seules lignes en attente de la filiale — quelques dizaines. IL EST EXACT AUJOURD'HUI PARCE QU'AUCUN DES CINQ CODES N'EST PREFIXE NI SUFFIXE D'UN AUTRE ; ajouter un jour un code qui en contiendrait un autre rendrait ce filtre faux en silence. LA GARDE EST DONC A POSER DANS LE TEST, pas dans un commentaire : tout ajout a l'enum MotifDeclenchement doit echouer un test d'unicite de sous-chaine. C'est de la dette assumee et datee, pas une omission."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page de la file, la plus ancienne attente d'abord. CHAQUE ELEMENT EST UNE DECISION QUE L'APPELANT PEUT REELLEMENT PRENDRE : niveau decidable par lui, devis dont il n'est PAS l'auteur (RG-31), et niveau 1 deja approuve s'il s'agit d'un niveau 2. UNE PAGE VIDE EST LA REPONSE NORMALE ET LA PLUS FREQUENTE — la plupart des devis ne declenchent aucune validation (ARCHI-L4, volume de suivi.validation_devis). meta.total est compte APRES tous ces filtres (CA-19bis).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageValidationDevisEnAttente"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "REFUS DE DROIT SUR UN MODULE ACTIF, rendu par ValidationDevisPolicy::viewAny AVANT toute requete : 'commercial' => false, 'admin_groupe' => false, AUCUNE branche 'dirigeant_groupe'. Sans code metier, sauf RG-06 sur un refus de perimetre porte par X-Filiale-Id (journalise avec l'IP).\n\nDEUX CAS NE PRODUISENT JAMAIS 403 ICI, ET C'EST DELIBERE : (1) ETRE L'AUTEUR d'un devis en attente ne produit aucune erreur — le devis est simplement ABSENT de la file (RG-31) ; le 403 valideur_est_l_auteur n'existe que sur le POST de decision, ou l'appelant a designe un devis precis. (2) MODULE suivi INACTIF n'est jamais 403 : c'est 404, sans distinction.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "422": {
+            "description": "Refus de FORME, SANS code metier : niveau hors { 1, 2 }, motif hors enum MotifDeclenchement, page ou par_page non entier ou inferieur a 1.\n\nCE QUI N'EST PAS UN 422 : par_page superieur a 100. La valeur est RAMENEE a 100 et servie, jamais rejetee — c'est la regle de pagination de tout le projet, et la rejeter ici ferait de cette route la seule a se comporter autrement.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/suivi/devis/{id}/validation": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/IdChemin"
+        },
+        {
+          "$ref": "#/components/parameters/FilialeContexteSuivi"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Validation"
+        ],
+        "operationId": "deciderValidationDevis",
+        "summary": "Approuver ou rejeter le niveau de validation en attente d'un devis",
+        "description": "docs/api.md ligne 102 : « { decision, commentaire } ». Appelle Modules\\Suivi\\Services\\CircuitValidationDevis — SEUL ecrivain de suivi.validation_devis et SEUL auteur des transitions de statut du circuit. Le controleur ne decide rien, ne verifie rien et n'ecrit aucun champ lui-meme.\n\nUN VALIDEUR NE VALIDE JAMAIS SON PROPRE DEVIS (docs/securite-droits.md ligne 119). C'EST LE SEUL REFUS DU LOT QUI PROTEGE L'ENTREPRISE CONTRE SON PROPRE PERSONNEL, et il est porte par TROIS FILETS COUVRANT TROIS CHEMINS DIFFERENTS : un TRIGGER PostgreSQL refuse NEW.valideur_id = core.devis.created_by (il couvre la commande artisan, le seeder et le correctif SQL a chaud) ; ValidationDevisPolicy::valider porte le predicat DANS CHAQUE BRANCHE DE ROLE, sous forme de conjonction et jamais de refus place avant le match — ce qui retire un octroi a un role sans en retirer aux autres, et preserve la monotonie (BUG-L1-14) ; Modules\\Suivi\\Services\\CircuitValidationDevis jette 'valideur_est_l_auteur' pour l'appel interne. LIMITE ECRITE : un devis dont created_by est NULL echappe au trigger, faute de valeur a comparer — c'est pourquoi un tel devis est refuse EN AMONT, a la soumission (devis_sans_auteur).\n\nQUI DECIDE QUOI : le responsable_commercial decide le NIVEAU 1 SEULEMENT, sur l'equipe de l'auteur ; le dg_filiale decide LES DEUX NIVEAUX, sur sa filiale. Un DG au-dessus d'un responsable absent n'est donc pas bloque sur un niveau 1, alors qu'un responsable ne peut jamais s'attribuer le niveau 2 (RG-31, « second niveau (DG) »). 'commercial' => false, 'admin_groupe' => false, AUCUNE branche 'dirigeant_groupe' : il lit, il n'arbitre pas.\n\nL'ORDRE DES NIVEAUX EST IMPOSE : le niveau 2 n'est decidable qu'APRES approbation du niveau 1. Un DG ne desavoue pas un responsable qui ne s'est pas encore prononce. Aucune delegation n'est prevue au cahier des charges et je n'en invente pas : si le responsable est absent, le DG decide le niveau 1 lui-meme, puis le niveau 2 — deux appels, deux traces.\n\nTRANSITIONS, ET UN SEUL SERVICE LES ECRIT. Approbation du DERNIER niveau requis : le devis passe a 'valide' ET RECOIT SON NUMERO dans LA MEME TRANSACTION (RG-32, ADR-L4-02) — l'allocation est la derniere instruction, rien ne la suit. Approbation d'un niveau intermediaire : le devis reste 'en_validation', sans numero. REJET DE N'IMPORTE QUEL NIVEAU : le devis retourne a 'brouillon', et les eventuelles lignes 'en_attente' des autres niveaux sont decidees 'rejete' DANS LA MEME TRANSACTION, pour qu'aucune ne reste orpheline.\n\nLE REJET NE PRODUIT ET NE CONSOMME AUCUN NUMERO : c'est ce qui rend la resoumission gratuite et la sequence continue. Le devis rejete redevient un brouillon modifiable, se corrige par PUT des lignes, et se resoumet — ouvrant un SECOND cycle de validation sur les memes niveaux, ce que l'index unique partiel autorise explicitement.\n\nLE STATUT 'refuse' N'EST JAMAIS PRODUIT PAR CE CHEMIN : il est reserve au REFUS DU CLIENT (POST /devis/{id}/reponse, core). Les confondre ferait apparaitre un devis refuse par le client la ou un responsable a simplement demande une correction.\n\nL'OPERATION N'EST PAS IDEMPOTENTE ET NE PRETEND PAS L'ETRE : le second appel rend 409 validation_deja_decidee, jamais un 200 poli. Deux valideurs qui arbitrent a la meme seconde doivent savoir lequel a decide — le perdant recoit 409 et relit le devis.\n\nAUCUNE NOTIFICATION N'EST EMISE PAR CE CHEMIN. Les types devis_a_valider, devis_valide et devis_rejete appartiennent a core.notification, table NON MIGREE et relevant de L7 : L4 ne les emet pas et n'invente aucune table pour les porter (ARCHI-L4 stack.cache_files). Le client rafraichit, il n'attend pas de courriel.",
+        "security": [
+          {
+            "bearerAuth": [
+              "responsable_commercial",
+              "dg_filiale"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EcritureDecisionValidation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decision enregistree. validation porte la ligne decidee (valideur et decide_at poses ENSEMBLE, CHECK en base) ; devis porte l'etat resultant — 'valide' AVEC NUMERO si c'etait le dernier niveau requis, 'en_validation' s'il en reste un, 'brouillon' SANS numero sur un rejet ; validations porte l'historique complet du circuit. LE 200 ET NON LE 204 : le client a un etat neuf a afficher, et notamment un numero qui n'existait pas avant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultatValidation"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "DEUX CAUSES DISTINCTES, l'une et l'autre sur un module ACTIF — aucun 403 de cette operation ne signale un module inactif, ce cas est un 404.\n\n(1) DROIT OU PERIMETRE, rendu par ValidationDevisPolicy::valider AVANT tout appel de service, SANS code metier autre que RG-06 sur un refus de perimetre : responsable_commercial sur l'equipe de l'AUTEUR et sur le NIVEAU 1 seulement ; dg_filiale sur sa filiale et sur les DEUX niveaux ; 'commercial' => false ; 'admin_groupe' => false ; aucune branche 'dirigeant_groupe'.\n\n(2) code = valideur_est_l_auteur — l'appelant est l'auteur du devis (core.devis.created_by). Jete par Modules\\Suivi\\Services\\CircuitValidationDevis (RefusMetier), et refuse AUSSI par le trigger sur une tentative en SQL direct. C'EST UN 403 ET NON UN 409 : ce n'est pas l'etat du devis qui interdit l'operation, c'est l'IDENTITE de l'appelant — un autre valideur, au meme instant, sur le meme devis, passerait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Devis inexistant, hors perimetre, module suivi inactif — OU AUCUNE LIGNE DE VALIDATION 'en_attente' SUR CE DEVIS. Ce dernier cas est un 404 et non un 409 parce que la ressource visee par l'operation — la validation en attente — n'existe pas : un devis 'brouillon' jamais soumis n'a rien a decider. Le 409 validation_deja_decidee est reserve au cas ou la ligne EXISTE et porte deja une decision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "QUATRE CODES, TOUS JETES PAR Modules\\Suivi\\Services\\CircuitValidationDevis (ConflitDonnees) OU TRADUITS D'UNE VIOLATION DE TRIGGER (SQLSTATE 23000, jamais un 500).\n\n'validation_deja_decidee' (RG-31) — la ligne visee porte deja decide_at. Une decision prise ne se reecrit pas, ni dans sa decision, ni dans son valideur, ni dans sa date, ni dans son commentaire : c'est une trace, pas un brouillon. Double par le trigger trg_validation_devis_immuable.\n\n'validation_niveau_precedent_en_attente' — tentative de decider le niveau 2 alors que le niveau 1 est encore 'en_attente', ou champ niveau du corps different du niveau reellement en attente. L'ordre des niveaux est impose.\n\n'devis_non_modifiable' (RG-33) — l'etat du devis ne permet plus de decider : il a quitte 'en_validation' entre la lecture et l'appel.\n\n'devis_deja_numerote' (RG-32) — au moment d'allouer le numero, le devis en porte deja un. Jete par NumerotationDevis::attribuer a sa premiere etape ; l'approbation est annulee avec la transaction, AUCUN rang n'est consomme, et la sequence reste continue.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Refus de FORME, SANS code metier : decision absente, ou hors { approuve, rejete } — notamment 'en_attente', qui ferait reculer une validation ; commentaire absent ou vide alors que decision vaut 'rejete' ; commentaire au-dela de 2000 caracteres ; niveau hors { 1, 2 } ; valideur_id, decide_at ou devis_id envoyes (champs prohibited : le valideur est l'appelant authentifie, jamais un champ du corps — accepter valideur_id ouvrirait l'usurpation que les trois filets cherchent a fermer).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/suivi/devis/{id}/pdf": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/IdChemin"
+        },
+        {
+          "$ref": "#/components/parameters/FilialeContexteSuivi"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Document"
+        ],
+        "operationId": "genererPdfDevis",
+        "summary": "Generer le PDF d'un devis numerote et renvoyer son URL signee",
+        "description": "docs/api.md ligne 103 : « genere et renvoie l'URL signee ». Appelle Modules\\Suivi\\Services\\GenerationPdfDevis puis Modules\\Suivi\\Services\\StockagePdfDevis. AUCUN CORPS DE REQUETE.\n\nLA GENERATION EST SYNCHRONE, et c'est une decision, pas une facilite : docs/api.md decrit une route qui RETOURNE l'URL. La rendre asynchrone changerait le contrat en 202 plus interrogation, ce qu'aucun document ne prevoit et qu'aucun client n'est ecrit pour consommer.\n\nBUDGET ET-12 : 5 000 ms pour un devis de 50 lignes, MESURE par un test de budget et non estime. C'EST LA SEULE DEROGATION DU PROJET au budget de 500 ms qui vaut pour toutes les autres routes (ARCHI-L4 contraintes_perf), et elle est nommee ici pour qu'aucune autre ne s'y adosse. Le moteur retenu est barryvdh/laravel-dompdf (ADR-L4-06), seule dependance ajoutee a la pile de CLAUDE.md depuis L0 ; le budget n'a PAS ETE MESURE par l'architecture — le moteur n'etait pas installe — et sa verification est une PORTE de fin de lot, pas une intention.\n\nLA GENERATION EST HORS DE TOUTE TRANSACTION, sans exception (ADR-L4-02, ADR-L4-06) : elle dure des secondes, et le verrou de numerotation dure des millisecondes. Aucun appel au generateur depuis NumerotationDevis ni depuis CircuitValidationDevis — seuil verifiable, generations_de_pdf_dans_une_transaction = 0. Une generation logee dans la transaction de numerotation transformerait un verrou de quelques millisecondes en verrou de plusieurs secondes POUR TOUTE LA FILIALE, et rien dans le code ne l'empecherait.\n\nUN PDF NE SE REGENERE JAMAIS. Si le devis porte deja un document et n'est pas un brouillon, l'operation rend l'URL du fichier EXISTANT avec genere = false. Le regenerer produirait un second document different du premier et portant le MEME NUMERO — c'est-a-dire deux verites contractuelles pour un seul engagement.\n\nSEUL UN DEVIS NUMEROTE PEUT ETRE EDITE : statut 'valide', 'emis' ou 'accepte'. Un brouillon ou un devis en validation n'a pas de numero, et un document contractuel sans numero n'a pas a exister : 409 devis_non_numerote.\n\nLE GABARIT LIT EXCLUSIVEMENT LES COLONNES DE suivi.ligne_devis, JAMAIS suivi.article (RG-30, ADR-L4-03). Un PDF qui relirait le catalogue afficherait le prix du jour sur un document signe l'an dernier.\n\next-gd EST ABSENTE DU POSTE, MESURE LE 17/09/2026 : le logo est incorpore si l'extension est disponible et le fichier lisible, OMIS SINON, et l'omission est journalisee. Un devis sans logo est un devis ; un devis qui ne se genere pas est un blocage commercial. L'activation de ext-gd est une action ouverte a l'ingenieur-devops, declaree en 'suggest' et JAMAIS en 'require'.\n\npdf_path NE SORT PAS DE CETTE REPONSE, NI D'AUCUNE AUTRE. Voir ResultatPdfDevis et x-livraison-pdf.",
+        "security": [
+          {
+            "bearerAuth": [
+              "commercial",
+              "responsable_commercial",
+              "dg_filiale"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PDF disponible. genere = true s'il vient d'etre produit, false s'il existait deja — le second cas est NOMINAL et n'est pas un echec. pdf_url est signee pour 900 secondes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultatPdfDevis"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "DevisPolicy / LigneDevisPolicy sur le devis : commercial AUTEUR (ou porteur de la piste), responsable_commercial sur son equipe, dg_filiale sur sa filiale. AUCUNE branche 'dirigeant_groupe' — GENERER EST UNE ECRITURE, elle produit un fichier et renseigne une colonne (RG-06, ADR-L4-08). Un dirigeant_groupe LIT un devis et recoit son pdf_url si le document existe deja ; il ne le fabrique pas. 'admin_groupe' => false.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "409": {
+            "description": "code = devis_non_numerote (RG-32, ADR-L4-06 regle 3) — le devis est un 'brouillon' ou est 'en_validation', donc sans numero : un document contractuel sans numero n'a pas a exister. Jete par Modules\\Suivi\\Services\\GenerationPdfDevis (ConflitDonnees). La sortie est de soumettre le devis, puis de le faire valider.\n\nEgalement possible : 'devis_sans_lignes' — un devis numerote dont toutes les lignes auraient ete retirees avant validation ; le document serait vide.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Refus de FORME, SANS code metier. L'operation n'accepte AUCUN corps : tout champ envoye est refuse (regle prohibited). EN PARTICULIER, AUCUN NOM DE FICHIER, AUCUN CHEMIN ET AUCUN GABARIT NE SONT ACCEPTES EN ENTREE : le nom est un uuid genere par le serveur, et le gabarit est celui de la filiale. C'est ce qui rend une traversee de repertoire sans objet (ET-09).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Echec du moteur de rendu. LE PDF N'EST PAS ECRIT, core.devis.pdf_path RESTE NULL, ET LE CORPS D'ERREUR NE PORTE NI CHEMIN, NI TRACE D'EXECUTION, NI NOM DE FICHIER TEMPORAIRE : une fuite de chemin par le canal d'erreur serait la meme fuite que celle que ce contrat ferme (ET-09). Le client rejoue ; un echec persistant est un incident d'exploitation, pas une erreur metier.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/suivi/devis/{id}/version": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/IdChemin"
+        },
+        {
+          "$ref": "#/components/parameters/FilialeContexteSuivi"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Document"
+        ],
+        "operationId": "creerVersionDevis",
+        "summary": "Creer la version suivante d'un devis fige",
+        "description": "docs/api.md ligne 104 : « cree la version suivante (RG-14, RG-33) ». Appelle Modules\\Suivi\\Services\\VersionDevis. AUCUN CORPS DE REQUETE.\n\nC'EST LA SEULE SORTIE D'UN DEVIS FIGE, ET C'EST LE COROLLAIRE DE RG-33. Un devis valide, emis ou accepte n'est plus modifiable : ni ses lignes, ni ses totaux, ni son numero. Vouloir le changer, c'est creer une VERSION — un nouveau devis, modifiable, qui remplace le precedent sans l'effacer.\n\nCE QUE L'OPERATION FAIT, EXACTEMENT : un NOUVEAU devis nait au statut 'brouillon', version = version + 1, parent_id = id du devis source ; TOUTES les lignes sont COPIEES PAR VALEURS — jamais par reference, jamais en pointant les memes lignes — ; le devis SOURCE passe au statut 'remplace'. Le tout dans une transaction.\n\nLA COPIE EST UNE COPIE DE VALEURS, ET C'EST RG-30 QUI L'EXIGE : les lignes de la V2 portent les designations, prix unitaires et taux de TVA de la V1, PAS ceux du catalogue d'aujourd'hui. Une version n'est pas une nouvelle saisie : c'est le meme devis, corrige. Le commercial modifie ensuite ce qu'il veut par PUT des lignes, et c'est A CE MOMENT-LA, et seulement la, qu'un prix courant peut entrer — parce qu'il l'aura demande.\n\nRG-32 — LA VERSION NE CONSOMME AUCUN RANG. Le nouveau devis n'a PAS de numero tant qu'il n'est pas valide ; a sa validation, il HERITE du numero de la RACINE de la lignee, suffixe '-V2', '-V3'. AUCUNE ALLOCATION, AUCUN VERROU : une version n'est pas un nouveau devis au regard de la sequence (ADR-L4-02 etape 2). C'est ce qui permet a un client de reconnaitre le meme dossier d'une version a l'autre, et c'est ce qui garantit que la sequence de la filiale reste sans trou ET sans saut.\n\nCHAINAGE DES VERSIONS : le numero herite est celui de la RACINE, pas celui du parent immediat. Une V3 creee depuis une V2 porte donc '{numero racine}-V3' et non '{numero racine}-V2-V3'. core.devis.numero est un varchar(30) et le format le plus long — code filiale de 10 caracteres, rang a 5 chiffres, suffixe '-V99' — occupe 29 caracteres : LE RANG N'EST JAMAIS TRONQUE, la marge est d'un caractere, et la borne est nommee plutot que subie.\n\nLE DEVIS SOURCE N'EST JAMAIS SUPPRIME (RG-22) : il passe a 'remplace' et reste lisible, avec son numero, ses lignes, son PDF et son historique de validation. C'est ce qui permet de montrer a un client ce qui a change.\n\nAutorisation : DevisPolicy / LigneDevisPolicy sur le devis source. AUCUNE branche 'dirigeant_groupe' (RG-06) : versionner est une ecriture.",
+        "security": [
+          {
+            "bearerAuth": [
+              "commercial",
+              "responsable_commercial",
+              "dg_filiale"
+            ]
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "NOUVEAU devis cree. Le corps est LA NOUVELLE VERSION : son id DIFFERE de l'{id} du chemin, son statut est 'brouillon', son numero est NULL, son parent_id designe la source, et ses totaux sont ceux des lignes copiees. LE CLIENT DOIT NAVIGUER VERS CE NOUVEL ID — rafraichir le devis d'origine ne montrerait qu'un document passe a 'remplace'.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevisResume"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "commercial AUTEUR du devis source (ou porteur de sa piste), responsable_commercial sur son equipe, dg_filiale sur sa filiale. AUCUNE branche 'dirigeant_groupe' (RG-06). 'admin_groupe' => false.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "409": {
+            "description": "code = devis_non_modifiable (RG-33, RG-14). DEUX CAUSES, MEME CODE : (1) le devis source est deja 'remplace' — une version en existe deja, et deux versions concurrentes de la meme source porteraient le meme suffixe ; le client continue sur la version existante. (2) le devis source est un 'brouillon' ou est 'en_validation' : IL N'Y A RIEN A VERSIONNER, PUISQU'IL EST ENCORE MODIFIABLE — on corrige un brouillon, on ne le duplique pas ; le versionnement est reserve a ce qui est fige. Jete par Modules\\Suivi\\Services\\VersionDevis (ConflitDonnees).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Refus de FORME, SANS code metier. L'operation n'accepte AUCUN corps : tout champ envoye est refuse (regle prohibited). En particulier, ni version, ni numero, ni parent_id ne sont acceptes — ce sont des consequences calculees, pas des entrees.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Jeton personnel Sanctum, en-tete Authorization: Bearer <jeton>. Expiration absolue de 480 minutes evaluee cote serveur a chaque requete (ADR-L1-08). Les listes de roles portees par security sont INDICATIVES et documentent l'intention : l'autorisation reelle est rendue par les quatre Policies de L4 — ArticlePolicy, LigneDevisPolicy, ValidationDevisPolicy, ModeleEditionPolicy (ADR-L4-08) — jamais par le client. La branche 'admin_groupe' vaut false sur toute ecriture de L4. La branche 'dirigeant_groupe' N'EXISTE SUR AUCUNE ECRITURE (RG-06) : ni sur le PUT des lignes, ni sur soumettre, ni sur valider, ni sur la generation du PDF, ni sur le versionnement.\n\nUNE SEULE ROUTE DU PARCOURS L4 N'EXIGE PAS CE JETON, et c'est sa raison d'etre : le point de LIVRAISON du PDF (x-livraison-pdf), signe et a duree limitee, permet au navigateur d'ouvrir le fichier sans en-tete Authorization que la SPA ne peut pas poser sur une navigation directe. Elle ne figure pas dans paths : elle appartient a core."
+      }
+    },
+    "parameters": {
+      "Page": {
+        "name": "page",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1
+        },
+        "description": "Numero de page."
+      },
+      "ParPage": {
+        "name": "par_page",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 25
+        },
+        "description": "Taille de page. Defaut 25. MAXIMUM 100 : une valeur superieure est RAMENEE a 100, jamais rejetee, jamais honoree (ARCHI-L4 standards.pagination). Le plafond est applique COTE SERVEUR, il n'est pas negocie par le client."
+      },
+      "IdChemin": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "description": "Identifiant bigserial (ARCHI-L4 standards.identifiants). Sur les chemins /suivi/devis/{id}/*, c'est l'identifiant TECHNIQUE du devis (core.devis.id) et JAMAIS son numero : core.devis.numero est un identifiant METIER, lisible, publie sur un document contractuel, qui ne remplace jamais l'id dans une route ni dans une cle etrangere."
+      },
+      "FilialeContexteSuivi": {
+        "name": "X-Filiale-Id",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "description": "RGL1-03, CA-16, CA-17 — meme en-tete qu'en L1, L2 et L3. Pour commercial, responsable_commercial et dg_filiale : IGNORE sans erreur. Pour dirigeant_groupe et admin_groupe : retrecit le contexte a cette seule filiale, sans jamais elargir au-dela du perimetre ; hors perimetre ou filiale inexistante, 403 code RG-06, journalise avec l'IP.\n\nPARTICULARITE /suivi/* : le middleware module:suivi s'execute AVANT contexte.filiale et doit determiner UNE filiale pour interroger core.module_filiale. Pour un role multi-filiale, il n'y parvient que par cet en-tete ; en son absence il rend 404 (Modules\\Core\\Http\\Middleware\\ModuleActif, resoudreFilialeDuContexte). Un dirigeant_groupe qui appelle GET /suivi/articles sans X-Filiale-Id recoit donc 404 et non une liste vide. Documente ici pour que le client envoie l'en-tete au lieu d'imputer le 404 aux donnees."
+      }
+    },
+    "responses": {
+      "Err401": {
+        "description": "Non authentifie, jeton expire, ou compte desactive.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErreurMetier"
+            }
+          }
+        }
+      },
+      "Err403": {
+        "description": "Authentifie, MODULE ACTIF, mais hors droits, hors perimetre, ou auteur du devis qu'il pretend valider. Un refus de perimetre porte le code RG-06 et est journalise avec l'IP. Le filtrage cote client n'est jamais une protection (CLAUDE.md regle 3). Aucun 403 de ce contrat ne signale un module inactif : ce cas est un 404.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErreurMetier"
+            }
+          }
+        }
+      },
+      "Err404": {
+        "description": "Trois causes INDISTINGUABLES A DESSEIN : ressource inexistante, ressource hors perimetre, OU MODULE suivi INACTIF pour la filiale du contexte (RGL1-02, CA-18). Un 403 sur le troisieme cas ferait de la reponse un oracle de licence : il revelerait a une filiale qui n'a pas achete le CRM que le module existe. Egalement rendu a un role multi-filiale qui omet X-Filiale-Id (voir ce parametre).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErreurMetier"
+            }
+          }
+        }
+      },
+      "Err409": {
+        "description": "Conflit d'ETAT : l'objet ne peut pas faire cette operation maintenant. Le champ code porte le code metier jete par un service (Modules\\Core\\Exceptions\\ConflitDonnees), ou traduit d'une violation de TRIGGER (SQLSTATE 23000) — jamais un 500. A distinguer d'un 422, qui signale une entree invalide : le client rejoue apres correction sur un 422, il propose un arbitrage sur un 409.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErreurMetier"
+            }
+          }
+        }
+      },
+      "Err422": {
+        "description": "Validation d'entree. Le champ code n'est present QUE si le refus vient d'un service (DonneeInvalideMetier) ; il est ABSENT sur un refus de forme rendu par une FormRequest.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErreurValidation"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Meta": {
+        "type": "object",
+        "description": "Bloc de pagination unique de toute l'API, identique a API-L2 et API-L3. total est compte APRES le Global Scope de filiale et le scope de visibilite, jamais sur la table entiere (CA-19bis) : un total non filtre est un canal de fuite inter-filiales aussi surement que les elements.",
+        "required": [
+          "page",
+          "par_page",
+          "total",
+          "total_pages"
+        ],
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "par_page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total_pages": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ErreurValidation": {
+        "type": "object",
+        "required": [
+          "message",
+          "errors"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "examples": [
+              "Les donnees sont invalides."
+            ]
+          },
+          "errors": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "code": {
+            "type": "string",
+            "description": "PRESENT uniquement quand le refus vient d'un SERVICE (Modules\\Core\\Exceptions\\DonneeInvalideMetier). Trois valeurs possibles en L4 : montant_ligne_hors_bornes (garde de debordement d'ADR-L4-01), lignes_libres_non_autorisees (EF-11.2), trop_de_lignes (borne de 200 lignes par devis). ABSENT sur tout refus de FORME rendu par une FormRequest (champ manquant, valeur hors enum, quantite non decimale, par_page non entier). C'est ce qui distingue les deux familles, et le client DOIT traiter le cas absent.",
+            "examples": [
+              "montant_ligne_hors_bornes"
+            ]
+          }
+        }
+      },
+      "ErreurMetier": {
+        "type": "object",
+        "required": [
+          "message",
+          "code"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "examples": [
+              "Le devis DEV-2026-0042 est valide : il n'est plus modifiable (RG-33)."
+            ]
+          },
+          "code": {
+            "type": "string",
+            "description": "Code metier ferme de L4 (ARCHI-L4 conventions.gestion_erreurs) ou identifiant de regle du CDC. Jamais un code technique, jamais un SQLSTATE. Chaque code publie par ce contrat nomme le service et la methode qui le produisent.",
+            "examples": [
+              "devis_non_modifiable"
+            ]
+          }
+        }
+      },
+      "UtilisateurResume": {
+        "type": "object",
+        "description": "Projection minimale d'un utilisateur, identique a API-L2 et API-L3. N'expose ni e-mail de connexion, ni role, ni perimetre, ni taux_remise_max : ce DTO sert a AFFICHER un nom, pas a deduire des droits ni une marge de negociation.",
+        "required": [
+          "id",
+          "nom",
+          "prenom"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "nom": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "prenom": {
+            "type": "string",
+            "maxLength": 100
+          }
+        }
+      },
+      "ReferentielResume": {
+        "type": "object",
+        "description": "Projection d'une ligne de referentiel (core.categorie_solution). Identique a API-L2 et API-L3.",
+        "required": [
+          "id",
+          "libelle"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "libelle": {
+            "type": "string",
+            "maxLength": 120
+          }
+        }
+      },
+      "Article": {
+        "type": "object",
+        "description": "Article du catalogue d'une filiale (suivi.article, docs/schema-donnees.md lignes 511-515). PROJECTION RENDUE A UN COMPTE PORTANT LE ROLE 'commercial' : elle NE CONTIENT PAS prix_revient (ARCHI-L4 conventions.confidentialite_du_prix_de_revient). Toutes les longueurs sont recopiees d'ARCHI-L4 modele_donnees, aucune n'est inventee.\n\nprix_ht et prix_plancher sont des ENTIERS FCFA. taux_tva et remise_max sont des CHAINES decimales a deux decimales. Cette dissymetrie n'est pas un oubli : un montant est un entier (regle 6), un taux est un decimal(5,2) que seule une chaine transporte sans passer par un flottant (ADR-L4-01).",
+        "required": [
+          "id",
+          "reference",
+          "designation",
+          "type",
+          "unite",
+          "prix_ht",
+          "taux_tva",
+          "recurrent",
+          "actif",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "reference": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "UNIQUE PAR FILIALE (index uq (filiale_id, reference)). Non vide (CHECK btrim <> '')."
+          },
+          "designation": {
+            "type": "string",
+            "maxLength": 180,
+            "description": "Libelle commercial. C'est cette valeur qui est COPIEE sur la ligne de devis a sa creation (RG-30) : la modifier ici ne change AUCUN devis existant."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Texte libre, sans borne de colonne (text)."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "materiel",
+              "licence",
+              "service",
+              "abonnement"
+            ],
+            "maxLength": 12,
+            "description": "docs/schema-donnees.md ligne 513, CHECK en base."
+          },
+          "unite": {
+            "type": "string",
+            "maxLength": 20,
+            "description": "Unite de vente (piece, mois, jour, licence...). Aucune liste fermee n'est imposee : le dictionnaire n'en publie aucune."
+          },
+          "categorie_solution": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReferentielResume"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "core.categorie_solution. C'est le SEUL rapprochement entre le catalogue de suivi et les lignes d'offre de pilotage, et il passe par une table pivot de core : aucune cle etrangere ne traverse les deux schemas (CLAUDE.md regle 1)."
+          },
+          "prix_ht": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA (bigint, CHECK >= 0). Prix catalogue. COPIE sur la ligne de devis a sa creation (RG-30) ; le commercial peut ensuite le negocier a la baisse sur la ligne, ce qui declenche RG-31 s'il passe sous prix_plancher."
+          },
+          "taux_tva": {
+            "type": "string",
+            "pattern": "^[0-9]{1,3}\\.[0-9]{2}$",
+            "description": "CHAINE decimale a deux decimales, JAMAIS un nombre JSON. decimal(5,2), CHECK BETWEEN 0 AND 100. '18.00' est le taux courant en zone UEMOA ; '0.00' designe un article exonere, cas nominal agrege separement par RG-34.",
+            "examples": [
+              "18.00"
+            ]
+          },
+          "prix_plancher": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "ENTIER FCFA. Plancher de negociation : une ligne vendue en dessous DECLENCHE le circuit de validation (RG-31), elle n'est jamais refusee. CHECK prix_plancher <= prix_ht — un plancher superieur au prix catalogue enverrait en validation CHAQUE ligne vendue au prix normal. null : aucun plancher."
+          },
+          "remise_max": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9]{1,3}\\.[0-9]{2}$",
+            "description": "CHAINE decimale a deux decimales. Borne de remise portee par l'article. Elle entre dans le taux autorise de RG-31 PAR LE MINIMUM avec core.utilisateur.taux_remise_max de l'auteur (ADR-L4-04) : elle n'est pas un cinquieme declencheur. null : l'article n'impose aucune borne propre."
+          },
+          "recurrent": {
+            "type": "boolean",
+            "description": "CHECK recurrent = (periodicite IS NOT NULL) : un article recurrent a TOUJOURS une periodicite, un article ponctuel n'en a JAMAIS. Une ligne de devis est recurrente si et seulement si son article l'est — donc une ligne libre est toujours ponctuelle (AMB-L4-01)."
+          },
+          "periodicite": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "mensuel",
+              "annuel",
+              null
+            ],
+            "maxLength": 8,
+            "description": "docs/schema-donnees.md ligne 515. Une ligne d'article ANNUEL est RAMENEE AU MOIS dans total_recurrent_mensuel_ht par division arrondie (ADR-L4-01, lecture d'architecte signalee en AMB-L4-02)."
+          },
+          "duree_engagement_defaut": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "smallint, en MOIS, CHECK > 0. Valeur proposee a la saisie ; elle n'est pas recopiee sur la ligne, le dictionnaire ne portant aucune colonne de duree sur suivi.ligne_devis."
+          },
+          "actif": {
+            "type": "boolean",
+            "description": "SEULE SORTIE d'un article : il n'existe AUCUNE route DELETE et aucun SoftDeletes (RG-22 pour le devis, RG-30 pour la tracabilite d'une ligne emise). Un article retire reste lisible et reste la source d'anciennes lignes de devis."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "ISO 8601, UTC (timestamptz)."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "ISO 8601, UTC. LE VOIR BOUGER NE SIGNIFIE JAMAIS QU'UN DEVIS A CHANGE : RG-30 gele la ligne, pas l'article."
+          }
+        }
+      },
+      "ArticleDetail": {
+        "description": "Article AVEC prix_revient. Rendu EXCLUSIVEMENT aux comptes portant responsable_commercial ou dg_filiale, par ArticleDetailResource. La distinction est faite par le SERVEUR, jamais par un parametre de requete : un client ne demande pas le prix de revient, il le recoit ou non.",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Article"
+          },
+          {
+            "type": "object",
+            "required": [
+              "prix_revient"
+            ],
+            "properties": {
+              "prix_revient": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "ENTIER FCFA. COLONNE LA PLUS SENSIBLE DU MODULE : c'est la marge de la filiale. Elle existe en base et ne sort de l'API que pour deux roles — meme patron que mot_de_passe_hache. Aucune regle documentee ne l'impose : c'est une decision d'architecte, la plus restrictive et la plus reversible, signalee en AMB-L4-09."
+              }
+            }
+          }
+        ]
+      },
+      "ArticleLu": {
+        "description": "CE QUE LE SERVEUR REND POUR UN ARTICLE, selon le role de l'appelant : Article (sans prix_revient) pour un commercial, ArticleDetail (avec) pour responsable_commercial et dg_filiale. Le client NE CHOISIT PAS : il doit traiter l'absence du champ comme l'etat normal de sa session, et ne jamais deduire d'un prix_revient absent qu'il vaut zero.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ArticleDetail"
+          },
+          {
+            "$ref": "#/components/schemas/Article"
+          }
+        ]
+      },
+      "PageArticle": {
+        "type": "object",
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArticleLu"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        }
+      },
+      "EcritureArticle": {
+        "type": "object",
+        "description": "Corps de creation d'un article (POST /suivi/articles) et element d'un import. Toutes les longueurs et toutes les bornes sont RECOPIEES d'ARCHI-L4 modele_donnees : une maxLength superieure a la colonne imposerait une migration d'elargissement (BUG-L1-05, ARB-L1-01).\n\nCHAMPS REFUSES, ET LE REFUS EST UN 422 DE FORME (regle prohibited de la FormRequest, sans code metier) : filiale_id — derive du contexte, jamais accepte en entree, sinon un responsable pourrait poser un article dans une autre filiale ; created_by et updated_by — derives de l'appelant ; id, created_at, updated_at.",
+        "required": [
+          "reference",
+          "designation",
+          "type",
+          "unite",
+          "prix_ht",
+          "taux_tva"
+        ],
+        "properties": {
+          "reference": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "description": "Non vide apres btrim (CHECK en base). UNIQUE PAR FILIALE : un doublon est refuse en 422 de FORME par la regle unique de la FormRequest, portee sur la filiale du contexte. Le 409 article_reference_existante ne survient QUE sur collision concurrente (voir POST /suivi/articles)."
+          },
+          "designation": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "materiel",
+              "licence",
+              "service",
+              "abonnement"
+            ]
+          },
+          "unite": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "categorie_solution_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "Doit exister dans core.categorie_solution et relever de la filiale du contexte ; sinon 422 de FORME — jamais 403, qui revelerait l'existence d'un referentiel d'une autre filiale."
+          },
+          "prix_ht": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA. Un nombre a virgule est refuse en 422 de FORME (regle integer de la FormRequest) : il n'existe AUCUN arrondi silencieux a l'entree d'un montant (CLAUDE.md regle 6, docs/dette-bugs.md ligne 48 — c'est un motif de rejet, pas une dette)."
+          },
+          "taux_tva": {
+            "type": "string",
+            "pattern": "^[0-9]{1,3}(\\.[0-9]{1,2})?$",
+            "description": "CHAINE decimale, JAMAIS un nombre JSON. Valeur comprise entre 0 et 100 (CHECK en base). Une, deux ou zero decimale est acceptee EN ENTREE ('18', '18.0', '18.00') ; la SORTIE porte toujours exactement deux decimales. Une valeur hors [0,100] ou a plus de deux decimales : 422 de FORME.",
+            "examples": [
+              "18.00"
+            ]
+          },
+          "prix_plancher": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "ENTIER FCFA. CHECK prix_plancher <= prix_ht, porte DEUX FOIS : par la FormRequest (422 de forme, message clair) et par la base (defense en profondeur). Un CHECK viole rendrait un 500, et un 500 n'est pas une reponse."
+          },
+          "remise_max": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9]{1,3}(\\.[0-9]{1,2})?$",
+            "description": "CHAINE decimale entre 0 et 100."
+          },
+          "recurrent": {
+            "type": "boolean",
+            "default": false,
+            "description": "CHECK recurrent = (periodicite IS NOT NULL). La coherence des deux champs est verifiee par la FormRequest AVANT la base : recurrent=true sans periodicite, ou recurrent=false avec periodicite, sont des 422 DE FORME."
+          },
+          "periodicite": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "mensuel",
+              "annuel",
+              null
+            ]
+          },
+          "duree_engagement_defaut": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "En MOIS, CHECK > 0. smallint : au-dela de 32767, 422 de forme."
+          },
+          "actif": {
+            "type": "boolean",
+            "default": true,
+            "description": "Un article nait actif. Le passer a false est le SEUL retrait possible : aucune route DELETE n'existe (RG-22, RG-30)."
+          }
+        }
+      },
+      "EcritureArticlePartielle": {
+        "type": "object",
+        "description": "Corps de modification d'un article (PATCH /suivi/articles/{id}). Tous les champs d'EcritureArticle, TOUS FACULTATIFS, memes bornes et memes refus. Au moins un champ est exige : un corps vide est un 422 de FORME.\n\nCE QUE MODIFIER UN ARTICLE NE FAIT PAS, ET C'EST LE POINT LE PLUS IMPORTANT DE CETTE OPERATION : RG-30. Changer prix_ht, taux_tva ou designation N'ATTEINT AUCUN DEVIS EXISTANT, ni brouillon, ni valide, ni emis. Les trois valeurs sont COPIEES sur la ligne a sa creation et aucun chemin de lecture ne repasse par suivi.article. Le client ne doit donc afficher AUCUN avertissement du type « N devis utilisent cet article » : il n'y a rien a propager.\n\nCE QUE MODIFIER UN ARTICLE FAIT, ET QUI N'EST PAS GELE : prix_plancher et remise_max sont lus EN DIRECT par ControleRemise au moment du controle. Un devis DEJA SOUMIS n'est pas affecte ; un devis RESOUMIS apres correction est controle avec le plancher du jour (ADR-L4-03, dette assumee, AMB-L4-07).",
+        "minProperties": 1,
+        "properties": {
+          "reference": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "designation": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "materiel",
+              "licence",
+              "service",
+              "abonnement"
+            ]
+          },
+          "unite": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "categorie_solution_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "prix_ht": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "taux_tva": {
+            "type": "string",
+            "pattern": "^[0-9]{1,3}(\\.[0-9]{1,2})?$"
+          },
+          "prix_plancher": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "remise_max": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9]{1,3}(\\.[0-9]{1,2})?$"
+          },
+          "recurrent": {
+            "type": "boolean"
+          },
+          "periodicite": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "mensuel",
+              "annuel",
+              null
+            ]
+          },
+          "duree_engagement_defaut": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "actif": {
+            "type": "boolean",
+            "description": "false RETIRE l'article du selecteur de saisie. Il reste lisible, il reste la source des lignes deja etablies, et il peut etre reactive. C'est l'unique forme de suppression autorisee par ce contrat."
+          }
+        }
+      },
+      "EcritureImportArticles": {
+        "type": "object",
+        "description": "Corps de POST /suivi/articles/import. docs/api.md ligne 99 publie le chemin et RIEN D'AUTRE : ni format, ni mode, ni bornes. ARBITRAGE ARB-L4-04, rendu ici parce qu'un developpeur devra trancher de toute facon et qu'une decision tracee vaut mieux qu'un choix au clavier.\n\nTROIS DECISIONS, ET ELLES SONT IMPOSEES. (1) LE FORMAT EST JSON, pas un televersement de fichier : le seul multipart du projet est le bon pour accord (L2), et ouvrir un second chemin de fichier ajouterait un stockage, un type MIME a valider et un analyseur CSV a maintenir, qu'aucune exigence ne porte. Un tableur se convertit cote client. (2) L'IMPORT EST ATOMIQUE, TOUT OU RIEN : les N articles naissent dans UNE transaction ; si l'un est refuse, AUCUN n'est cree. Un succes partiel obligerait un responsable a chercher ce qui est passe dans un catalogue de plusieurs centaines de references. (3) LE MODE EST EXPLICITE ET SON DEFAUT EST LE MOINS DESTRUCTEUR : 'creation_seule'. Un import qui ecraserait des prix sans qu'on l'ait demande est une perte de donnees silencieuse.",
+        "required": [
+          "articles"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "creation_seule",
+              "creation_et_mise_a_jour"
+            ],
+            "default": "creation_seule",
+            "description": "'creation_seule' (DEFAUT) : une reference deja presente dans la filiale fait echouer l'import entier en 422 de FORME, en nommant la ligne et la reference. 'creation_et_mise_a_jour' : une reference deja presente est MISE A JOUR sur les champs fournis, les autres restant inchanges. RAPPEL RG-30 : meme en mise a jour, AUCUN devis existant n'est touche."
+          },
+          "articles": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "items": {
+              "$ref": "#/components/schemas/EcritureArticle"
+            },
+            "description": "BORNE DE 500 PAR APPEL, appliquee par la FormRequest (422 de FORME, sans code metier — la borne est une regle de charge, pas un etat metier). Un catalogue plus grand se charge en plusieurs appels. La borne existe parce qu'un import est le seul chemin du lot capable d'ecrire des centaines de lignes en une requete, et que le budget de reponse reste 500 ms (ET-03) : la derogation d'ET-12 vaut pour le PDF et pour lui seul."
+          }
+        }
+      },
+      "ResultatImportArticles": {
+        "type": "object",
+        "description": "Resultat d'un import ATOMIQUE. Les trois compteurs se rapportent a une transaction COMMISE : si l'import avait echoue, la reponse serait un 422 et AUCUN article n'existerait. crees + mis_a_jour egale toujours le nombre d'elements soumis.",
+        "required": [
+          "crees",
+          "mis_a_jour",
+          "total_soumis",
+          "data"
+        ],
+        "properties": {
+          "crees": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mis_a_jour": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Toujours 0 en mode 'creation_seule'."
+          },
+          "total_soumis": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArticleLu"
+            },
+            "description": "Les articles dans leur etat APRES import, dans l'ordre de soumission. Projection choisie par le serveur selon le role, comme partout ailleurs : un import est reserve a responsable_commercial et dg_filiale, donc prix_revient y figure."
+          }
+        }
+      },
+      "VentilationTva": {
+        "type": "object",
+        "description": "UNE LIGNE PAR TAUX DE TVA DISTINCT (RG-34 : « total_tva = somme par taux de TVA distinct »). Ce n'est pas un agrement d'affichage : c'est la seule forme qui rende la TVA verifiable par un comptable, et c'est la forme dans laquelle elle est CALCULEE. Le PDF reprend cette ventilation telle quelle.\n\nLA BASE EST CELLE D'APRES REMISE GLOBALE. Une TVA assise sur un montant que le client ne paie pas est une erreur fiscale, pas un choix d'arrondi (ADR-L4-01, decision MOA du 17/09/2026 rappelee en x-arbitrages, SOUS RESERVE DE L'EXPERT-COMPTABLE).",
+        "required": [
+          "taux_tva",
+          "base_ht",
+          "montant_tva"
+        ],
+        "properties": {
+          "taux_tva": {
+            "type": "string",
+            "pattern": "^[0-9]{1,3}\\.[0-9]{2}$",
+            "description": "CHAINE decimale a deux decimales. '0.00' est une ligne LEGITIME de la ventilation : elle porte la base exoneree, dont le montant_tva vaut 0. La retirer priverait le document de la justification de l'exoneration.",
+            "examples": [
+              "18.00"
+            ]
+          },
+          "base_ht": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA. Somme des bases APRES remise globale des lignes PONCTUELLES portant ce taux."
+          },
+          "montant_tva": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA. Arrondi UNE SEULE FOIS, sur la base agregee de ce taux — jamais par ligne puis somme, ce qui donnerait un autre resultat (ADR-L4-01)."
+          }
+        }
+      },
+      "TotauxDevis": {
+        "type": "object",
+        "description": "LES CINQ COLONNES DE TOTAUX DE core.devis, plus la ventilation qui les justifie. TOUTES RECALCULEES PAR LE SERVEUR (Modules\\Suivi\\Services\\CalculDevis) apres toute modification de lignes, et JAMAIS acceptees en entree : la FormRequest ne les declare pas, elles n'existent pas pour le serveur (docs/api.md ligne 100, ARCHI-L4 conventions.recalcul_serveur).\n\nLE PIEGE A CONNAITRE AVANT D'OUVRIR UN TICKET : total_ht N'EST PAS la somme des total_ht des lignes des que remise_globale > 0. La remise globale s'applique LIGNE PAR LIGNE avec son propre arrondi, et total_ht est la somme des bases ainsi obtenues. Ce n'est pas une incoherence, c'est la definition de RG-34 (« arrondi ligne par ligne, puis somme, jamais l'inverse ») — et c'est ecrit ici pour qu'aucun relecteur ne « corrige » l'un des deux.",
+        "required": [
+          "total_ht",
+          "total_tva",
+          "total_ttc",
+          "total_recurrent_mensuel_ht",
+          "remise_globale",
+          "ventilation_tva"
+        ],
+        "properties": {
+          "total_ht": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA. Somme des bases APRES remise globale des lignes PONCTUELLES uniquement. LE RECURRENT N'Y EST PAS."
+          },
+          "total_tva": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA. Somme des montant_tva de la ventilation. Peut valoir 0 : un devis entierement exonere est legitime."
+          },
+          "total_ttc": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA, egal a total_ht + total_tva. L'egalite est EXACTE et verifiable par le client : les deux termes sont entiers et aucune division n'intervient ici."
+          },
+          "total_recurrent_mensuel_ht": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA, MENSUEL. Somme des total_ht des lignes RECURRENTES, une periodicite annuelle etant ramenee au mois par division arrondie (ADR-L4-01). NE SUPPORTE NI LA REMISE GLOBALE NI LA TVA, puisque total_ttc = total_ht + total_tva et que total_ht exclut le recurrent : toute autre lecture rendrait le TTC incoherent avec ses deux termes. Lecture d'architecte signalee en AMB-L4-02."
+          },
+          "remise_globale": {
+            "type": "string",
+            "pattern": "^[0-9]{1,3}\\.[0-9]{2}$",
+            "description": "CHAINE decimale a deux decimales, pourcentage entre 0 et 100. CE N'EST PAS UN MONTANT : c'est un taux, d'ou la chaine. '0.00' quand aucune remise globale n'est appliquee, auquel cas total_ht EST egal a la somme des lignes.",
+            "examples": [
+              "5.00"
+            ]
+          },
+          "ventilation_tva": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VentilationTva"
+            },
+            "description": "Une entree par taux distinct present dans les lignes PONCTUELLES, triee par taux croissant. Tableau VIDE si le devis n'a aucune ligne ponctuelle — cas d'un devis d'abonnement pur."
+          }
+        }
+      },
+      "DevisResume": {
+        "type": "object",
+        "description": "PROJECTION DE L'EN-TETE core.devis RENDUE PAR LE MODULE suivi. Elle ne remplace pas le DTO Devis d'API-L2, qui reste la reference pour les chemins de core : elle porte ce dont le parcours L4 a besoin et rien de plus.\n\npdf_path N'Y FIGURE PAS ET N'Y FIGURERA JAMAIS (ET-09, ADR-L4-07, seuil occurrences_de_pdf_path_dans_une_sortie = 0). Ce qui est publie est pdf_url, URL SIGNEE de 900 secondes, et pdf_url_expire_at — exactement le patron de bon_accord_url livre en L2.\n\nARB-L4-01, CORRECTION PRESCRITE ET NON EXECUTEE PAR CE CONTRAT : API-L2.json components.schemas.Devis expose aujourd'hui pdf_path en clair. Il vaut null tant que L4 n'est pas livre, donc sans fuite ; L4 le remplit. La correction — retirer pdf_path, ajouter pdf_url et pdf_url_expire_at sur le modele de bon_accord_url — revient a la mission qui en a le mandat. TANT QU'ELLE N'EST PAS FAITE, DEUX SOURCES DE VERITE COEXISTENT ET UN DEVELOPPEUR RECOPIERA LA MAUVAISE.",
+        "required": [
+          "id",
+          "filiale_id",
+          "numero",
+          "version",
+          "statut",
+          "modifiable",
+          "totaux",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "Identifiant TECHNIQUE, celui des routes. Ne jamais le confondre avec numero."
+          },
+          "filiale_id": {
+            "type": "integer"
+          },
+          "numero": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 30,
+            "description": "RG-32. NULL TANT QUE LE DEVIS N'EST PAS VALIDE — un brouillon et un devis en validation n'ont PAS de numero, et le client doit l'afficher comme tel plutot que d'inventer un provisoire. Format {CODE_FILIALE}-DEV-{AAAA}-{NNNN}, sequentiel par filiale et par annee, SANS TROU. Une version porte le numero de la RACINE suffixe '-V2', '-V3', et ne consomme AUCUN rang. Le rang passe a cinq chiffres au-dela de 9 999 devis dans une annee : il n'est JAMAIS tronque.",
+            "examples": [
+              "ABJ-DEV-2026-0042",
+              "ABJ-DEV-2026-0042-V2"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "1 pour un devis d'origine. Incremente de 1 a chaque POST /suivi/devis/{id}/version (RG-14)."
+          },
+          "parent_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Devis dont celui-ci est la version suivante. null pour une racine. La racine de la lignee est ce qui porte le numero dont les versions heritent."
+          },
+          "statut": {
+            "type": "string",
+            "enum": [
+              "brouillon",
+              "en_validation",
+              "valide",
+              "emis",
+              "accepte",
+              "refuse",
+              "expire",
+              "remplace"
+            ],
+            "description": "Enum COMPLET de core.devis (docs/schema-donnees.md ligne 326), inchange par L4. TROIS DISTINCTIONS QUI COUTENT CHER SI ON LES CONFOND : (1) 'refuse' est le REFUS DU CLIENT (POST /devis/{id}/reponse, core) et n'est JAMAIS produit par le circuit interne — un rejet de validation ramene le devis a 'brouillon' ; (2) 'en_validation' signifie qu'au moins une ligne de validation est en attente, et le devis n'a PAS de numero ; (3) 'remplace' est pose sur le devis SOURCE quand une version suivante est creee."
+          },
+          "modifiable": {
+            "type": "boolean",
+            "description": "RG-33, CHAMP DERIVE ET NON STOCKE : true si et seulement si statut vaut 'brouillon' ou 'en_validation'. Publie pour que le client desactive la saisie AVANT d'essuyer un 409, jamais pour qu'il s'en serve comme protection : le refus reel est porte par le service ET par un trigger PostgreSQL (CLAUDE.md regle 3 — le filtrage cote client n'est jamais une protection)."
+          },
+          "remise_globale": {
+            "type": "string",
+            "pattern": "^[0-9]{1,3}\\.[0-9]{2}$",
+            "description": "CHAINE decimale a deux decimales. Voir TotauxDevis.remise_globale."
+          },
+          "duree_engagement_mois": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "LECTURE SEULE POUR L4. Cette colonne ne figure pas dans la liste FERMEE des huit colonnes de core.devis que suivi a le droit d'ecrire (ARCHI-L4 conventions.ce_que_suivi_n_a_pas_le_droit_d_ecrire) : aucune operation de ce contrat ne l'accepte en entree."
+          },
+          "date_emission": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Date nue, sans heure. Ecrite par core a l'emission (POST /devis/{id}/emettre), jamais par suivi."
+          },
+          "totaux": {
+            "$ref": "#/components/schemas/TotauxDevis"
+          },
+          "pdf_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "description": "ET-09, ADR-L4-07. URL SIGNEE A DUREE LIMITEE (900 secondes) du PDF du devis, vers le point de livraison x-livraison-pdf qui vit dans core. RECALCULEE A CHAQUE LECTURE, jamais stockee : elle est derivee du chemin prive, qui ne sort pas. null quand aucun PDF n'a ete genere — c'est-a-dire toujours tant que le devis est un brouillon."
+          },
+          "pdf_url_expire_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Instant d'expiration de pdf_url, ISO 8601 en UTC. null EXACTEMENT quand pdf_url est null. Publie pour qu'un client qui garde l'URL en memoire sache qu'elle est perimee, au lieu de decouvrir un 403 a l'ouverture."
+          },
+          "created_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UtilisateurResume"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "AUTEUR DU DEVIS. C'est lui — et non le porteur de la piste — que le circuit de validation exclut de la liste des valideurs possibles (docs/securite-droits.md ligne 119). null est possible sur des donnees anciennes, et ce cas BLOQUE la soumission : voir le code devis_sans_auteur."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "LigneDevis": {
+        "type": "object",
+        "description": "Ligne de composition d'un devis (suivi.ligne_devis, docs/schema-donnees.md lignes 517-521). L'en-tete vit dans core.devis et a ete livre en L2 ; les lignes sont la contribution de L4.\n\nRG-30 EST VISIBLE DANS CE SCHEMA : designation, prix_unitaire_ht et taux_tva sont des colonnes de la LIGNE, copiees du catalogue a la creation, et non des valeurs relues depuis l'article. C'est pourquoi une ligne reste lisible et juste quand son article a change de prix, quand il a ete retire, ou quand il n'a jamais existe (ligne libre).",
+        "required": [
+          "id",
+          "designation",
+          "quantite",
+          "prix_unitaire_ht",
+          "remise_pct",
+          "taux_tva",
+          "total_ht",
+          "ordre",
+          "recurrent",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "section": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 80,
+            "description": "Regroupement d'affichage, SANS AUCUNE semantique de calcul : deux lignes de sections differentes s'additionnent exactement comme deux lignes de la meme section."
+          },
+          "designation": {
+            "type": "string",
+            "maxLength": 180,
+            "description": "COPIEE du catalogue a la creation (RG-30), puis MODIFIABLE : un commercial precise souvent le libelle pour son client. Une modification ici ne remonte JAMAIS au catalogue."
+          },
+          "quantite": {
+            "type": "string",
+            "pattern": "^[0-9]{1,8}\\.[0-9]{2}$",
+            "description": "CHAINE decimale a deux decimales, JAMAIS un nombre JSON. decimal(10,2), CHECK > 0. C'EST LA SEULE GRANDEUR NON ENTIERE QUI ENTRE DANS UN CALCUL DE MONTANT, et c'est elle qui interdit l'arithmetique entiere naive : le service la convertit en CENTIEMES entiers avant toute multiplication (ADR-L4-01).",
+            "examples": [
+              "3.00",
+              "0.41"
+            ]
+          },
+          "prix_unitaire_ht": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA. COPIE du catalogue a la creation (RG-30), puis NEGOCIABLE A LA BAISSE PAR L'UTILISATEUR : c'est precisement ce qui declenche RG-31 quand il passe sous article.prix_plancher. La copie initiale est une valeur par defaut, pas une contrainte."
+          },
+          "remise_pct": {
+            "type": "string",
+            "pattern": "^[0-9]{1,3}\\.[0-9]{2}$",
+            "description": "CHAINE decimale a deux decimales, entre 0 et 100. Remise DE LIGNE, distincte de la remise globale du devis. Au-dela du taux autorise de l'auteur, elle DECLENCHE le circuit de validation — elle n'est jamais refusee (RG-31).",
+            "examples": [
+              "0.00",
+              "10.00"
+            ]
+          },
+          "taux_tva": {
+            "type": "string",
+            "pattern": "^[0-9]{1,3}\\.[0-9]{2}$",
+            "description": "CHAINE decimale a deux decimales. COPIE du catalogue a la creation (RG-30). C'est la cle d'agregation de la ventilation de TVA."
+          },
+          "total_ht": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA. VALEUR CALCULEE ET PERSISTEE, JAMAIS SAISIE : total_ht = arrondi(quantite x prix_unitaire_ht x (1 - remise_pct/100)) a l'unite FCFA, arithmetique ENTIERE (ADR-L4-01). Une valeur envoyee par le client est IGNOREE EN SILENCE, pas rejetee.\n\nCE QU'IL NE CONTIENT PAS : la remise globale du devis. C'est pourquoi la somme de ces total_ht DIFFERE de devis.totaux.total_ht des que remise_globale > 0."
+          },
+          "ordre": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "smallint >= 0. Rang d'affichage. AUCUNE UNICITE n'est imposee sur (devis_id, ordre) : deux lignes peuvent porter le meme rang sans que rien ne soit faux, et le tri (ordre, id) reste TOTAL et DETERMINISTE. Le client qui reordonne renvoie l'ensemble par PUT."
+          },
+          "article": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ArticleResumeLigne"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "PROVENANCE DE LA LIGNE, a des fins de TRACABILITE et de controle RG-31 — JAMAIS de reaffichage d'une valeur commerciale. Le client ne doit RIEN lire de commercial ici : la designation, le prix et la TVA a afficher sont ceux de la LIGNE. null = LIGNE LIBRE, hors catalogue (EF-11.2) : c'est l'un des quatre declencheurs de RG-31, et une ligne libre est TOUJOURS ponctuelle."
+          },
+          "recurrent": {
+            "type": "boolean",
+            "description": "CHAMP DERIVE ET NON STOCKE — aucune colonne 'recurrent' n'existe sur suivi.ligne_devis et ARCHI-L4 a refuse d'en inventer une. Vaut true si et seulement si la ligne porte un article ET que cet article est recurrent. Publie parce que sans lui, le client ne peut pas expliquer pourquoi une ligne ne figure pas dans total_ht. Voir AMB-L4-01 : une prestation recurrente HORS CATALOGUE serait comptee en ponctuel, et l'ecart serait invisible."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ArticleResumeLigne": {
+        "type": "object",
+        "description": "Projection MINIMALE d'un article, rendue sur une ligne de devis pour la seule tracabilite. N'EXPOSE NI prix_ht, NI prix_plancher, NI prix_revient, NI taux_tva : ces valeurs, lues sur l'article au moment de l'affichage d'un devis, contrediraient RG-30 en montrant le catalogue COURANT a cote d'un document FIGE. C'est la forme du DTO qui rend l'erreur impossible, pas une consigne de revue.",
+        "required": [
+          "id",
+          "reference",
+          "actif"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "reference": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "actif": {
+            "type": "boolean",
+            "description": "false est NORMAL sur un devis ancien : l'article a ete retire du catalogue apres coup, et la ligne reste valable. Ce n'est pas une anomalie a signaler au client."
+          }
+        }
+      },
+      "EnsembleLignesDevis": {
+        "type": "object",
+        "description": "TOUTES les lignes d'UN devis, NON PAGINEES, plus l'en-tete et les totaux recalcules. La non-pagination est motivee et bornee (ARCHI-L4 standards.pagination) : paginer rendrait le total du devis incomprehensible pour le client, qui verrait une somme partielle a cote d'un total complet. LA BORNE EST POSEE COTE SERVEUR ET CHIFFREE — 200 lignes par devis au maximum, refusees en 422 A L'ECRITURE, jamais tronquees a la LECTURE.",
+        "required": [
+          "data",
+          "devis",
+          "totaux"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LigneDevis"
+            },
+            "maxItems": 200,
+            "description": "Triees par (ordre, id) : tri TOTAL et DETERMINISTE meme a egalite de rang. Tableau vide sur un devis sans ligne — etat normal d'un brouillon qui vient de naitre, et refuse a la soumission (devis_sans_lignes)."
+          },
+          "devis": {
+            "$ref": "#/components/schemas/DevisResume"
+          },
+          "totaux": {
+            "$ref": "#/components/schemas/TotauxDevis"
+          }
+        }
+      },
+      "EcritureLigneDevis": {
+        "type": "object",
+        "description": "UNE ligne dans le corps du PUT d'ensemble. Le client envoie l'ETAT VOULU du devis, pas un delta.\n\nCHAMPS REFUSES, 422 DE FORME (regle prohibited) : total_ht — RECALCULE par le serveur, jamais accepte (docs/api.md ligne 100) ; id — le PUT remplace l'ensemble, une ligne n'a pas d'identite a conserver ; filiale_id, devis_id, created_by, updated_by — derives.\n\nRG-30 : quand article_id est fourni et que designation, prix_unitaire_ht ou taux_tva sont ABSENTS, ils sont COPIES du catalogue. Quand ils sont FOURNIS, ce sont eux qui font foi — c'est une negociation, et c'est elle qui declenche RG-31.",
+        "required": [
+          "quantite"
+        ],
+        "properties": {
+          "article_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "Article du catalogue de la filiale. null ou absent = LIGNE LIBRE, hors catalogue (EF-11.2) : designation, prix_unitaire_ht et taux_tva deviennent alors OBLIGATOIRES, faute de source d'ou les copier. Une ligne libre est un declencheur de RG-31, et elle est refusee en 422 code lignes_libres_non_autorisees si le parametre de filiale lignes_libres_autorisees vaut 0. Un article inexistant ou d'une autre filiale : 422 de forme, jamais 403."
+          },
+          "section": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 80
+          },
+          "designation": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180,
+            "description": "OBLIGATOIRE si article_id est absent. Sinon facultative : copiee du catalogue quand elle n'est pas fournie (RG-30)."
+          },
+          "quantite": {
+            "type": "string",
+            "pattern": "^[0-9]{1,8}(\\.[0-9]{1,2})?$",
+            "description": "CHAINE decimale, JAMAIS un nombre JSON. Strictement positive (CHECK > 0 en base) : zero est refuse en 422 de forme — une ligne a quantite nulle est une ligne qu'il faut retirer, pas neutraliser. Au plus DEUX decimales : une troisieme est refusee, elle ne sera JAMAIS arrondie en silence (decimal(10,2) fige le facteur d'echelle, ADR-L4-01)."
+          },
+          "prix_unitaire_ht": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA. OBLIGATOIRE si article_id est absent. Un nombre a virgule est refuse en 422 de forme : aucun arrondi silencieux a l'entree d'un montant."
+          },
+          "remise_pct": {
+            "type": "string",
+            "pattern": "^[0-9]{1,3}(\\.[0-9]{1,2})?$",
+            "default": "0.00",
+            "description": "CHAINE decimale entre 0 et 100. UNE REMISE SUPERIEURE AU TAUX AUTORISE N'EST JAMAIS REFUSEE ICI : elle declenche le circuit de validation a la soumission (RG-31). Publier un code d'erreur pour ce cas viderait RG-31 de son objet."
+          },
+          "taux_tva": {
+            "type": "string",
+            "pattern": "^[0-9]{1,3}(\\.[0-9]{1,2})?$",
+            "description": "CHAINE decimale entre 0 et 100. OBLIGATOIRE si article_id est absent ; copiee du catalogue sinon (RG-30)."
+          },
+          "ordre": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32767,
+            "description": "Facultatif. A defaut, le serveur attribue le rang de position dans le tableau envoye — ce qui rend le champ inutile dans le cas courant."
+          }
+        }
+      },
+      "EcritureLignesDevis": {
+        "type": "object",
+        "description": "Corps du PUT /suivi/devis/{id}/lignes. REMPLACEMENT D'ENSEMBLE, jamais un delta : ce que le client envoie EST le devis apres l'appel.\n\nPOURQUOI UN REMPLACEMENT ET PAS UN CRUD LIGNE A LIGNE : les cinq totaux de l'en-tete sont recalcules a chaque ecriture (RG-34) et doivent l'etre sur un etat COHERENT. Un CRUD ligne a ligne ferait passer le devis par N etats intermediaires dont les totaux seraient justes et le contenu faux, et multiplierait par N les allers-retours sur un ecran de saisie.\n\nLA SUPPRESSION DES LIGNES RETIREES EST PHYSIQUE, et c'est une exception NOMMEE ET BORNEE a RG-22 (ARCHI-L4 standards.suppression_physique) : ce sont des lignes de composition d'un BROUILLON, pas des faits commerciaux ; RG-22 nomme le DEVIS, qui n'est jamais supprime. Elle est interne a la transaction du service : ce n'est pas une operation HTTP, et aucune route DELETE n'existe. Des que le devis quitte 'brouillon'/'en_validation', le trigger d'ADR-L4-05 interdit toute suppression, y compris en SQL direct.",
+        "required": [
+          "lignes"
+        ],
+        "properties": {
+          "lignes": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 200,
+            "items": {
+              "$ref": "#/components/schemas/EcritureLigneDevis"
+            },
+            "description": "BORNE DE 200 LIGNES PAR DEVIS. ET-12 fixe le budget du PDF sur 50 lignes ; 200 laisse quatre fois la marge mesuree et empeche qu'un import errone fasse d'un devis un document de 10 000 lignes que ni le PDF ni l'ecran ne tiennent. La borne est portee DEUX FOIS : par la FormRequest (422 de FORME) et par le service (422 code trop_de_lignes, atteignable par un appel interne). Un tableau VIDE est accepte : il vide le devis, etat legitime d'un brouillon en cours de refonte — et la soumission d'un devis vide est refusee plus tard, en 409 devis_sans_lignes."
+          },
+          "remise_globale": {
+            "type": "string",
+            "pattern": "^[0-9]{1,3}(\\.[0-9]{1,2})?$",
+            "description": "CHAINE decimale entre 0 et 100, FACULTATIVE. Absente : la remise globale en place est CONSERVEE, jamais remise a zero.\n\nC'EST LE SEUL CHEMIN D'ECRITURE DE core.devis.remise_globale DE TOUT LE PROJET, et il est ici parce qu'il n'existe aucun PATCH /devis (docs/api.md lignes 74-77) et que remise_globale figure dans la liste fermee des huit colonnes de core.devis que suivi a le droit d'ecrire. La poser en meme temps que les lignes est aussi ce qui garantit qu'un seul recalcul produit l'etat final."
+          }
+        }
+      },
+      "MotifDeclenchement": {
+        "type": "string",
+        "description": "CODE de declenchement du circuit de validation (RG-31), produit par Modules\\Suivi\\Services\\ControleRemise. DES CODES ET NON UNE PHRASE, pour trois raisons ecrites dans ARCHI-L4 standards.motifs_de_declenchement_RG_31 : le libelle affiche vit dans les fichiers de langue et peut changer sans reecrire l'historique ; la file du valideur peut filtrer ; et L7 pourra compter les declenchements par motif sans analyser du francais.\n\nCE NE SONT PAS DES ERREURS. Aucun de ces cinq motifs ne produit jamais un refus : ce sont les declencheurs NORMAUX du circuit. Il n'existe et il n'existera aucun code d'erreur « remise trop elevee » ni « prix sous le plancher » — les creer viderait RG-31 de son objet et rendrait le devis inetablissable.",
+        "enum": [
+          "remise_superieure_au_taux_autorise",
+          "prix_sous_le_plancher",
+          "ligne_hors_catalogue",
+          "total_superieur_au_seuil_1",
+          "total_superieur_au_seuil_2"
+        ]
+      },
+      "ValidationDevis": {
+        "type": "object",
+        "description": "Une ligne du circuit de validation (suivi.validation_devis, docs/schema-donnees.md lignes 523-525) : UNE par NIVEAU requis et par cycle de soumission. Un devis rejete, corrige et resoumis ouvre un SECOND cycle sur le meme niveau — plusieurs lignes de meme niveau sur un meme devis sont donc NORMALES, et l'index unique partiel n'interdit que deux lignes 'en_attente' simultanees sur le meme niveau.\n\nAUCUNE LIGNE N'EST JAMAIS EFFACEE NI REECRITE : un trigger refuse toute modification d'une ligne deja decidee (decide_at non nul) et tout DELETE, sans condition. Une approbation qu'on peut reecrire n'est pas une trace, c'est un brouillon.",
+        "required": [
+          "id",
+          "devis_id",
+          "niveau",
+          "decision",
+          "motif_declenchement",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "devis_id": {
+            "type": "integer"
+          },
+          "niveau": {
+            "type": "integer",
+            "enum": [
+              1,
+              2
+            ],
+            "description": "CHECK niveau IN (1,2). RG-31 ne connait que deux niveaux : un seul jusqu'au seuil 2, un SECOND (DG) au-dela. Un troisieme niveau n'existe nulle part au cahier des charges, et l'autoriser en base ouvrirait un etat qu'aucun code ne sait traiter."
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "en_attente",
+              "approuve",
+              "rejete"
+            ],
+            "description": "docs/schema-donnees.md ligne 524. CHECK ((decision = 'en_attente') = (valideur_id IS NULL AND decide_at IS NULL)) : une decision a TOUJOURS un decideur et une date, une attente n'en a JAMAIS."
+          },
+          "valideur": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UtilisateurResume"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null tant que decision vaut 'en_attente'. NE PEUT JAMAIS ETRE L'AUTEUR DU DEVIS : la separation des taches est portee par TROIS filets distincts — un trigger PostgreSQL, ValidationDevisPolicy::valider, et Modules\\Suivi\\Services\\CircuitValidationDevis — parce que c'est le seul refus du lot qui protege l'entreprise contre son propre personnel."
+          },
+          "commentaire": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "OBLIGATOIRE sur un rejet (CHECK decision <> 'rejete' OR commentaire non vide) : un refus sans motif renvoie l'auteur a une devinette. Facultatif sur une approbation."
+          },
+          "motif_declenchement": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MotifDeclenchement"
+            },
+            "description": "POURQUOI cette validation a ete requise. Stocke en base comme une liste de codes separes par des virgules dans un varchar(255) NOT NULL ; PUBLIE ICI COMME UN TABLEAU, parce qu'une chaine a decouper cote client est une invitation a l'analyse approximative. Jamais vide : une ligne dit toujours pourquoi elle existe."
+          },
+          "decide_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Instant de la decision, ISO 8601 UTC (timestamptz). null exactement quand decision vaut 'en_attente'. Une fois pose, il rend la ligne IMMUABLE par trigger."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ResultatSoumission": {
+        "type": "object",
+        "description": "Resultat de POST /suivi/devis/{id}/soumettre. LE MEME SCHEMA SERT AU 200 ET AU 202, et le discriminant est devis.statut : 'valide' (200, numero attribue) ou 'en_validation' (202, numero null). Le client ne doit pas deduire l'issue du seul code HTTP — il lit le statut et le numero.",
+        "required": [
+          "devis",
+          "validations",
+          "motifs_declenchement",
+          "auto_validee"
+        ],
+        "properties": {
+          "devis": {
+            "$ref": "#/components/schemas/DevisResume"
+          },
+          "validations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValidationDevis"
+            },
+            "description": "Les lignes de validation OUVERTES par cette soumission, une par niveau requis, toutes en decision 'en_attente'. TABLEAU VIDE quand aucun declencheur n'est vrai et que le devis part directement en 'valide' — et vide aussi en cas d'auto-validation (voir auto_validee)."
+          },
+          "motifs_declenchement": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MotifDeclenchement"
+            },
+            "description": "L'union des motifs constates par ControleRemise sur l'ensemble du devis. VIDE quand le devis passe sans validation. NON VIDE meme en cas d'auto-validation : on dit ce qui aurait declenche, sinon la trace laisse croire qu'un devis hors seuil est passe sans raison."
+          },
+          "auto_validee": {
+            "type": "boolean",
+            "description": "DECISION MOA DU 17/09/2026 (ARB-L4-02). true quand le devis a ete valide SANS circuit alors qu'un declencheur etait vrai, parce que son auteur est un dirigeant au-dessus du seuil 2 : il n'y a personne au-dessus a qui rendre compte, et le niveau 2 n'aurait aucun valideur possible — le devis resterait bloque indefiniment. Dans ce cas, devis.statut vaut 'valide', le numero est attribue, validations est VIDE et motifs_declenchement ne l'est PAS. false dans tous les autres cas, y compris quand aucun declencheur n'etait vrai."
+          }
+        }
+      },
+      "EcritureDecisionValidation": {
+        "type": "object",
+        "description": "Corps de POST /suivi/devis/{id}/validation. Le valideur APPROUVE ou REJETTE le niveau en attente qui le concerne.\n\nLE NIVEAU EST RESOLU PAR LE SERVEUR, PAS CHOISI PAR LE CLIENT : c'est le PLUS PETIT niveau encore 'en_attente'. Le champ niveau ci-dessous est un GARDE-FOU FACULTATIF, pas une commande — il permet a un DG de constater qu'il allait decider autre chose que ce qu'il croyait, au lieu d'approuver un niveau 1 en pensant approuver le niveau 2.",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approuve",
+              "rejete"
+            ],
+            "description": "'en_attente' est HORS ENUM : on ne fait pas reculer une validation. Une demande d'un autre valeur est un 422 de FORME, sans code metier — la FormRequest l'arrete avant le service (ne pas repeter ARB-L2-03 en promettant un 409 inatteignable)."
+          },
+          "commentaire": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000,
+            "description": "OBLIGATOIRE et non vide quand decision vaut 'rejete' (CHECK en base, double par la FormRequest : un CHECK viole rendrait un 500, et un 500 n'est pas une reponse). Facultatif sur une approbation."
+          },
+          "niveau": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "enum": [
+              1,
+              2,
+              null
+            ],
+            "description": "GARDE-FOU FACULTATIF. Absent : le serveur decide le plus petit niveau en attente. Present et different du niveau reellement en attente : 409 validation_niveau_precedent_en_attente, l'operation n'ecrit rien."
+          }
+        }
+      },
+      "ResultatValidation": {
+        "type": "object",
+        "description": "Resultat d'une decision de validation. Porte la ligne decidee ET l'etat resultant du devis, parce que les deux changent ensemble et qu'un client qui ne relirait que la ligne afficherait un devis perime.",
+        "required": [
+          "validation",
+          "devis",
+          "validations"
+        ],
+        "properties": {
+          "validation": {
+            "$ref": "#/components/schemas/ValidationDevis"
+          },
+          "devis": {
+            "$ref": "#/components/schemas/DevisResume"
+          },
+          "validations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValidationDevis"
+            },
+            "description": "TOUTES les lignes de validation du devis, tous cycles confondus, triees par created_at croissant. C'est l'historique du circuit : il permet au client d'afficher qui a approuve quoi et quand, sans second appel. Sur un REJET, les eventuelles lignes des autres niveaux y figurent en decision 'rejete' — elles ont ete decidees dans la MEME transaction pour qu'aucune ne reste orpheline."
+          }
+        }
+      },
+      "ResultatPdfDevis": {
+        "type": "object",
+        "description": "Resultat de POST /suivi/devis/{id}/pdf. docs/api.md ligne 103 : « genere et renvoie l'URL signee ».\n\nCE SCHEMA NE PORTE AUCUN CHEMIN DE STOCKAGE, ET C'EST SA RAISON D'ETRE. core.devis.pdf_path ne sort JAMAIS de l'API — ni ici, ni dans DevisResource, ni dans un en-tete, ni dans un corps d'erreur (ET-09, ADR-L4-07, seuil occurrences_de_pdf_path_dans_une_sortie = 0, verifie par commande sur app/Modules/*/Http/). Le fichier vit sur le disque prive 'local' (storage_path('app/private')), n'est JAMAIS servi statiquement par le serveur web, et son nom est un uuid GENERE PAR LE SERVEUR : une traversee de repertoire n'a aucune prise, puisque la valeur qui la porterait n'est jamais consultee.\n\nCE QUI EST PUBLIE EST UNE URL SIGNEE DE 900 SECONDES et son instant d'expiration — exactement le patron de bon_accord_url livre en L2, duree unique de tout le projet, un seul endroit ou la changer.",
+        "required": [
+          "pdf_url",
+          "pdf_url_expire_at",
+          "genere",
+          "devis"
+        ],
+        "properties": {
+          "pdf_url": {
+            "type": "string",
+            "format": "uri",
+            "description": "URL SIGNEE ET A DUREE LIMITEE vers le point de livraison x-livraison-pdf, qui vit dans core. JAMAIS null dans cette reponse : si aucun PDF n'existait, l'operation vient de le produire ; si la generation echoue, la reponse est une erreur et non une URL vide. RECALCULEE a chaque appel et jamais stockee."
+          },
+          "pdf_url_expire_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Instant d'expiration, ISO 8601 UTC, soit 900 secondes apres la reponse. Publie pour qu'un client qui garde l'URL en memoire sache qu'elle est perimee, au lieu de decouvrir un 403 a l'ouverture."
+          },
+          "genere": {
+            "type": "boolean",
+            "description": "true : le document vient d'etre PRODUIT par cet appel. false : il EXISTAIT DEJA et l'URL pointe vers le fichier en place.\n\nUN PDF NE SE REGENERE JAMAIS (ADR-L4-06, regle 2). Le PDF est le document remis au client : le reproduire apres un changement de RCCM, de logo ou de mentions legales fabriquerait un SECOND document different du premier et PORTANT LE MEME NUMERO. Le client doit afficher ce champ comme une information, pas comme un echec : recevoir false est le cas NOMINAL du deuxieme appel."
+          },
+          "devis": {
+            "$ref": "#/components/schemas/DevisResume",
+            "description": "Etat du devis apres l'operation. pdf_url y figure aussi, avec la meme valeur : c'est la lecture normale d'un devis, et elle n'expose pas davantage de chemin que celle-ci."
+          }
+        }
+      },
+      "ValidationDevisEnAttente": {
+        "type": "object",
+        "description": "UN ELEMENT DE LA FILE DU VALIDEUR : une ligne de validation en attente ET le devis qu'elle bloque. ARB-L4-07 (IDENTIFIANT RESERVE, statut de tracabilite explique dans la description de GET /suivi/validations-devis), chemin GET /suivi/validations-devis.\n\nAUCUN CHAMP NOUVEAU N'EST INVENTE : ce schema est la COMPOSITION de deux DTO deja publies par ce contrat, ValidationDevis et DevisResume. Une file n'a pas besoin d'une projection a elle — elle a besoin des deux objets que le valideur compare avant de trancher : POURQUOI c'est remonte (validation.motif_declenchement), DEPUIS QUAND (validation.created_at), et SUR QUOI (devis.totaux, devis.created_by).\n\nINVARIANTS DE CE SCHEMA, VRAIS SUR CHAQUE ELEMENT DE CHAQUE PAGE, parce que le chemin ne rend QUE la file decidable par l'appelant :\n(1) validation.decision vaut TOUJOURS 'en_attente', donc validation.valideur vaut null et validation.decide_at vaut null (CHECK en base). Aucune ligne decidee n'entre ici : l'historique se lit dans ResultatValidation.validations, pas dans une file.\n(2) validation.niveau appartient TOUJOURS a l'ensemble des niveaux que l'appelant peut decider — {1} pour un responsable_commercial, {1,2} pour un dg_filiale.\n(3) devis.created_by N'EST JAMAIS L'APPELANT (RG-31, docs/securite-droits.md ligne 119). C'est ce qui rend ce champ utile : le valideur sait qui il arbitre, et il ne se trouve jamais lui-meme.\n(4) devis.statut vaut 'en_validation' et devis.numero vaut null (RG-32 : le numero est attribue A LA VALIDATION, jamais avant). Le client affiche « sans numero », il n'en fabrique pas un provisoire.\n(5) devis.pdf_url et devis.pdf_url_expire_at valent null : un devis en validation n'a pas de numero, et POST /suivi/devis/{id}/pdf refuse un devis non numerote (409 devis_non_numerote). AUCUNE SIGNATURE D'URL N'EST DONC CALCULEE SUR CETTE PAGE — le cout serait de 25 signatures par page pour 25 valeurs nulles.\n\npdf_path N'Y FIGURE PAS : il n'est une propriete d'AUCUN des deux DTO composes, et cette absence est verifiee par le seuil occurrences_de_pdf_path_dans_une_sortie = 0 (ET-09, ADR-L4-07). Composer deux DTO n'expose rien de plus que les deux DTO.\n\nTYPES : aucun type nouveau. Les montants restent des ENTIERS FCFA et les taux des CHAINES decimales, via DevisResume.totaux (TotauxDevis) — ADR-L4-01, regle 6 de CLAUDE.md. Aucun flottant n'apparait ici parce qu'aucun n'apparait la-bas.",
+        "required": [
+          "validation",
+          "devis"
+        ],
+        "properties": {
+          "validation": {
+            "$ref": "#/components/schemas/ValidationDevis",
+            "description": "La ligne suivi.validation_devis EN ATTENTE. validation.created_at est LA CLE DE TRI de la file et la mesure de l'attente : c'est l'instant de la SOUMISSION du cycle en cours, pas celui de la creation du devis. Un devis rejete puis resoumis rouvre un cycle, donc une ligne NEUVE, donc une attente qui repart de zero — ce qui est exact : ce qui attend, c'est la decision, pas le document."
+          },
+          "devis": {
+            "$ref": "#/components/schemas/DevisResume",
+            "description": "L'en-tete du devis bloque par cette ligne. LE MEME DEVIS PEUT APPARAITRE DEUX FOIS DANS LA MEME PAGE, une fois par niveau en attente, et c'est exact et non un doublon : un dg_filiale qui voit un devis au-dessus du seuil 2 a DEUX decisions a rendre, le niveau 1 puis le niveau 2, et les masquer derriere une ligne unique lui cacherait la moitie de son travail. Le client groupe a l'affichage s'il le souhaite ; le contrat, lui, rend une ligne par decision a prendre."
+          }
+        }
+      },
+      "PageValidationDevisEnAttente": {
+        "type": "object",
+        "description": "Enveloppe de liste standard du projet, identique a PageArticle et aux pages d'API-L2 et API-L3 : { data, meta }, aucun bloc links.",
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValidationDevisEnAttente"
+            },
+            "description": "Les decisions que l'appelant a A PRENDRE, la plus ancienne d'abord. Tableau VIDE quand il n'a rien a valider — c'est la reponse NORMALE et de loin la plus frequente, pas un defaut a signaler."
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta",
+            "description": "meta.total est le nombre de decisions que l'appelant peut reellement prendre : compte APRES le Global Scope de filiale, APRES le filtre de niveau, APRES l'exclusion de l'auteur (RG-31) et APRES la garde d'ordre des niveaux (CA-19bis). C'EST LE COMPTEUR QUE LE CLIENT AFFICHERA EN PASTILLE, et un total compte avant ces filtres afficherait un travail qui n'existe pas — ou revelerait le nombre de devis d'une autre equipe."
+          }
+        }
+      }
+    }
+  },
+  "x-livraison-pdf": {
+    "_pourquoi_hors_de_paths": "CE POINT DE LIVRAISON N'EST PAS UN CHEMIN DE CE CONTRAT, et son absence de paths est voulue. Il VIT DANS core (ADR-L4-07), il n'est pas publie par docs/api.md, et l'inscrire ici ferait croire qu'il est servi sous middleware module:suivi — ce qui le rendrait inaccessible en installation Pilocom seul, alors que le bon pour accord de L2 l'est deja. Meme forme que l'extension x-livraison-bon-accord d'API-L2. LA GENERATION EST UNE CAPACITE DU CRM (POST /suivi/devis/{id}/pdf, module:suivi) ; LA LIVRAISON EST UNE CAPACITE DE core. Produire d'un cote, livrer de l'autre : c'est la seule repartition qui tienne dans les trois modes de deploiement.",
+    "methode_et_chemin": "GET /api/v1/devis/{id}/pdf",
+    "nom_de_route": "devis.pdf",
+    "middleware": "signed — AUCUN jeton Sanctum. C'est la raison d'etre d'une URL signee : permettre au navigateur d'ouvrir le fichier sur une navigation directe, ou la SPA ne peut pas poser d'en-tete Authorization.",
+    "controleur": "Modules\\Core\\Http\\Controllers\\DevisController — meme emplacement et meme forme que 'devis.bon-accord', livre et teste en L2.",
+    "duree_de_validite_secondes": 900,
+    "controles": "Signature VALIDE, ET non expiree, ET devis portant effectivement un pdf_path, ET devis appartenant aux filiales autorisees (Global Scope). Les quatre, pas trois.",
+    "reponses": "200 : le FICHIER lui-meme, Content-Type application/pdf, Content-Disposition attachment, NOM RECONSTRUIT COTE SERVEUR a partir du numero de devis — jamais a partir d'une donnee d'entree. 403 : signature invalide ou expiree. 404 : le devis n'a pas de document, ou n'appartient pas aux filiales autorisees.",
+    "ce_qui_n_est_jamais_rendu": "pdf_path, dans aucun corps, aucun en-tete, aucun corps d'erreur. AUCUN CHEMIN N'EST PRIS EN PARAMETRE : uniquement l'identifiant du devis, deja soumis au Global Scope. Un parametre de chemin ouvrirait la traversee de repertoire que cette conception rend sans objet."
+  },
+  "x-codes-erreur-et-producteurs": {
+    "403": [
+      {
+        "code": "valideur_est_l_auteur",
+        "regle": "docs/securite-droits.md ligne 119",
+        "producteur": "Modules\\Suivi\\Services\\CircuitValidationDevis (RefusMetier), double par ValidationDevisPolicy::valider et par le trigger de separation des taches",
+        "etat": "a ecrire avec le lot"
+      },
+      {
+        "code": "RG-06",
+        "regle": "RG-06",
+        "producteur": "Modules\\Core\\Exceptions\\AccesHorsPerimetre, livre en L1 — refus de perimetre sur X-Filiale-Id",
+        "etat": "livre"
+      }
+    ],
+    "409": [
+      {
+        "code": "devis_non_modifiable",
+        "regle": "RG-33",
+        "producteur": "Modules\\Suivi\\Services\\LigneDevis::remplacer, Modules\\Suivi\\Services\\CircuitValidationDevis, Modules\\Suivi\\Services\\VersionDevis (ConflitDonnees) ET traduction du trigger trg_ligne_devis_immuable (SQLSTATE 23000)",
+        "etat": "a ecrire avec le lot"
+      },
+      {
+        "code": "devis_deja_numerote",
+        "regle": "RG-32",
+        "producteur": "Modules\\Suivi\\Services\\NumerotationDevis::attribuer, etape 1",
+        "etat": "a ecrire avec le lot"
+      },
+      {
+        "code": "devis_non_numerote",
+        "regle": "RG-32 / ET-12",
+        "producteur": "Modules\\Suivi\\Services\\GenerationPdfDevis",
+        "etat": "a ecrire avec le lot"
+      },
+      {
+        "code": "seuil_validation_devis_absent",
+        "regle": "RG-31",
+        "producteur": "Modules\\Suivi\\Services\\ControleRemise via Modules\\Suivi\\Services\\ParametreFiliale — AUCUNE branche de defaut",
+        "etat": "a ecrire avec le lot"
+      },
+      {
+        "code": "seuils_validation_incoherents",
+        "regle": "RG-31",
+        "producteur": "Modules\\Suivi\\Services\\ControleRemise",
+        "etat": "a ecrire avec le lot"
+      },
+      {
+        "code": "validation_deja_decidee",
+        "regle": "RG-31",
+        "producteur": "Modules\\Suivi\\Services\\CircuitValidationDevis ET trigger trg_validation_devis_immuable",
+        "etat": "a ecrire avec le lot"
+      },
+      {
+        "code": "validation_niveau_precedent_en_attente",
+        "regle": "RG-31",
+        "producteur": "Modules\\Suivi\\Services\\CircuitValidationDevis",
+        "etat": "a ecrire avec le lot"
+      },
+      {
+        "code": "devis_sans_auteur",
+        "regle": "RG-31 / separation des taches",
+        "producteur": "Modules\\Suivi\\Services\\CircuitValidationDevis::soumettre",
+        "etat": "a ecrire avec le lot"
+      },
+      {
+        "code": "devis_sans_lignes",
+        "regle": "RG-31 / ET-12",
+        "producteur": "Modules\\Suivi\\Services\\CircuitValidationDevis::soumettre et Modules\\Suivi\\Services\\GenerationPdfDevis",
+        "etat": "a ecrire avec le lot"
+      },
+      {
+        "code": "article_reference_existante",
+        "regle": "unicite (filiale_id, reference)",
+        "producteur": "Modules\\Suivi\\Services\\CatalogueArticle::creer, ::modifier, ::importer — catch QueryException SQLSTATE 23505 sur uq_article_reference_filiale, sur le modele de Modules\\Suivi\\Services\\AffectationCompte::creerUneLigne lignes 142-151",
+        "etat": "PRESCRIT — ARB-L4-03. Sans ce catch, le code est une branche morte et l'operation rend 500 en concurrence."
+      }
+    ],
+    "_regle": "TABLE FERMEE. Tout code publie par ce contrat y figure avec le SERVICE ET LA METHODE qui le produisent. Un code sans producteur nommable n'entre pas dans un contrat : il ferait ecrire au client une branche morte dans son chemin d'erreur. Quatre 409 sans producteur ont deja ete trouves sur ce projet (ARB-L2-03, ARB-L2-04, ARB-L3-01, ARB-L3-02) — c'est pourquoi cette table existe, et c'est pourquoi les producteurs PRESCRITS y sont marques comme tels.",
+    "422_avec_code": [
+      {
+        "code": "montant_ligne_hors_bornes",
+        "regle": "ADR-L4-01",
+        "producteur": "Modules\\Suivi\\Services\\CalculDevis, garde posee AVANT toute multiplication (DonneeInvalideMetier)",
+        "etat": "a ecrire avec le lot"
+      },
+      {
+        "code": "lignes_libres_non_autorisees",
+        "regle": "EF-11.2",
+        "producteur": "Modules\\Suivi\\Services\\LigneDevis, sur le parametre de filiale lignes_libres_autorisees",
+        "etat": "a ecrire avec le lot"
+      },
+      {
+        "code": "trop_de_lignes",
+        "regle": "borne de charge de 200 lignes",
+        "producteur": "Modules\\Suivi\\Services\\LigneDevis",
+        "etat": "a ecrire avec le lot"
+      }
+    ],
+    "422_sans_code": "TOUT REFUS DE FormRequest. Champ manquant, valeur hors enum, montant a virgule, taux hors [0,100], quantite a trois decimales, champ prohibited, borne de 200 lignes ou de 500 articles. AUCUN champ 'code' n'est rendu, et le client DOIT traiter ce cas : c'est ce qui distingue les deux familles.",
+    "n_existe_pas_et_ne_doit_pas_etre_cree": "Aucun code pour « remise trop elevee » ni pour « prix sous le plancher » : ce sont les declencheurs NORMAUX de RG-31, pas des erreurs. Aucun code pour un module inactif : c'est un 404 sans distinction. Aucun code technique, aucun SQLSTATE rendu tel quel."
+  },
+  "x-arbitrages": [
+    {
+      "id": "ARB-L4-01",
+      "objet": "pdf_path cesse d'etre expose ; API-L2 doit etre corrige",
+      "decision": "Ce contrat publie pdf_url (URL signee de 900 s) et pdf_url_expire_at, et NE PUBLIE JAMAIS pdf_path, dans aucun schema, aucun en-tete, aucun corps d'erreur. Le point de livraison est documente en x-livraison-pdf et vit dans core.",
+      "consequence": "CORRECTION PRESCRITE ET NON EXECUTEE PAR CETTE MISSION : API-L2.json components.schemas.Devis porte aujourd'hui une propriete pdf_path (verifiee presente le 22/09/2026), ainsi que app/Modules/Core/Http/Resources/DevisResource.php ligne 66. Les deux doivent etre corriges sur le modele exact de bon_accord_url / bon_accord_url_expire_at AVANT que le premier PDF n'existe. C'est une dette arrivee a echeance : elle etait inoffensive tant que la colonne valait null, et L4 ouvre la generation. Tant que la correction n'est pas faite, DEUX SOURCES DE VERITE COEXISTENT ET UN DEVELOPPEUR RECOPIERA LA MAUVAISE.",
+      "arbitre_par": "tech-lead",
+      "autorite": "ET-09, ADR-L4-07, seuil occurrences_de_pdf_path_dans_une_sortie = 0"
+    },
+    {
+      "id": "ARB-L4-02",
+      "objet": "Auto-validation du devis d'un dirigeant au-dessus du seuil 2",
+      "decision": "DECISION MOA DU 17/09/2026, transmise par la mission. Un devis dont l'AUTEUR est un dirigeant, au-dessus du seuil de niveau 2, est AUTO-VALIDE : statut 'valide', numero attribue, reponse 200, auto_validee = true, AUCUNE ligne de validation creee, motifs_declenchement NON VIDE. La raison est structurelle : le niveau 2 revient au DG, la separation des taches lui interdit de valider son propre devis, aucun autre valideur n'existe — sans cette regle, le devis resterait bloque dans un circuit sans issue.",
+      "consequence": "Le champ auto_validee de ResultatSoumission est le SEUL endroit ou cette voie est visible du client, et motifs_declenchement reste rempli pour que la trace dise ce qui aurait declenche. Producteur : Modules\\Suivi\\Services\\CircuitValidationDevis::soumettre. Le controle doit porter sur le ROLE DE L'AUTEUR (core.devis.created_by), jamais sur le role de l'appelant : un commercial qui soumet un devis dont un DG est l'auteur obtient le meme resultat, sinon la regle dependrait de qui appuie sur le bouton.",
+      "arbitre_par": "MOA le 17/09/2026, transcrit par tech-lead",
+      "reserve": "DEUX POINTS NON TRANCHES PAR LA DECISION, signales en x-ambiguites-moa AMB-L4-10 et AMB-L4-11 : quels roles exactement sont des « dirigeants », et ce qu'il advient d'un devis de dirigeant qui ne declenche que le niveau 1."
+    },
+    {
+      "id": "ARB-L4-03",
+      "objet": "article_reference_existante n'a pas encore de producteur",
+      "decision": "Le code est PUBLIE en 409 sur les trois operations d'ecriture du catalogue, et son producteur est PRESCRIT : Modules\\Suivi\\Services\\CatalogueArticle doit attraper la QueryException SQLSTATE 23505 sur uq_article_reference_filiale et jeter ConflitDonnees('article_reference_existante'), exactement comme Modules\\Suivi\\Services\\AffectationCompte::creerUneLigne lignes 142-151 le fait depuis L3.",
+      "consequence": "SANS CE catch, LE 409 EST UNE BRANCHE MORTE ET L'OPERATION REND 500 EN CONCURRENCE. Ce serait la cinquieme occurrence du meme defaut sur ce projet. La correction est un ajout au service, pas une modification de signature : aucun test vert n'est casse. Le cas NOMINAL reste un 422 de forme rendu par la regle unique de la FormRequest.",
+      "arbitre_par": "tech-lead",
+      "autorite": "ARCHI-L4 standards.regle_du_code_d_erreur ; precedent ARB-L3-02"
+    },
+    {
+      "id": "ARB-L4-04",
+      "objet": "Format, atomicite et mode de POST /suivi/articles/import",
+      "decision": "docs/api.md ligne 99 publie le chemin et RIEN D'AUTRE. Trois decisions sont rendues ici et imposees : (1) corps JSON, aucun televersement de fichier ni analyseur CSV — le seul multipart du projet reste le bon pour accord de L2, et ouvrir un second chemin de fichier ajouterait un stockage, un type MIME a valider et un format a maintenir qu'aucune exigence ne porte ; (2) transaction ATOMIQUE tout ou rien, jamais de succes partiel ; (3) mode EXPLICITE, defaut 'creation_seule', c'est-a-dire le moins destructeur — un import qui ecraserait des prix sans qu'on l'ait demande est une perte de donnees silencieuse. Borne de 500 articles par appel.",
+      "consequence": "Un catalogue plus grand se charge en plusieurs appels. Si la MOA exige un televersement de fichier tabulaire, le cout est un chemin multipart, un analyseur et un jeu de tests de format : c'est une fonctionnalite, pas un ajustement.",
+      "arbitre_par": "tech-lead",
+      "autorite": "ET-03 (budget de 500 ms hors PDF), ARCHI-L4 standards.pagination"
+    },
+    {
+      "id": "ARB-L4-05",
+      "objet": "remise_globale s'ecrit par le PUT des lignes, faute d'autre chemin",
+      "decision": "core.devis.remise_globale figure dans la liste FERMEE des huit colonnes de core.devis que suivi a le droit d'ecrire, et il n'existe AUCUN PATCH /devis dans docs/api.md. Le seul chemin d'ecriture publie est donc le champ facultatif remise_globale du corps de PUT /suivi/devis/{id}/lignes. Absent, il conserve la valeur en place ; il ne la remet jamais a zero.",
+      "consequence": "La remise globale et les lignes se posent dans la meme transaction, donc un seul recalcul produit l'etat final. Si la MOA veut modifier une remise globale sans toucher aux lignes, le client renvoie les lignes inchangees — ce que le remplacement d'ensemble rend naturel.",
+      "arbitre_par": "tech-lead",
+      "autorite": "ARCHI-L4 conventions.ce_que_suivi_n_a_pas_le_droit_d_ecrire, docs/api.md lignes 74-77"
+    },
+    {
+      "id": "ARB-L4-06",
+      "objet": "Le niveau de validation est resolu par le serveur, le champ 'niveau' n'est qu'un garde-fou",
+      "decision": "docs/api.md ligne 102 publie { decision, commentaire } et ne dit pas quel niveau est decide. Le serveur resout le PLUS PETIT niveau encore 'en_attente'. Le champ niveau est FACULTATIF et sert de garde-fou optimiste : s'il est fourni et ne correspond pas, 409 validation_niveau_precedent_en_attente et aucune ecriture.",
+      "consequence": "Un DG ne peut pas approuver un niveau 1 en croyant approuver le niveau 2. L'ordre niveau 1 puis niveau 2 reste impose : aucune delegation n'existe au cahier des charges et je n'en invente pas (ADR-L4-04, AMB-L4-08).",
+      "arbitre_par": "tech-lead",
+      "autorite": "RG-31, ADR-L4-04"
+    },
+    {
+      "id": "ARB-L4-07",
+      "date": "2026-09-22",
+      "objet": "Publication de GET /suivi/validations-devis — la file des devis a valider",
+      "contexte": "ARCHI-L4 avait pose l index partiel (filiale_id, niveau, created_at) WHERE decision = en_attente : l architecture ATTEND ce chemin. docs/api.md ne le publiait pas. Consequence : un valideur ne pouvait pas savoir qu un devis l attendait, les notifications ne venant qu en L7. Le flux de validation RG-31 etait donc inutilisable via l API.",
+      "decision": "Route publiee. Troisieme occurrence du meme patron apres AMB-L3-01 (demandes d attribution non arbitrables) et AMB-L5-06 (montant estime non modifiable).",
+      "motif": "Ce n est pas un choix produit ouvert mais une condition de fonctionnement d un flux deja specifie. Arbitrage MOA du 22/09/2026.",
+      "signale_par": "tech-lead, sous AMB-L4-13, sans amendement de sa propre autorite"
+    }
+  ],
+  "x-ambiguites-moa": [
+    {
+      "id": "AMB-L4-10",
+      "objet": "Quels roles sont des « dirigeants » au sens de l'auto-validation ?",
+      "constat": "La decision MOA du 17/09/2026 (ARB-L4-02) dit « un devis emis pour le compte d'un dirigeant au-dessus du seuil 2 est auto-valide ». Le projet porte DEUX roles dont le nom evoque un dirigeant : 'dg_filiale' et 'dirigeant_groupe'.",
+      "question_non_tranchee": "L'auto-validation vise-t-elle le seul dg_filiale, ou aussi le dirigeant_groupe ? Et « pour le compte d'un dirigeant » designe-t-il l'AUTEUR du devis (created_by), ou un devis saisi par un tiers au nom d'un dirigeant ?",
+      "ce_que_je_fais": "JE RETIENS LA LECTURE LA PLUS ETROITE ET LA PLUS SURE : le critere est le role dg_filiale porte par l'AUTEUR du devis (core.devis.created_by) sur la filiale du devis. Le dirigeant_groupe est ecarte pour une raison structurelle et non par prudence : RG-06 le met en LECTURE SEULE sur le contenu commercial, il n'a de branche d'ecriture dans AUCUNE Policy du projet, donc il ne peut pas etre l'auteur d'un devis — le cas ne se presente pas. La seconde lecture (« saisi au nom de ») n'est PAS retenue : aucune colonne du dictionnaire ne porte un mandant, et je n'en invente aucune.",
+      "consequence_si_non_tranche": "Si la MOA visait un mandant, la regle ne s'appliquerait jamais dans l'implementation retenue et des devis de dirigeants resteraient bloques — symptome visible des le premier cas, donc corrigeable.",
+      "destinataire": "chef-de-projet -> MOA"
+    },
+    {
+      "id": "AMB-L4-11",
+      "objet": "Un devis de dirigeant qui ne declenche que le niveau 1",
+      "constat": "La decision MOA ne parle QUE du seuil 2. Or les quatre declencheurs de RG-31 sont independants : un devis de dg_filiale peut porter une remise superieure au taux autorise, un prix sous le plancher ou une ligne hors catalogue sans jamais approcher le seuil 2.",
+      "question_non_tranchee": "Un dirigeant est-il soumis au circuit de niveau 1, decidable par un responsable_commercial qui lui est hierarchiquement inferieur ?",
+      "ce_que_je_fais": "LECTURE LITTERALE ET LA PLUS RESTRICTIVE : l'auto-validation ne couvre QUE le franchissement du seuil 2. Un devis de dirigeant qui ne declenche que le niveau 1 OUVRE un circuit normal, decidable par un responsable_commercial de l'equipe de l'auteur ou par un AUTRE dg_filiale de la filiale. Le raisonnement de la MOA — « il n'y a personne au-dessus » — ne vaut pas ici : au niveau 1, il y a quelqu'un.",
+      "consequence_si_non_tranche": "Si la MOA voulait dire « un dirigeant n'est jamais soumis au circuit », le cout du changement est UNE CONDITION dans CircuitValidationDevis. Si elle voulait la lecture litterale et que nous avions elargi, des remises de dirigeants seraient passees sans controle — l'erreur inverse est silencieuse, celle-ci est visible.",
+      "destinataire": "chef-de-projet -> MOA"
+    },
+    {
+      "id": "AMB-L4-12",
+      "objet": "La base de TVA apres remise globale reste sous reserve de l'expert-comptable",
+      "constat": "La decision MOA du 17/09/2026 fixe la TVA sur la base APRES remise globale, SOUS RESERVE DE CONFIRMATION PAR L'EXPERT-COMPTABLE. ADR-L4-01 l'a inscrite et l'a chiffree. Ce contrat la publie dans VentilationTva et TotauxDevis.",
+      "question_non_tranchee": "La reserve est-elle levee ? Rien dans le depot ne l'atteste au 22/09/2026.",
+      "ce_que_je_fais": "Je publie la decision telle qu'elle a ete rendue et je maintiens la reserve visible. JE NE LA TRAITE PAS COMME ACQUISE : une TVA assise sur un montant non facture serait une erreur fiscale, et l'inverse aussi.",
+      "consequence_si_non_tranche": "Cout de correction tant que rien n'est en production : UNE ligne de calcul dans CalculDevis et une reprise des totaux des BROUILLONS uniquement, les devis valides ayant leurs totaux figes (RG-33). Apres la premiere emission, le cout est l'emission de documents rectificatifs. LA QUESTION DOIT DONC ETRE FERMEE AVANT LA MISE EN PRODUCTION, pas avant le developpement.",
+      "destinataire": "chef-de-projet -> MOA et expert-comptable, AVANT MISE EN PRODUCTION"
+    },
+    {
+      "id": "AMB-L4-13",
+      "objet": "Aucun chemin ne lit la file des devis a valider",
+      "constat": "docs/api.md publie POST /suivi/devis/{id}/validation — la DECISION — et aucun chemin pour LIRE les devis en attente de validation. Un valideur ne sait donc pas qu'il a quelque chose a decider : les notifications relevent de core.notification, table NON MIGREE et relevant de L7.",
+      "question_non_tranchee": "Comment un responsable_commercial apprend-il qu'un devis l'attend ?",
+      "ce_que_je_fais": "JE N'INVENTE AUCUN CHEMIN. ARCHI-L4 a prevu l'index partiel (filiale_id, niveau, created_at) WHERE decision = 'en_attente', c'est-a-dire l'acces exact d'une file d'attente : l'architecture attend ce chemin, le contrat d'API ne le publie pas. Le precedent existe — AMB-L3-01 / ARB-L3-06, ou GET /suivi/demandes-attribution et POST /decision ont ete ajoutes par amendement apres arbitrage MOA, au motif que la fonction publiee etait inutilisable sans eux. JE NE FAIS PAS L'AMENDEMENT DE MA PROPRE AUTORITE : je le signale, parce qu'ajouter un chemin est un elargissement de perimetre et que le precedent a ete arbitre, pas decide par l'architecte.",
+      "consequence_si_non_tranche": "En l'etat, la fonction est utilisable mais aveugle : le valideur doit ouvrir les devis un par un ou etre prevenu hors de l'outil. Cout de l'amendement s'il est arbitre : UN chemin en lecture, une FormRequest de filtres, une Resource — aucun service nouveau, aucune migration, l'index existe deja.",
+      "destinataire": "chef-de-projet -> MOA"
+    },
+    {
+      "id": "AMB-L4-14",
+      "objet": "Rappel des ambiguites d'ARCHI-L4 que ce contrat n'a pas rouvertes",
+      "constat": "AMB-L4-01 (aucune colonne ne dit qu'une ligne est recurrente — une prestation recurrente hors catalogue serait comptee en ponctuel), AMB-L4-02 (les quatre lectures de RG-34 sont fermees par l'architecte, pas par la MOA), AMB-L4-03 (taux_remise_max NULL lu comme ZERO), AMB-L4-07 (prix_plancher et remise_max ne sont pas geles sur la ligne : un devis resoumis est controle avec le plancher du jour), AMB-L4-09 (la confidentialite de prix_revient est une decision d'architecte, aucune regle ne l'impose).",
+      "question_non_tranchee": "Aucune nouvelle : ce contrat les APPLIQUE telles qu'ARCHI-L4 les a tranchees et ne les rouvre pas.",
+      "ce_que_je_fais": "Je les rappelle a l'endroit ou elles deviennent visibles du client — dans les descriptions de LigneDevis.recurrent, TotauxDevis, EcritureArticlePartielle et ArticleDetail — pour qu'un developpeur qui ne lira que ce contrat les trouve sans ouvrir ARCHI-L4.",
+      "consequence_si_non_tranche": "Inchangee : voir ARCHI-L4 dette_assumee.",
+      "destinataire": "chef-de-projet -> MOA"
+    }
+  ],
+  "x-ruptures-de-compatibilite": [
+    {
+      "objet": "API-L2 components.schemas.Devis expose pdf_path",
+      "nature": "Retrait d'une propriete publiee par un contrat gele.",
+      "porte_par": "ARB-L4-01, prescrit par ADR-L4-07, non execute par cette mission.",
+      "impact_client": "Un client qui lirait pdf_path doit lire pdf_url. AUCUN CLIENT NE PEUT EN DEPENDRE AUJOURD'HUI : la colonne vaut null tant que L4 n'est pas livre, et aucune route de telechargement n'etait ouverte. C'est la fenetre exacte pendant laquelle la correction ne coute rien — apres, elle coute une migration de client."
+    }
+  ]
+}
