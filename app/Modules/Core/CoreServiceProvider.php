@@ -36,9 +36,9 @@ use Modules\Core\Policies\PistePolicy;
 use Modules\Core\Policies\ReferentielPolicy;
 use Modules\Core\Policies\TiersPolicy;
 use Modules\Core\Policies\UtilisateurPolicy;
+use Modules\Core\Services\ParametresFilialeEnBase;
 use Modules\Core\Services\Repli\ComptesDetenusIndisponibles;
 use Modules\Core\Services\Repli\CouvertureIndisponible;
-use Modules\Core\Services\Repli\ParametresFilialeParDefaut;
 use Modules\Core\Services\Repli\PortefeuillePistesIndisponible;
 
 /**
@@ -70,10 +70,14 @@ class CoreServiceProvider extends ServiceProvider
         // comportement d'une installation « Pilocom seul » (EF-P1.5).
         $this->app->bind(FournisseurCouvertureDecisionnelle::class, CouvertureIndisponible::class);
 
-        // ARCHI-L2, Modules\Core\Contracts\ResolveurParametreFiliale — repli
-        // par defaut tant que core.parametre_filiale n'est pas migree (voir
-        // le docbloc du contrat).
-        $this->app->bind(ResolveurParametreFiliale::class, ParametresFilialeParDefaut::class);
+        // ADR-L6-08, BUG-L6-01 — core.parametre_filiale est migree depuis
+        // L4 (2026_09_18_000052) : le contrat est desormais lie a
+        // l'implementation REELLE qui LIT la table, avec repli sur
+        // Modules\Core\Services\Repli\ParametresFilialeParDefaut (le DEFAUT
+        // COMPOSE, qui subsiste) quand la ligne d'une filiale est absente.
+        // SINGLETON impose : la memoisation par filiale et par cle est
+        // POUR LA DUREE DE LA REQUETE, jamais persistee entre requetes.
+        $this->app->singleton(ResolveurParametreFiliale::class, ParametresFilialeEnBase::class);
     }
 
     public function boot(): void

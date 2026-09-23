@@ -5,22 +5,24 @@ namespace Modules\Core\Contracts;
 /**
  * RG-10 (delai_modification_activite_heures) et EF-4.3/RG-25
  * (validation_conversion_active) lisent core.parametre_filiale
- * (docs/schema-donnees.md lignes 123-165). Cette table fait partie des huit
+ * (docs/schema-donnees.md lignes 123-178). Cette table fait partie des huit
  * objets « [A MIGRER — validation MOA requise] » VALIDES par la MOA le
- * 14/09/2026 (docs/decisions.md) mais PAS ENCORE CREEE EN BASE, et ARCHI-L2
- * ne la porte pas dans ses dix entites de modele_donnees : aucune migration
- * ne la cree en L2. Cette mission (evenements/services/policies/tests) est
- * EXPLICITEMENT sans droit d'ecrire une migration (« elles sont appliquees,
- * elles ne se modifient plus »).
+ * 14/09/2026 (docs/decisions.md).
  *
- * Meme geste qu'ADR-L1-07 (Modules\Core\Contracts\FournisseurPortefeuillePistes) :
- * poser le CONTRAT sans en simuler l'existence, lier un repli PAR DEFAUT
- * documente (Modules\Core\Services\Repli\ParametresFilialeParDefaut, valeurs
- * de schema-donnees.md lignes 152 et 156), et laisser le lot qui migrera
- * core.parametre_filiale fournir l'implementation reelle sans changer un
- * seul appelant. Signale au chef de projet (ambiguite MOA du rapport de
- * livraison) : ce repli ne permet AUCUN reglage par filiale tant que la
- * table n'existe pas.
+ * ADR-L6-08, BUG-L6-01 (clot BUG-L5-03) : core.parametre_filiale est MIGREE
+ * depuis L4 et son implementation REELLE, Modules\Core\Services\
+ * ParametresFilialeEnBase, est desormais liee dans CoreServiceProvider —
+ * elle LIT la table et retombe sur Modules\Core\Services\Repli\
+ * ParametresFilialeParDefaut (le DEFAUT COMPOSE, qui n'est pas supprime) pour
+ * les cles absentes. Meme geste qu'ADR-L1-07
+ * (Modules\Core\Contracts\FournisseurPortefeuillePistes) : le contrat n'a pas
+ * change de forme pour les quatre methodes historiques, aucun appelant n'a
+ * ete modifie.
+ *
+ * TROIS METHODES AJOUTEES PAR ADR-L6-08 : seuilEcartHypothesePct(),
+ * seuilEcartAlertePct() (EF-P6.8, EF-P7.7) et delaiScorePerimeJours()
+ * (RG-P07, EF-P4.6 — CLOT BUG-L5-03). Les deux seuils rendent une CHAINE
+ * decimale, jamais un flottant (standards.taux_parts_et_poids).
  */
 interface ResolveurParametreFiliale
 {
@@ -57,4 +59,27 @@ interface ResolveurParametreFiliale
      * FILIALE, jamais code en dur dans Pilotage.
      */
     public function dureeComptabilisationMois(int $filialeId): int;
+
+    /**
+     * ADR-L6-08, EF-P6.8 — seuil parametrable au-dela duquel un ecart entre
+     * une hypothese saisie et sa valeur observee est signale. CHAINE
+     * DECIMALE ('10' signifie DIX POUR CENT), jamais un flottant. La
+     * conversion en dix-milliemes (pct_e4 = valeur x 100) vit dans
+     * Pilotage\Services\CalculCascade, pas ici.
+     */
+    public function seuilEcartHypothesePct(int $filialeId): string;
+
+    /**
+     * ADR-L6-08, EF-P7.7 — seuil parametrable de franchissement d'ecart qui
+     * declenche l'alerte de statut de periode. CHAINE DECIMALE, meme
+     * discipline que seuilEcartHypothesePct().
+     */
+    public function seuilEcartAlertePct(int $filialeId): string;
+
+    /**
+     * ADR-L6-08, RG-P07, EF-P4.6 — CLOT BUG-L5-03 : delai, en jours,
+     * au-dela duquel une evaluation est consideree perimee en l'absence de
+     * reevaluation. LU DANS LE PARAMETRE DE LA FILIALE, jamais code en dur.
+     */
+    public function delaiScorePerimeJours(int $filialeId): int;
 }

@@ -5,11 +5,14 @@ namespace Modules\Core\Services\Repli;
 use Modules\Core\Contracts\ResolveurParametreFiliale;
 
 /**
- * Repli PAR DEFAUT (voir Modules\Core\Contracts\ResolveurParametreFiliale) —
- * lie dans CoreServiceProvider. Le NOM de la classe dit l'etat du systeme :
- * core.parametre_filiale n'existe pas encore, chaque filiale recoit donc le
- * DEFAUT DOCUMENTE de docs/schema-donnees.md (lignes 152 et 156), identique
- * pour toutes tant que la table n'est pas migree.
+ * ADR-L6-08 : LE DEFAUT COMPOSE. Cette classe N'EST PLUS le repli UNIQUE
+ * (core.parametre_filiale est migree depuis L4 et lue par
+ * Modules\Core\Services\ParametresFilialeEnBase, liee dans
+ * CoreServiceProvider), mais elle SUBSISTE comme source des defauts
+ * DOCUMENTES de docs/schema-donnees.md (lignes 145-165) : c'est elle que
+ * ParametresFilialeEnBase interroge quand la ligne d'une filiale est
+ * ABSENTE. Le NOM ne dit plus « la table n'existe pas », il dit « la valeur
+ * documentee quand rien n'a ete regle ».
  */
 final class ParametresFilialeParDefaut implements ResolveurParametreFiliale
 {
@@ -37,6 +40,24 @@ final class ParametresFilialeParDefaut implements ResolveurParametreFiliale
      */
     private const DUREE_COMPTABILISATION_MOIS_PAR_DEFAUT = 12;
 
+    /**
+     * docs/schema-donnees.md ligne 163 : delai_score_perime_jours, defaut
+     * 30 (RG-P07, EF-P4.6). ADR-L6-08 clot BUG-L5-03.
+     */
+    private const DELAI_SCORE_PERIME_JOURS_PAR_DEFAUT = 30;
+
+    /**
+     * docs/schema-donnees.md ligne 164 : seuil_ecart_hypothese_pct, defaut
+     * '10' — DIX POUR CENT (EF-P6.8). CHAINE, jamais un flottant.
+     */
+    private const SEUIL_ECART_HYPOTHESE_PCT_PAR_DEFAUT = '10';
+
+    /**
+     * docs/schema-donnees.md ligne 165 : seuil_ecart_alerte_pct, defaut
+     * '10' — DIX POUR CENT (EF-P7.7). CHAINE, jamais un flottant.
+     */
+    private const SEUIL_ECART_ALERTE_PCT_PAR_DEFAUT = '10';
+
     public function delaiModificationActiviteHeures(int $filialeId): int
     {
         return self::DELAI_MODIFICATION_ACTIVITE_HEURES_PAR_DEFAUT;
@@ -55,5 +76,20 @@ final class ParametresFilialeParDefaut implements ResolveurParametreFiliale
     public function dureeComptabilisationMois(int $filialeId): int
     {
         return self::DUREE_COMPTABILISATION_MOIS_PAR_DEFAUT;
+    }
+
+    public function seuilEcartHypothesePct(int $filialeId): string
+    {
+        return self::SEUIL_ECART_HYPOTHESE_PCT_PAR_DEFAUT;
+    }
+
+    public function seuilEcartAlertePct(int $filialeId): string
+    {
+        return self::SEUIL_ECART_ALERTE_PCT_PAR_DEFAUT;
+    }
+
+    public function delaiScorePerimeJours(int $filialeId): int
+    {
+        return self::DELAI_SCORE_PERIME_JOURS_PAR_DEFAUT;
     }
 }

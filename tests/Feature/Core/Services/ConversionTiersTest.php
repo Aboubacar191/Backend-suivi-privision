@@ -94,6 +94,21 @@ class ConversionTiersTest extends TestCase
             {
                 return 12;
             }
+
+            public function seuilEcartHypothesePct(int $filialeId): string
+            {
+                return '10';
+            }
+
+            public function seuilEcartAlertePct(int $filialeId): string
+            {
+                return '10';
+            }
+
+            public function delaiScorePerimeJours(int $filialeId): int
+            {
+                return 30;
+            }
         });
 
         $tiers = Tiers::factory()->create(['filiale_id' => $this->filiale->getKey()]);

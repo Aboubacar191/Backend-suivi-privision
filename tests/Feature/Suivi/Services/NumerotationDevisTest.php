@@ -29,6 +29,35 @@ class NumerotationDevisTest extends TestCase
     use RefreshDatabase;
 
     /**
+     * QA-L6-DIAG (23/09/2026) — plafond EXPLICITE du temps de vie d'un des 50
+     * processus concurrents. Avant cette constante, aucune valeur n'etait
+     * choisie : Symfony\Component\Process\Process applique alors son defaut
+     * IMPLICITE de 60 s, que personne n'avait mesure — et une execution de
+     * l'ouverture de L6 est morte dessus
+     * (« exceeded the timeout of 60 seconds »).
+     *
+     * MESURE, poste a 4 coeurs, machine au repos, base isolee
+     * (tests/base-de-test-isolee.sh, --filter=NumerotationDevis) :
+     *   - un processus SEUL (demarrage Laravel + une requete) : 0,68 a 0,83 s ;
+     *   - les 50 processus CONCURRENTS : phase totale 36,8 s, processus le
+     *     plus lent 34,8 s, median 29,0 s.
+     * Le cout n'est donc PAS le demarrage (0,8 s x 50 / 4 coeurs = 10 s
+     * incompressibles) mais la CONTENTION : 50 processus sur 4 coeurs, plus la
+     * section critique serialisee par SELECT ... FOR UPDATE. Le nombre de
+     * migrations du depot n'y entre pour rien : allouer-numero-devis.php ne
+     * migre pas, il bootstrape et alloue.
+     *
+     * 34,8 s mesures contre 60 s de defaut : il ne restait que 1,7x de marge,
+     * qu'une machine occupee consomme sans qu'aucune regression de code n'ait
+     * eu lieu. 180 s = 5,2x le pire cas mesure. Ce plafond ne relache AUCUNE
+     * assertion (50 processus, zero trou, zero doublon, compteur exact sont
+     * inchanges) : il distingue seulement une machine lente d'un protocole
+     * bloque. La ligne [RG-32 MESURE] ci-dessous rend l'erosion de cette marge
+     * VISIBLE a chaque execution, au lieu de la laisser surgir en panne.
+     */
+    private const PLAFOND_PAR_PROCESSUS_SECONDES = 180;
+
+    /**
      * SANS CETTE LIGNE, RefreshDatabase enveloppe CHAQUE test dans une
      * transaction non commise et la ROLLBACK en tearDown (BEGIN ... jamais
      * COMMIT) : les fixtures crees pendant le test seraient INVISIBLES a
@@ -141,6 +170,8 @@ class NumerotationDevisTest extends TestCase
         $script = __DIR__.'/../../../Support/scripts/allouer-numero-devis.php';
 
         $processus = [];
+        $demarres = [];
+        $debutPhase = microtime(true);
         foreach ($devisParIndex as $i => $devis) {
             $arguments = [PHP_BINARY, $script, (string) $devis->getKey()];
 
@@ -153,15 +184,31 @@ class NumerotationDevisTest extends TestCase
                 'DB_CONNECTION' => 'pgsql',
                 'DB_DATABASE' => $baseDeDonnees,
             ]);
+            $process->setTimeout(self::PLAFOND_PAR_PROCESSUS_SECONDES);
             $process->start();
+            $demarres[$i] = microtime(true);
             $processus[$i] = $process;
         }
 
         $sorties = [];
+        $durees = [];
         foreach ($processus as $i => $process) {
             $process->wait();
+            $durees[$i] = microtime(true) - $demarres[$i];
             $sorties[$i] = trim($process->getOutput());
         }
+
+        $triees = $durees;
+        sort($triees);
+
+        fwrite(STDERR, sprintf(
+            "\n[RG-32 MESURE] %d processus concurrents : phase %.1f s, plus lent %.1f s, median %.1f s (plafond %d s)\n",
+            $nombreDeProcessus,
+            microtime(true) - $debutPhase,
+            max($durees),
+            $triees[intdiv(count($triees), 2)],
+            self::PLAFOND_PAR_PROCESSUS_SECONDES
+        ));
 
         $numerosAlloues = [];
         foreach ($sorties as $i => $sortie) {

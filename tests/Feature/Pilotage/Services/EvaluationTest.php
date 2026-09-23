@@ -122,6 +122,21 @@ class EvaluationTest extends TestCase
             {
                 return 12;
             }
+
+            public function seuilEcartHypothesePct(int $filialeId): string
+            {
+                return '10';
+            }
+
+            public function seuilEcartAlertePct(int $filialeId): string
+            {
+                return '10';
+            }
+
+            public function delaiScorePerimeJours(int $filialeId): int
+            {
+                return 30;
+            }
         };
     }
 
