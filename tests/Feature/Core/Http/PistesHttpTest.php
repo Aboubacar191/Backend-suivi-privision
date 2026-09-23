@@ -101,14 +101,11 @@ class PistesHttpTest extends TestCase
      */
     public function test_ca33_changer_le_porteur_vers_un_utilisateur_dune_autre_filiale_est_refuse(): void
     {
+        // L'affectation porteur active de $this->commercial est posee par
+        // PisteFactory (BUG-L4-01), comme definirPorteur() le fait en
+        // production : la recreer ici serait un doublon strict
+        // (uq_affectation_piste_active).
         $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey(), 'tiers_id' => $this->tiers->getKey(), 'porteur_id' => $this->commercial->getKey()]);
-        AffectationPiste::factory()->create([
-            'filiale_id' => $this->filiale->getKey(),
-            'piste_id' => $piste->getKey(),
-            'utilisateur_id' => $this->commercial->getKey(),
-            'role' => 'porteur',
-            'attribue_par' => $this->commercial->getKey(),
-        ]);
 
         $groupe = Groupe::factory()->create();
         $filialeB = Filiale::factory()->for($groupe)->create();

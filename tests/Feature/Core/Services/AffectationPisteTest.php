@@ -65,6 +65,13 @@ class AffectationPisteTest extends TestCase
         $premierPorteur = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
         $nouveauPorteur = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
 
+        // RG-22 s'enonce en ECART, jamais en total : « aucune ligne n'est
+        // supprimee ». Un total en dur recouplerait l'assertion au nombre de
+        // lignes que la fixture pose (BUG-L4-01 : PisteFactory cree desormais
+        // l'affectation porteur, comme la production) ; l'ecart, lui, reste
+        // vrai quel que soit l'etat initial.
+        $lignesAvant = AffectationPisteModele::query()->where('piste_id', $piste->getKey())->count();
+
         $service = app(AffectationPiste::class);
         $service->definirPorteur($piste, $premierPorteur, $this->auteur);
         $service->definirPorteur($piste, $nouveauPorteur, $this->auteur);
@@ -75,7 +82,11 @@ class AffectationPisteTest extends TestCase
             ->whereNull('date_fin')
             ->count(), 'Un seul porteur ACTIF a la fois.');
 
-        $this->assertSame(2, AffectationPisteModele::query()->where('piste_id', $piste->getKey())->count(), 'Aucune ligne supprimee (RG-22).');
+        $this->assertSame(
+            $lignesAvant + 2,
+            AffectationPisteModele::query()->where('piste_id', $piste->getKey())->count(),
+            'Aucune ligne supprimee (RG-22) : deux definirPorteur() AJOUTENT exactement deux lignes.'
+        );
 
         $piste->refresh();
         $this->assertSame($nouveauPorteur->getKey(), $piste->porteur_id);
@@ -88,19 +99,24 @@ class AffectationPisteTest extends TestCase
      */
     public function test_deux_porteurs_actifs_simultanes_sont_refuses_par_lindex_unique(): void
     {
+        // Le PREMIER porteur actif vient du chemin de creation normal (la
+        // piste en porte un des sa creation, comme en production) : la preuve
+        // porte sur un etat realiste, pas sur une ligne fabriquee a la main.
         $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey()]);
-        $premierPorteur = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
         $secondPorteur = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
 
-        AffectationPisteModele::factory()->create([
-            'filiale_id' => $this->filiale->getKey(),
-            'piste_id' => $piste->getKey(),
-            'utilisateur_id' => $premierPorteur->getKey(),
-            'role' => 'porteur',
-            'attribue_par' => $this->auteur->getKey(),
-        ]);
+        $this->assertSame(1, AffectationPisteModele::query()
+            ->where('piste_id', $piste->getKey())
+            ->where('role', 'porteur')
+            ->whereNull('date_fin')
+            ->count(), 'Precondition : la piste porte deja UN porteur actif.');
 
         $this->expectException(QueryException::class);
+        // La violation attendue est celle de l'index partiel « un seul porteur
+        // actif par piste », PAS uq_affectation_piste_active (piste_id,
+        // utilisateur_id) : $secondPorteur est un autre utilisateur. Un test
+        // qui passerait sur l'autre contrainte ne prouverait pas CA-33.
+        $this->expectExceptionMessageMatches('/uq_affectation_piste_porteur/');
 
         // INSERT brut, hors service : preuve que la base elle-meme, pas
         // seulement la discipline applicative, refuse un second porteur actif.

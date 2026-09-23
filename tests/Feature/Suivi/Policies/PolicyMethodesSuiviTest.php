@@ -3,7 +3,6 @@
 namespace Tests\Feature\Suivi\Policies;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Modules\Core\Models\AffectationPiste;
 use Modules\Core\Models\Equipe;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\FonctionDecisionnelle;
@@ -137,17 +136,14 @@ class PolicyMethodesSuiviTest extends TestCase
         $policy = new SpectrePolicy;
 
         $tiers = Tiers::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        // L'affectation porteur active de $this->commercial vient de
+        // PisteFactory (BUG-L4-01) : doublon strict si on la recree ici
+        // (uq_affectation_piste_active). attribue_par ne participe a aucune
+        // assertion de ce test (tracabilite seule).
         $piste = Piste::factory()->create([
             'filiale_id' => $this->filiale->getKey(),
             'tiers_id' => $tiers->getKey(),
             'porteur_id' => $this->commercial->getKey(),
-        ]);
-        AffectationPiste::factory()->create([
-            'filiale_id' => $this->filiale->getKey(),
-            'piste_id' => $piste->getKey(),
-            'utilisateur_id' => $this->commercial->getKey(),
-            'role' => 'porteur',
-            'attribue_par' => $this->dgFiliale->getKey(),
         ]);
         $fonction = FonctionDecisionnelle::factory()->for($this->filiale, 'filiale')->create();
         $spectre = SpectrePiste::factory()->create([

@@ -5,7 +5,6 @@ namespace Tests\Feature\Core;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Gate;
 use Modules\Core\Models\Activite;
-use Modules\Core\Models\AffectationPiste;
 use Modules\Core\Models\Contact;
 use Modules\Core\Models\Devis;
 use Modules\Core\Models\Equipe;
@@ -323,17 +322,13 @@ class MonotonieDesPoliciesCommercialesTest extends TestCase
      */
     private function objetsPiste(): array
     {
+        // PisteFactory pose l'affectation porteur ACTIVE de $this->sujet
+        // (BUG-L4-01) : c'est elle que releveDeLequipe()/estCoCommercial()
+        // interrogent. La recreer ici serait un doublon strict
+        // (uq_affectation_piste_active).
         $objetA = Piste::factory()->create([
             'filiale_id' => $this->filialeA->getKey(),
             'porteur_id' => $this->sujet->getKey(),
-        ]);
-
-        AffectationPiste::factory()->create([
-            'filiale_id' => $this->filialeA->getKey(),
-            'piste_id' => $objetA->getKey(),
-            'utilisateur_id' => $this->sujet->getKey(),
-            'role' => 'porteur',
-            'attribue_par' => $this->sujet->getKey(),
         ]);
 
         $autrePorteur = Utilisateur::factory()->create(['filiale_id' => $this->filialeB->getKey()]);
