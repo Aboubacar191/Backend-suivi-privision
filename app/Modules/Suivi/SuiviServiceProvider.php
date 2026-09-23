@@ -12,17 +12,26 @@ use Modules\Core\Models\Piste;
 use Modules\Suivi\Listeners\RecalculerCouvertureApresActivite;
 use Modules\Suivi\Models\ActionSuivi;
 use Modules\Suivi\Models\AffectationCompte;
+use Modules\Suivi\Models\Article;
 use Modules\Suivi\Models\DemandeAttribution;
+use Modules\Suivi\Models\LigneDevis;
+use Modules\Suivi\Models\ModeleDevis;
 use Modules\Suivi\Models\SolutionExistante;
 use Modules\Suivi\Models\SpectreDecision;
 use Modules\Suivi\Models\SpectrePiste;
+use Modules\Suivi\Models\TexteType;
+use Modules\Suivi\Models\ValidationDevis;
 use Modules\Suivi\Observers\CopieSpectreAlaCreationDePiste;
 use Modules\Suivi\Policies\ActionSuiviPolicy;
 use Modules\Suivi\Policies\AffectationComptePolicy;
+use Modules\Suivi\Policies\ArticlePolicy;
 use Modules\Suivi\Policies\ChargePortefeuillePolicy;
 use Modules\Suivi\Policies\DemandeAttributionPolicy;
+use Modules\Suivi\Policies\LigneDevisPolicy;
+use Modules\Suivi\Policies\ModeleEditionPolicy;
 use Modules\Suivi\Policies\SolutionExistantePolicy;
 use Modules\Suivi\Policies\SpectrePolicy;
+use Modules\Suivi\Policies\ValidationDevisPolicy;
 use Modules\Suivi\Services\ChargePortefeuille;
 use Modules\Suivi\Services\ComptesDetenus;
 use Modules\Suivi\Services\SpectreDecisionProvider;
@@ -86,6 +95,17 @@ class SuiviServiceProvider extends ServiceProvider
         Gate::policy(SpectrePiste::class, SpectrePolicy::class);
         Gate::policy(ActionSuivi::class, ActionSuiviPolicy::class);
         Gate::policy(SolutionExistante::class, SolutionExistantePolicy::class);
+
+        // ARCHI-L4 § ADR-L4-08 — quatre Policies nouvelles. LigneDevisPolicy
+        // est enregistree sur LigneDevis::class alors que ses DEUX methodes
+        // operent sur le DEVIS PARENT (Modules\Core\Models\Devis) : c'est le
+        // marqueur de classe attendu par Gate::authorize('ability',
+        // [LigneDevis::class, $devis]), pas le type du second argument.
+        Gate::policy(Article::class, ArticlePolicy::class);
+        Gate::policy(LigneDevis::class, LigneDevisPolicy::class);
+        Gate::policy(ValidationDevis::class, ValidationDevisPolicy::class);
+        Gate::policy(ModeleDevis::class, ModeleEditionPolicy::class);
+        Gate::policy(TexteType::class, ModeleEditionPolicy::class);
 
         // CORRECTIF (mission BACKEND-L3c2) — GET /suivi/portefeuilles/charge
         // passait par une verification de role portee a la main dans
