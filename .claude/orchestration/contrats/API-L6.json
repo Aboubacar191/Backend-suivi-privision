@@ -1,0 +1,2456 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "CRM Groupe + Pilocom — API module pilotage, lot L6 (hypotheses, cascade, suivi de periode, statuts, alertes)",
+    "version": "1.0.0",
+    "description": "Contrat de la COUCHE HTTP du lot L6, module pilotage. Il complete API-L1, API-L2, API-L3, API-L4 et API-L5 (geles) et ne les remplace pas : conventions, enveloppes d'erreur, pagination et en-tete de contexte y sont IDENTIQUES. Ce qui ne figure pas ici ne s'implemente pas ; ce qui y figure s'implemente SANS NEGOCIATION entre dev-backend et dev-frontend (ARCHI-L6 standards._prolonge).\n\nAUTORITES, DANS CET ORDRE. (1) ARCHI-L6.json — 9 ADR, 21 entites auditees. Les TYPES, LONGUEURS, CODES D'ERREUR et POLICIES en viennent et ne se renegocient pas ici. (2) docs/api.md section Pilotage lignes 131-143 : AUCUN chemin de ce contrat n'en est absent, et AUCUN chemin L6 de ce document n'y manque. (3) docs/schema-donnees.md lignes 577-601 pour les colonnes et les nullabilites. (4) ARCHI-L1-ADDENDUM (GELE) pour l'autorisation, le Global Scope et l'en-tete de filiale. (5) API-L5 comme modele de forme.\n\nAVERTISSEMENT DE VERIFICATION, ECRIT PARCE QU'IL EST INHABITUEL. Les SIX tables de L6 — jeu_hypotheses, hypothese_ligne, repartition_mensuelle, repartition_commercial, cascade_calculee, suivi_periode — NE SONT PAS ENCORE MIGREES au 23/09/2026 : database/migrations/pilotage/ s'arrete a 000414 (verifie). Les types, nullabilites et noms de contraintes publies ici sont donc PRESCRIPTIFS, tires d'ARCHI-L6 modele_donnees et de docs/schema-donnees.md, et NON LUS DANS UNE MIGRATION APPLIQUEE. Sur les lots precedents, SIX ecarts contrat/realite ont ete trouves et LES SIX FOIS C'EST LE CONTRAT QUI AVAIT TORT. OBLIGATION IMPOSEE A dev-backend : des la migration ecrite, confronter chaque type, chaque NOT NULL et chaque nom de contrainte de ce contrat a la migration reelle, et remonter tout ecart au tech-lead AVANT de coder le service. Un champ declare facultatif ici mais NOT NULL en base rendrait un 500 sur une requete licite.\n\nPERIMETRE. L6 couvre : jeux d'hypotheses (agregat, cycle de vie, validation du directeur general), cascade de la prevision et sa simulation, suivi de periode (realise, requis, rythme, statut mensuel), valeurs observees face aux hypotheses. HORS PERIMETRE, ABSENT A DESSEIN : GET /pilotage/previsions/groupe (docs/api.md ligne 144) — consolidation groupe, lot L7 (ARCHI-L6 standards.style_api, _portee).\n\nCINQ INVARIANTS QUI DOMINENT CE CONTRAT.\n\n1. MODULE INACTIF = 404, JAMAIS 403. Le middleware module:pilotage rend 404 quand le module n'est pas actif pour la filiale du contexte. Un 403 ferait de la reponse un ORACLE DE LICENCE : il distinguerait « Pilocom n'est pas installe » de « Pilocom existe mais ne vous est pas vendu ». Les deux produits sont vendus separement. Il n'existe AUCUN code metier 'module_inactif' et il ne doit pas en etre cree.\n\n2. SUR TOUT CHEMIN PORTANT UN {id}, LE CODE REELLEMENT OBSERVE EST 404 QUAND LE GLOBAL SCOPE EXCLUT LA LIGNE — PAS 403. La recherche du jeu s'execute SOUS Global Scope AVANT la Policy : la Policy n'est jamais atteinte, donc elle ne peut pas rendre 403. Mesure sur neuf operations de L4, partition six/trois sans exception selon le critere « chemin avec {id} ». Consequence pour L6 : un compte admin_groupe, dont le perimetre commercial est VIDE par construction (ARCHI-L6 conventions.nature_de_cloisonnement_des_six_tables_de_L6), recoit 404 sur POST /pilotage/hypotheses/{id}/soumettre, POST /pilotage/hypotheses/{id}/valider et GET /pilotage/hypotheses/{id}/observe — jamais 403. Ce contrat ecrit ce qui sera OBSERVE, pas ce que la Policy deciderait si elle etait atteinte.\n\n3. AUCUN NOMBRE JSON A VIRGULE. Les MONTANTS sont des ENTIERS FCFA sans centimes (CLAUDE.md regle 6). Les TAUX, PARTS et POIDS sont des CHAINES decimales a QUATRE decimales, motif ^[01]\\.[0-9]{4}$. Le NOMBRE MOYEN de rendez-vous par offre est une CHAINE a UNE decimale, motif ^[0-9]{1,3}\\.[0-9]$ (decimal(4,1) au dictionnaire, ce n'est PAS un taux). Les VOLUMES — affaires, offres, rendez-vous, pistes — sont des ENTIERS AU SENS FORT, arrondis au SUPERIEUR a chaque etage (RG-P18) : un demi-rendez-vous n'existe pas. Motif : en L6 un taux DIVISE un montant et le quotient est arrondi au superieur ; ceil() est la fonction la plus hostile aux flottants qui existe, elle transforme une erreur de representation d'un milliardieme en UNE OFFRE ENTIERE. 27 divergences mesurees sur 3 003 744 combinaisons (ADR-L6-01, 23/09/2026). Tout number a virgule publie par un developpeur sur un taux, une part, un poids ou un montant est un rejet de revue.\n\n4. NULL DIT « JE NE SAIS PAS », JAMAIS « ZERO ». Il vaut pour les quatre valeurs observees dont le denominateur est nul — un taux de closing observe sur ZERO offre emise est null, jamais '0.0000', qui signifierait « on a emis des offres et rien signe », information OPPOSEE (ADR-L6-03, regle du null d'ADR-L5-06) ; pour le realise d'un mois dont la tache planifiee n'a jamais produit d'instantane ; pour le statut et le calcule_at de ce meme mois ; pour l'ecart relatif dont le requis est nul. Confondre les deux est un motif de rejet du lot.\n\n5. L6 DETECTE LES ALERTES, IL N'EN EMET AUCUNE. ADR-L6-06 a tranche : core.notification N'EST PAS MIGREE par L6 et pilotage N'EMET AUCUNE NOTIFICATION — ni e-mail, ni ligne en base, ni canal quelconque. Les notifications relevent du lot L7 (docs/lots.md ligne 15). EF-P7.7, exigence Must, est donc servi dans sa DETECTION et non dans son EMISSION : ce contrat expose statut, statut_mois_precedent, degradation, alerte_ecart et ecarts[] sur GET /pilotage/suivi-periode, et le franchissement de seuil sur GET /pilotage/hypotheses/{id}/observe. AUCUN CLIENT NE DOIT ATTENDRE UN CANAL QUI N'EXISTE PAS : a la fin de L6, personne n'est prevenu ; un responsable qui n'ouvre pas l'ecran de suivi de periode ne saura pas que sa periode est passee en Vigilance. Il n'existe AUCUN code 'alerte_non_envoyee' — l'absence d'envoi n'est pas une erreur —, aucun champ 'alerte_envoyee' ni 'notifie_at', et aucune route de notification dans ce contrat.\n\nAUTRES REGLES OPPOSABLES.\n- AUCUNE ROUTE DELETE DANS TOUT CE CONTRAT (RG-P20). Un jeu s'ARCHIVE, une modification apres activation est une REVISION, c'est-a-dire un nouveau jeu. L'absence de tout chemin de suppression EST le filet.\n- TOUTE LISTE EST PAGINEE. par_page : defaut 25, MAXIMUM 100 ; une valeur superieure est RAMENEE a 100 et JAMAIS rejetee. meta.total est compte APRES le Global Scope et le scope de visibilite, jamais sur la table (CA-19bis, mesure faux a 7 au lieu de 2 en L1).\n- DEUX FAMILLES DE 422, JAMAIS MELANGEES (ARCHI-L6 standards.regle_du_code_d_erreur, QUATRIEME occurrence du meme defaut sur ce projet) : un refus de FormRequest est un 422 DE FORME, SANS champ 'code' ; un refus jete par un SERVICE est un 422 ou un 409 metier AVEC 'code'. CHAQUE code publie ici NOMME LE SERVICE ET LA METHODE qui le produisent. Un code dont on ne peut nommer ni le fichier ni la methode n'entre pas dans ce contrat : il ferait ecrire au client une branche morte sur le chemin le moins teste.\n- ISOLATION pilotage / suivi (CLAUDE.md regle 1, ET-P05, motif de REJET IMMEDIAT du lot). AUCUN chemin, AUCUN nom de champ, AUCUN nom de schema et AUCUN exemple de ce contrat ne nomme le module suivi, et aucune reponse ne permet de deduire s'il est installe. LE PIEGE PROPRE A L6 EST NOMME : les SEPT grandeurs realisees — ca_signe, affaires, offres_emises, rdv_effectues, pistes_qualifiees, pipeline_brut, pipeline_pondere — portent toutes un vocabulaire du CRM. Leurs sources sont FERMEES par ADR-L6-03 et sont exclusivement core.devis, core.activite, core.type_activite, core.historique_statut_piste, core.piste et pilotage.entree_pipeline. Un developpeur cherchant « les offres emises » trouvera une table de suivi : ce serait rendre Pilocom vendu seul silencieusement faux.\n- ORDRE DES TROIS FILTRES, INCHANGE DEPUIS L1 (docs/securite-droits.md lignes 3-4) : module actif -> perimetre (filiale) -> role (Policy). Aucun n'est optionnel, aucun ne s'inverse.",
+    "contact": {
+      "name": "tech-lead — contrat ARCHI-L6.json, registre .claude/orchestration/registre.json"
+    }
+  },
+  "servers": [
+    {
+      "url": "/api/v1",
+      "description": "Base unique. Aucune autre base n'est publiee."
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Hypotheses",
+      "description": "EF-P6.1 a EF-P6.9, RG-P14, RG-P19, RG-P20, ADR-L6-04, ADR-L6-05, ADR-L6-09 — jeu d'hypotheses ecrit d'un seul bloc, gele des qu'il quitte 'brouillon', active par le directeur general seul."
+    },
+    {
+      "name": "Cascade",
+      "description": "EF-P7.1, EF-P7.2, EF-P7.8, EF-P7.9, RG-P18, ET-P04, ADR-L6-01, ADR-L6-03 — declinaison de l'objectif en volumes requis, arithmetique entiere, ecart d'arrondi expose et jamais corrige."
+    },
+    {
+      "name": "Suivi de periode",
+      "description": "EF-P7.3 a EF-P7.7, RG-P15, RG-P16, RG-P17, ET-P04, ADR-L6-03, ADR-L6-06, ADR-L6-07 — realise, requis, rythme et statut mensuel. DETECTION des alertes, jamais leur emission."
+    }
+  ],
+  "paths": {
+    "/pilotage/hypotheses": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/FilialeContextePilotage"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Hypotheses"
+        ],
+        "operationId": "listerJeuxHypotheses",
+        "summary": "Liste paginee des jeux d'hypotheses de la filiale de contexte (EF-P6.1, EF-P6.9)",
+        "description": "docs/api.md ligne 131 : « GET /pilotage/hypotheses ?periode&statut ».\n\nCE QUE LE SCOPE FILTRE, ET OU. DEUX MECANISMES, JAMAIS UN SEUL (ARCHI-L6 standards.forme_imposee_des_policies_commerciales) : cette LISTE filtre EN BASE par le Global Scope de filiale — qui lit perimetreCommercial() et non filialesAutorisees() — puis par un scope de visibilite. Pour un commercial, le scope de visibilite est une jointure sur pilotage.repartition_commercial (utilisateur_id = le sien), soutenue par l'index (utilisateur_id, jeu_id) ; sans lui chaque lecture balayerait la table. Les FICHES, elles, chargent le parent par anticipation et la Policy travaille EN MEMOIRE, sans emettre de requete.\n\nCAS CONTRE-INTUITIF, ECRIT POUR NE PAS ETRE PRIS POUR UN DEFAUT (ADR-L6-09 consequence 5) : quand la repartition par commercial est ABSENTE — EF-P6.4 est de priorite Should, et zero ligne est un agregat valide —, AUCUN commercial ne voit le jeu. C'est la lecture stricte de « les siens » de la matrice du CDC Pilocom § 9 : sans part attribuee, rien n'est sien. A annoncer en recette.\n\nUN COMPTE admin_groupe RECOIT 200 AVEC data = [] ET meta.total = 0, JAMAIS 403 : son perimetre commercial est vide par construction, la liste est donc vide et non refusee. Un jeu d'hypotheses ressemble a du parametrage de filiale, donc a de la structure ; la matrice du CDC tranche autrement — admin_groupe porte un TIRET sur « Hypotheses et objectifs », alors qu'il a C L M sur le parametrage de filiale de core. Un objectif de chiffre d'affaires est une donnee commerciale.\n\nTRI ET FILTRE SUR UNE GRANDEUR DERIVEE : NON SUPPORTES (ADR-L6-03 consequence imposee). Ni l'ecart d'arrondi, ni le rythme, ni une valeur observee, ni un statut de periode ne sont des colonnes de jeu_hypotheses. Trier en memoire une page DEJA paginee rendrait un resultat FAUX ET SILENCIEUX ; reecrire le calcul en SQL creerait une seconde verite. L'enumeration de 'tri' est donc FERMEE sur des colonnes reelles.",
+        "security": [
+          {
+            "bearerAuth": [
+              "commercial",
+              "responsable_commercial",
+              "dg_filiale",
+              "dirigeant_groupe"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/ParPage"
+          },
+          {
+            "name": "periode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "docs/api.md ligne 131. DATE ISO 8601 (AAAA-MM-JJ), pas une chaine 'AAAA-MM' ni un couple (annee, mois) : ARCHI-L6 standards.format_date interdit les deux autres formes. Filtre : jeux dont [date_debut, date_fin] CONTIENT cette date, bornes INCLUSES — memes bornes fermees que la contrainte d'exclusion ex_jeu_hypotheses_periode_active (ADR-L6-02), pour qu'un filtre et une contrainte ne disent jamais deux choses differentes de la meme periode. Soutenu par l'index (filiale_id, date_debut, date_fin). Le corpus ne definissait pas ce parametre : voir x-arbitrages ARB-L6-02."
+          },
+          {
+            "name": "statut",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "brouillon",
+                "en_validation",
+                "actif",
+                "archive"
+              ]
+            },
+            "description": "docs/api.md ligne 131. ENUMERATION FERMEE, identique au CHECK de la colonne (docs/schema-donnees.md ligne 581). Soutenu par l'index (filiale_id, statut). Une valeur hors enumeration est un 422 DE FORME, sans code."
+          },
+          {
+            "name": "detail",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "entete",
+                "complet"
+              ],
+              "default": "entete"
+            },
+            "description": "ARBITRAGE ARB-L6-01, ET IL N'EST PAS COSMETIQUE. 'entete' (defaut) rend l'en-tete seul. 'complet' ajoute lignes[], mensuel[] et commerciaux[], charges par anticipation en TROIS requetes supplementaires quelle que soit la taille de la page — jamais une requete par jeu. MOTIF NOMME : docs/api.md ne publie NI GET /pilotage/hypotheses/{id}, NI PATCH. Sans ce parametre, le DIRECTEUR GENERAL devrait valider (EF-P6.5, Must) un agregat qu'AUCUNE route ne lui permet de lire, et un brouillon cree ne serait plus jamais relisible apres le rechargement de l'ecran. Ce n'est pas un chemin invente — c'est un filtre ajoute a un chemin publie, comme 'tri' et 'sens' l'ont ete sur /pilotage/pipeline en L5. Le trou de chemin reste signale en x-ecarts-constates ECART-L6-01."
+          },
+          {
+            "name": "tri",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "date_debut",
+                "libelle",
+                "objectif_ca",
+                "statut",
+                "created_at"
+              ],
+              "default": "date_debut"
+            },
+            "description": "ENUMERATION FERMEE DE COLONNES REELLES. Toute grandeur derivee en est volontairement absente (ADR-L6-03) et serait refusee en 422 DE FORME. Le refus est EXPLICITE plutot que silencieux, pour que le client sache que la fonction n'existe pas au lieu de croire qu'elle marche."
+          },
+          {
+            "name": "sens",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "default": "desc"
+            },
+            "description": "Sens du tri."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page de jeux d'hypotheses. Une filiale sans aucun jeu est un 200 avec data = [] et meta.total = 0, jamais un 404 : l'absence de donnee n'est pas l'absence de ressource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageJeuHypotheses"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Err403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Err422"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Hypotheses"
+        ],
+        "operationId": "creerJeuHypotheses",
+        "summary": "Cree un jeu d'hypotheses complet, en statut 'brouillon' (EF-P6.1, EF-P6.2, EF-P6.3, EF-P6.4)",
+        "description": "docs/api.md lignes 132-136.\n\nLE JEU EST UN AGREGAT, ECRIT D'UN SEUL BLOC (ADR-L6-04). Pilotage\\\\Services\\\\AgregatJeuHypotheses::ecrire() est le SEUL point d'ecriture de l'en-tete et des trois tables filles, et il ecrit DANS UNE TRANSACTION. Les TROIS SOMMES A 100 % sont verifiees A CETTE ECRITURE, en DIX-MILLIEMES ENTIERS (somme des part_e4 = 10000 exactement) et JAMAIS par une egalite de flottants — pas seulement a l'activation. C'est la reponse directe a la plainte BUG-L5-01, ou l'utilisateur ne decouvrait son erreur qu'a l'activation, apres avoir saisi douze poids mensuels.\n\nLE JEU NAIT TOUJOURS EN 'brouillon'. Le champ 'statut' N'EST PAS ACCEPTE dans le corps : seul Pilotage\\\\Services\\\\CycleVieJeuHypotheses le modifie, par les deux routes de transition. 'valide_par', 'valide_at', 'filiale_id', 'created_by' et 'updated_by' ne sont pas acceptes non plus — ils sont derives du contexte et de l'appelant. 'revision_de_id' n'est pas accepte : voir ECART-L6-02.\n\nAUCUN CONTROLE DE CHEVAUCHEMENT DE PERIODE ICI, ET C'EST UNE CORRECTION DE docs/api.md. La ligne 133 annonce « 422 si Somme parts <> 100 % ou chevauchement de periode (RG-P14) ». La seconde moitie est FAUSSE a la creation et le code 'periode_chevauchante' N'EST PAS PUBLIE sur cette operation. Deux raisons mesurables, toutes deux dans ARCHI-L6 : (a) la contrainte d'exclusion ex_jeu_hypotheses_periode_active porte WHERE (statut = 'actif') — un jeu neuf est 'brouillon', elle ne le regarde pas ; (b) EF-P6.9 autorise TROIS scenarios en brouillon sur la MEME periode et EF-P6.6 impose qu'une revision reparte en brouillon sur la periode du jeu revise. Un controle a la creation interdirait les deux. Le chevauchement est donc refuse A L'ACTIVATION, et la seulement : POST /pilotage/hypotheses/{id}/valider. Voir ARB-L6-03.\n\nLA REPONSE REND L'AGREGAT COMPLET, TOUJOURS (ADR-L6-04 consequence 2) : le client repart de ce que LE SERVEUR a compris, jamais de ce qu'il croit avoir envoye. C'est l'attenuation imposee au fait qu'un client qui omet une ligne la supprime.\n\nBUDGET DE REQUETES : au plus 12 (ARCHI-L6 seuils_qualite.requetes_max_ecran_liste), dont EXACTEMENT 1 lecture de core.perimetre_supervision, quel que soit le nombre de lignes, de mois et de commerciaux du corps. Les validations d'existence sont GROUPEES, jamais une requete par ligne.",
+        "security": [
+          {
+            "bearerAuth": [
+              "responsable_commercial"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EcritureJeuHypotheses"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Jeu cree en statut 'brouillon', rendu COMPLET : en-tete, lignes[], mensuel[] et commerciaux[] sont TOUJOURS presents dans cette reponse, meme si commerciaux[] est vide.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JeuHypotheses"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "Authentifie, module pilotage actif, mais l'appelant n'a pas le droit de CREER un jeu. UN SEUL ROLE LE PEUT : responsable_commercial, sur sa filiale. LE DIRECTEUR GENERAL DE FILIALE RECOIT 403 ICI, et ce n'est pas un oubli : la matrice du CDC Pilocom § 9 lui donne « L V » sur « Hypotheses et objectifs », jamais C ni M — IL VALIDE, IL NE REDIGE PAS (ADR-L6-09). Un dirigeant_groupe recoit 403 : RG-P01 et RG-06 le tiennent en lecture seule. Un commercial recoit 403. Un admin_groupe recoit 403. Ce chemin ne porte PAS de {id} : la Policy est donc bien atteinte et rend 403, contrairement aux trois chemins a {id} de ce contrat. L'autorisation est rendue par Modules\\\\Pilotage\\\\Policies\\\\JeuHypothesesPolicy::create(), appelee en forme CLASSE.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "422": {
+            "description": "DEUX FAMILLES, JAMAIS MELANGEES.\n\n(A) 422 DE FORME, SANS champ 'code', rendu par Modules\\\\Pilotage\\\\Http\\\\Requests\\\\CreerJeuHypothesesRequest : champ obligatoire manquant (libelle, objectif_ca, date_debut, date_fin, les trois taux, lignes) ; lignes vide ; date_fin anterieure a date_debut ; taux hors du motif a quatre decimales ou hors ]0,1[ ; montant a virgule ; scenario ou statut hors enumeration ; champ prohibe present (statut, valide_par, valide_at, filiale_id, revision_de_id, created_by, updated_by, ou un identifiant de ligne fille) ; ligne_offre_id inconnu ou d'une autre filiale ; utilisateur_id inconnu ; mois qui n'est pas un premier de mois.\n\n(B) 422 METIER, AVEC champ 'code', jete par Pilotage\\\\Services\\\\AgregatJeuHypotheses::ecrire(). SEPT codes, tous produits par cette seule methode, et AUCUN AUTRE n'est publie sur cette operation : 'somme_parts_lignes_invalide' (somme des part_e4 des lignes <> 10000 ; l'ECART EST NOMME DANS LE MESSAGE) ; 'somme_poids_mensuels_invalide' (somme des poids_e4 <> 10000) ; 'somme_parts_commerciaux_invalide' (commerciaux[] NON VIDE et somme des part_e4 <> 10000 — un tableau VIDE est VALIDE, EF-P6.4 etant de priorite Should) ; 'mois_manquants' (DEUX causes : un mois calendaire de [date_debut, date_fin] sans ligne, OU une ligne hors de cet intervalle — la repartition doit couvrir EXACTEMENT la periode, sans trou ni debordement) ; 'periode_trop_longue' (date_fin >= date_debut + 24 mois ; volontairement NON porte par une regle de FormRequest, sans quoi le code publie ne serait jamais atteint — voir ARB-L6-04) ; 'ligne_offre_inactive' (pilotage.ligne_offre.actif = false ; code DEJA publie en L5 et REUTILISE TEL QUEL, jamais duplique sous un autre nom) ; 'commercial_hors_filiale' (TROIS causes comptees, pas estimees : utilisateur d'une autre filiale, utilisateur a filiale_id null — compte groupe —, ou utilisateur ne portant ni le role 'commercial' ni 'responsable_commercial').",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pilotage/hypotheses/{id}/soumettre": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/IdJeuChemin"
+        },
+        {
+          "$ref": "#/components/parameters/FilialeContextePilotage"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Hypotheses"
+        ],
+        "operationId": "soumettreJeuHypotheses",
+        "summary": "Soumet un jeu 'brouillon' a la validation du directeur general (EF-P6.5)",
+        "description": "docs/api.md ligne 134. TRANSITION brouillon -> en_validation, rendue par Pilotage\\\\Services\\\\CycleVieJeuHypotheses::soumettre(), GARDIEN DES QUATRE TRANSITIONS ET LE SEUL. Sa carte de transitions est LUE par tout appelant qui veut savoir si une transition est permise, JAMAIS RECOPIEE : c'est la lecon directe de BUG-L4-11, ou un second chemin avait recopie une regle de transition et l'avait perdue en route.\n\nLE CORPS EST VIDE. Aucun champ n'est accepte ; tout corps non vide est un 422 DE FORME.\n\nCONSEQUENCE IMMEDIATE ET IRREVERSIBLE, A ANNONCER AU CLIENT AVANT L'APPEL : des que le statut quitte 'brouillon', L'AGREGAT EST GELE. Le trigger trg_jeu_hypotheses_gel refuse toute modification de libelle, date_debut, date_fin, objectif_ca, taux_closing, taux_piste_offre, rdv_moyens_par_offre, scenario et revision_de_id ; les triggers trg_hypothese_ligne_gel, trg_repartition_mensuelle_gel et trg_repartition_commercial_gel refusent tout INSERT, UPDATE et DELETE sur les trois tables filles (ADR-L6-05, familles 1 et 2). Le gel est PAR COLONNE, pas par ligne : statut, valide_par, valide_at, updated_by et updated_at restent modifiables, ce qui est exactement ce dont les deux routes de transition ont besoin. Le seul retour en arriere est le REFUS du directeur general.\n\nAUCUNE NOTIFICATION N'EST EMISE VERS LE DIRECTEUR GENERAL (ADR-L6-06). Il faut qu'il ouvre la liste filtree sur statut = 'en_validation'.",
+        "security": [
+          {
+            "bearerAuth": [
+              "responsable_commercial"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Jeu passe en statut 'en_validation'. L'en-tete est rendu ; lignes[], mensuel[] et commerciaux[] sont ABSENTS de cette reponse — ils n'ont pas change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JeuHypotheses"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "Le jeu EXISTE dans le perimetre commercial de l'appelant, mais son role ne lui permet pas de soumettre. UN SEUL ROLE LE PEUT : responsable_commercial, sur sa filiale (ADR-L6-09, methode soumettre, aucune autre branche). Recoivent donc 403 : un commercial MEME PORTEUR d'une part dans repartition_commercial ; un commercial SANS part ; un dg_filiale de la meme filiale ; un dirigeant_groupe supervisant cette filiale (RG-P01, RG-06 : lecture seule). ATTENTION — UN COMPTE admin_groupe NE RECOIT PAS 403 MAIS 404 : son perimetre commercial est vide, le jeu n'est pas trouve, la Policy n'est jamais atteinte. Voir l'invariant 2 de l'entete.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "409": {
+            "description": "UN SEUL CODE, 'transition_interdite', jete par Pilotage\\\\Services\\\\CycleVieJeuHypotheses::soumettre(). CAUSE UNIQUE, COMPTEE ET NON ESTIMEE : le statut courant n'est pas 'brouillon' — il vaut 'en_validation', 'actif' ou 'archive'. Le message nomme le statut courant et les transitions permises depuis lui. NE SONT PAS PUBLIES SUR CETTE OPERATION, ET LA RAISON EST ECRITE : 'jeu_fige' (famille 1 de triggers) n'y est pas atteignable, cette route ne modifiant que des colonnes de transition, que le trigger autorise ; 'cascade_figee' et 'periode_archivee' non plus, aucune ecriture de cascade_calculee ni de suivi_periode ne passant par ce chemin. Publier un code qu'aucune methode ne jette ferait ecrire au client une branche morte.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "422 DE FORME, SANS code, rendu par Modules\\\\Pilotage\\\\Http\\\\Requests\\\\SoumettreJeuHypothesesRequest : un corps non vide, ou un {id} non entier. AUCUN 422 METIER n'est publie sur cette operation : les trois sommes et les quatre controles de completude ont deja ete verifies A L'ECRITURE de l'agregat (ADR-L6-04), et le gel garantit qu'ils sont encore vrais.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pilotage/hypotheses/{id}/valider": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/IdJeuChemin"
+        },
+        {
+          "$ref": "#/components/parameters/FilialeContextePilotage"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Hypotheses"
+        ],
+        "operationId": "validerJeuHypotheses",
+        "summary": "Decision du directeur general sur un jeu 'en_validation' : approbation (activation) ou refus (EF-P6.5, RG-P14)",
+        "description": "docs/api.md ligne 135 : « POST /pilotage/hypotheses/{id}/valider — DG uniquement ».\n\nUNE SEULE ROUTE, DEUX TRANSITIONS, sur le patron deja livre par POST /suivi/devis/{id}/validation en L4. Le corps est { decision: 'approuve' | 'rejete' } et RIEN D'AUTRE (ADR-L6-04).\n\ndecision = 'approuve' -> en_validation devient 'actif'. TROIS GESTES DANS UNE SEULE TRANSACTION, DANS CET ORDRE IMPOSE (ADR-L6-02, ADR-L6-05) : (1) le jeu actif SORTANT de la filiale, s'il existe et si sa periode chevauche celle du nouveau, est ARCHIVE — AVANT, parce que la contrainte d'exclusion n'est PAS DIFFEREE par defaut et refuserait les deux jeux actifs le temps d'une instruction ; (2) la cascade est recalculee une DERNIERE FOIS et reecrite par Pilotage\\\\Services\\\\EnregistrementCascade, AVANT que le statut ne change — apres, le trigger trg_cascade_calculee_gel la refuserait ; (3) statut, valide_par et valide_at sont poses. Apres le commit, un job Modules\\\\Pilotage\\\\Jobs\\\\CalculerSuiviPeriode est mis en file pour ce jeu (ADR-L6-07) : ORDRE transaction -> commit -> mise en file, jamais l'inverse. Une mise en file n'est PAS une emission d'evenement : pilotage n'emet aucun evenement (docs/architecture.md ligne 55).\n\ndecision = 'rejete' -> en_validation revient a 'brouillon'. C'EST UN SUCCES FONCTIONNEL EN 200, PAS UNE ERREUR : aucun code d'erreur n'est publie pour un refus, et aucun ne doit etre cree. C'est le SEUL retour en arriere du cycle de vie ; sans lui, un jeu soumis puis refuse serait un cul-de-sac — ni modifiable, ni activable. Le degel qui en resulte rend a nouveau les trois tables filles ecrivables.\n\nLE MOTIF DU REFUS N'EST PAS CONSERVE, ET LE CORPS N'EN PORTE PAS. Aucune colonne du dictionnaire ne saurait le recevoir et ce contrat n'en invente pas (ADR-L6-04 consequence 3). Le responsable saura que c'est refuse, pas pourquoi. QUI a refuse et QUAND existe, dans core.journal_audit, que docs/securite-droits.md ligne 136 impose deja sur jeu_hypotheses. Porte a la MOA : AMB-L6-02.\n\nUN JEU ACTIF NE REDEVIENT JAMAIS 'brouillon' (EF-P6.6) : une modification apres activation est une REVISION, c'est-a-dire un NOUVEAU jeu portant revision_de_id. Aucune route de ce contrat ne la cree — voir ECART-L6-02.",
+        "security": [
+          {
+            "bearerAuth": [
+              "dg_filiale"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionValidationJeu"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decision enregistree. Le statut rendu vaut 'actif' si decision = 'approuve', 'brouillon' si decision = 'rejete'. valide_par et valide_at sont renseignes dans LES DEUX CAS — le CHECK ((valide_par IS NULL) = (valide_at IS NULL)) les lie, et un refus est une decision datee comme une autre. L'en-tete seul est rendu.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JeuHypotheses"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "Le jeu EXISTE dans le perimetre commercial de l'appelant, mais son role ne lui permet pas de valider. UN SEUL ROLE LE PEUT : dg_filiale, sur sa filiale — RG-P14, « son activation suppose la validation du directeur general » (ADR-L6-09, methode valider : aucune branche 'commercial', aucune branche 'responsable_commercial', aucune branche 'dirigeant_groupe'). Recoivent donc 403 : le responsable_commercial AUTEUR du jeu, un commercial avec ou sans part, un dirigeant_groupe supervisant la filiale. ATTENTION — UN COMPTE admin_groupe RECOIT 404, PAS 403 : perimetre commercial vide, jeu non trouve, Policy jamais atteinte.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "409": {
+            "description": "UN SEUL CODE, 'transition_interdite', jete par Pilotage\\\\Services\\\\CycleVieJeuHypotheses::valider(). CAUSE UNIQUE : le statut courant n'est pas 'en_validation' — il vaut 'brouillon', 'actif' ou 'archive'. Le message nomme le statut courant. LE CHEVAUCHEMENT DE PERIODE N'EST PAS UN 409 MAIS UN 422 : voir la reponse 422 de cette operation et ARB-L6-03. 'cascade_figee' n'est PAS publie ici : la cascade est reecrite AVANT le changement de statut, dans la meme transaction, donc le trigger de la famille 3 ne la voit jamais sur un jeu deja 'actif'.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "DEUX FAMILLES.\n\n(A) 422 DE FORME, SANS code, rendu par Modules\\\\Pilotage\\\\Http\\\\Requests\\\\ValiderJeuHypothesesRequest : 'decision' absente, hors de l'enumeration { approuve, rejete }, ou tout autre champ present — en particulier un 'commentaire' ou un 'motif', explicitement PROHIBES.\n\n(B) 422 METIER, AVEC code, UN SEUL : 'periode_chevauchante' (RG-P14), et il n'est atteignable QUE sur decision = 'approuve'. DEUX PRODUCTEURS, COMPTES ET NOMMES, qui rendent le MEME code et le MEME statut HTTP : (1) le controle anticipe de Pilotage\\\\Services\\\\CycleVieJeuHypotheses::valider(), qui cherche un autre jeu 'actif' de la filiale dont [date_debut, date_fin] chevauche celui-ci et dont l'archivage prealable ne suffit pas a liberer la periode, et qui NOMME LES DATES DU JEU EN CONFLIT DANS LE MESSAGE ; (2) l'INTERCEPTION du SQLSTATE 23P01 leve par la contrainte d'exclusion ex_jeu_hypotheses_periode_active, qui est le filet et ne doit JAMAIS remonter en 500. LE NOM DE LA CONTRAINTE EST PRESCRIT PAR ARCHI-L6 modele_donnees, PAS LU DANS UNE MIGRATION APPLIQUEE — elle n'existe pas encore : dev-backend doit confronter ce nom a la migration qu'il ecrit AVANT de filtrer dessus. Un nom errone dans le filtre rendrait un 500 la ou ce contrat publie un 422 (defaut deja mesure en L4 sur uq_article_filiale_reference). CE QUI N'EST PAS UN CHEVAUCHEMENT, et qui doit donc PASSER : deux jeux 'brouillon' sur la meme periode (EF-P6.9, trois scenarios) ; la meme periode sur DEUX filiales differentes ; deux periodes ADJACENTES non chevauchantes sur la meme filiale — le semestre en cours et le suivant, prepare a l'avance, sont LEGITIMES, et c'est exactement ce qu'un index unique partiel « un seul actif par filiale » casserait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pilotage/hypotheses/{id}/observe": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/IdJeuChemin"
+        },
+        {
+          "$ref": "#/components/parameters/FilialeContextePilotage"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Hypotheses"
+        ],
+        "operationId": "consulterValeursObservees",
+        "summary": "Les quatre valeurs observees face aux hypotheses saisies, et le franchissement du seuil d'ecart (EF-P6.8, RG-P19)",
+        "description": "docs/api.md ligne 136 : « GET /pilotage/hypotheses/{id}/observe — valeurs observees face aux hypotheses (RG-P19) ».\n\nLES DEUX VALEURS COEXISTENT, IL N'Y A JAMAIS DE SUBSTITUTION. RG-P19 l'exige mot pour mot : une valeur observee, meme tres ecartee, NE MODIFIE JAMAIS l'hypothese saisie. Pilotage\\\\Services\\\\ValeursObservees ne fait aucune ecriture ; il n'existe d'ailleurs AUCUNE colonne ticket_moyen_observe nulle part, et les stocker cote a cote inviterait precisement la substitution que la regle interdit (ADR-L6-03).\n\nTOUT EST DERIVE A LA LECTURE, RIEN N'EST STOCKE. Les quatre valeurs sont calculees a partir des instantanes mensuels deja ecrits dans pilotage.suivi_periode pour ce jeu — donc a partir des SEPT grandeurs realisees, dont les sources sont FERMEES par ADR-L6-03 et n'incluent AUCUNE table du module suivi.\n\nNULL DIT « JE NE SAIS PAS », JAMAIS « ZERO » — ET C'EST LE POINT LE PLUS FACILE A CASSER DE CETTE ROUTE. Un taux de closing observe sur ZERO offre emise vaut null, JAMAIS '0.0000' : un taux nul signifierait « on a emis des offres et rien signe », information OPPOSEE a « on n'a rien emis ». Les deux situations doivent produire des REPONSES DIFFERENTES, et c'est la seule preuve que la confusion n'a pas eu lieu (test de rejet du lot s'il manque). Chaque valeur porte donc 'source' : 'calculee' ou 'indisponible', plus un motif nomme.\n\nLE SEUIL EST PARAMETRABLE PAR FILIALE. Il vient de core.parametre_filiale, cle 'seuil_ecart_hypothese_pct', valeur par defaut '10' — LUE PAR pilotage A TRAVERS Core\\\\Contracts\\\\ResolveurParametreFiliale ET JAMAIS EN DIRECT (ADR-L6-08, seuil lecteurs_de_parametre_filiale_dans_pilotage = 0). PIEGE DE CONVERSION NOMME : la valeur textuelle '10' signifie DIX POUR CENT, soit le ratio 0,1000, soit 1000 dix-milliemes ; la conversion est pct_e4 = valeur x 100, JAMAIS valeur x 10000. Une seule methode de conversion dans tout le module, testee sur '10', '0.5' et '100'.\n\nAUCUNE ALERTE N'EST EMISE (ADR-L6-06, invariant 5). Le champ 'alerte' dit qu'un seuil est franchi ; il ne dit pas qu'un message est parti, parce qu'aucun ne part. Il n'existe aucun code 'observe_indisponible' : une valeur indisponible n'est pas une erreur, c'est un etat normal rendu par null.\n\nNON PAGINEE : quatre valeurs, borne par construction.",
+        "security": [
+          {
+            "bearerAuth": [
+              "commercial",
+              "responsable_commercial",
+              "dg_filiale",
+              "dirigeant_groupe"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Les quatre valeurs observees. Un jeu dont AUCUN mois n'a encore d'instantane rend mois_observes = 0 et les quatre valeurs a source = 'indisponible' avec observe = null — un 200, jamais un 404 : le jeu existe, c'est l'observation qui manque.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValeursObservees"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "Le jeu EXISTE dans le perimetre commercial de l'appelant, mais JeuHypothesesPolicy::view() refuse. CAUSE PRINCIPALE : un commercial SANS ligne a son nom dans pilotage.repartition_commercial, y compris quand la repartition est vide pour tout le monde. ATTENTION — UN COMPTE admin_groupe RECOIT 404, PAS 403 : perimetre commercial vide, jeu non trouve sous Global Scope, Policy jamais atteinte.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "422": {
+            "description": "422 DE FORME, SANS code : {id} non entier — et encore, la contrainte ->whereNumber('id') de la route en fait plutot un 404. AUCUN 422 METIER et AUCUN 409 ne sont publies sur cette operation : elle ne fait qu'une lecture et n'a aucun etat a refuser.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pilotage/suivi-periode": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/FilialeContextePilotage"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Suivi de periode"
+        ],
+        "operationId": "consulterSuiviPeriode",
+        "summary": "Suivi de periode : realise, requis, rythme et statut mensuel, avec detection des degradations et des franchissements de seuil (EF-P7.3 a EF-P7.7, RG-P15, RG-P16, RG-P17)",
+        "description": "docs/api.md ligne 143 : « GET /pilotage/suivi-periode ?jeu_id — realise, requis, rythme, statut mensuel ».\n\nCETTE ROUTE EST LE LIVRABLE D'EF-P7.7 EN L6, ET ELLE EST LE SEUL. ADR-L6-06 a tranche : core.notification n'est PAS migree et pilotage n'emet AUCUNE notification — ni e-mail, ni ligne en base, ni canal quelconque ; les notifications relevent du lot L7 (docs/lots.md ligne 15). EF-P7.7, exigence MUST, est donc servi dans sa DETECTION et non dans son EMISSION. ECRIT SANS L'ADOUCIR, POUR QU'AUCUN CLIENT N'ATTENDE UN CANAL QUI N'EXISTE PAS : a la fin de L6, PERSONNE N'EST PREVENU. Un responsable commercial ou un directeur general qui n'ouvre pas cet ecran ne saura pas que sa periode est passee en Vigilance ou A risque. Le champ 'degradation' et le champ 'alerte_ecart' sont des ETATS A LIRE, pas la trace d'un message envoye. Il n'existe aucun champ 'alerte_envoyee' ni 'notifie_at', aucun code 'alerte_non_envoyee', et aucune route de notification dans ce contrat.\n\nCE QUI EST LU. pilotage.suivi_periode est un SNAPSHOT : une ligne par mois et par jeu, ecrite en UPSERT sur la cle naturelle (jeu_id, mois) par la tache planifiee quotidienne pilotage:calculer-suivi-periode (ADR-L6-07). Elle porte les SEPT grandeurs realisees, le statut de RG-P17 et calcule_at. SES SOURCES SONT FERMEES (ADR-L6-03) et n'incluent AUCUNE table du module suivi : core.devis, core.activite, core.type_activite, core.historique_statut_piste, core.piste et pilotage.entree_pipeline, rien d'autre. C'est ce qui rend Pilocom vendable seul apres L6, et c'est verifie par commande ET par un test fonctionnel qui deroule le parcours complet avec le schema suivi ABSENT.\n\nCE QUI EST DERIVE A LA LECTURE, ET N'A AUCUNE COLONNE (ADR-L6-03) : le requis mensuel, le rythme de RG-P16, la degradation d'EF-P7.7, l'alerte d'ecart, le drapeau d'instantane tardif. Consequence imposee : NI TRI NI FILTRE SERVEUR sur l'une de ces grandeurs.\n\nTOUS LES MOIS DE LA PERIODE SONT RENDUS, MEME CEUX SANS INSTANTANE. Le tableau 'mois' couvre exactement [date_debut, date_fin] du jeu, un element par mois, dans l'ordre croissant — il est construit sur pilotage.repartition_mensuelle, qui couvre la periode sans trou ni debordement par construction. Un mois SANS ligne de suivi_periode — la tache n'a pas encore tourne, ou le mois est a venir — rend realise = null, statut = null, calcule_at = null. NULL DIT « JE NE SAIS PAS », JAMAIS « ZERO » : afficher un realise a zero sur un mois futur ferait croire a un echec la ou il n'y a qu'une absence de mesure.\n\nUN STOCK NE SE CUMULE PAS. Cinq des sept grandeurs sont des FLUX et se somment sur la periode : ca_signe, affaires, offres_emises, rdv_effectues, pistes_qualifiees. DEUX SONT DES STOCKS — pipeline_brut et pipeline_pondere — et leur cumul n'a AUCUN SENS : additionner le pipeline de douze mois compterait douze fois la meme affaire. Le cumul rendu prend donc, pour ces deux-la, la valeur du DERNIER mois disposant d'un instantane, et le champ pipeline_mois dit de quel mois elle vient. Ecrit ici parce que c'est l'erreur qu'une somme naive commettrait sans qu'aucun test ne la voie.\n\nLE RYTHME SE RECALCULE SUR LE RESTE A FAIRE (RG-P16, docs/calculs.md § 5). rythme(volume) = ceilDiv(requis_total - realise_a_date, moisRestants), moisRestants etant le nombre de mois entiers entre aujourd'hui et jeu.date_fin, MINIMUM 1. JAMAIS requis_total / duree_totale : le retard doit AUGMENTER l'effort restant. Le minimum a 1 n'est pas une precaution decorative — sans lui, la division explose le DERNIER JOUR de la periode, c'est-a-dire le jour ou l'ecran est le plus consulte. La date du jour passe par now(), controlable par Carbon::setTestNow : aucune lecture de date(), time() ni new DateTime dans le module (seuil sources_de_la_date_du_jour_hors_now = 0).\n\nLE STATUT SUIT LES TROIS BRANCHES DE RG-P17, DANS CET ORDRE (docs/calculs.md § 6) : pipeline_pondere >= caRestant -> 'securise' ; sinon pipeline_brut >= pipelineRequisRestant -> 'vigilance' ; sinon 'risque'. COMPARAISONS D'ENTIERS FCFA, EGALITE LARGE aux bornes, qui rend donc le statut LE PLUS FAVORABLE. Regle absolue du document : le brut se compare au brut, le pondere se compare a du chiffre d'affaires. C'est la faute exacte du prototype Excel (CDC Pilocom § 12.3), et un CHECK (pipeline_pondere <= pipeline_brut) la garde en base.\n\nNON PAGINEE, ET LA BORNE EST POSEE A L'ECRITURE : une periode compte au plus 24 mois par CHECK sur jeu_hypotheses, neuf dans l'exemple du CDC § 6.3, douze au plus courant. La paginer rendrait invisibles les totaux, qui sont ce que l'utilisateur vient chercher.\n\nBUDGET : au plus 12 requetes, dont EXACTEMENT 1 lecture de core.perimetre_supervision, et un nombre IDENTIQUE pour une periode de 3 mois et pour une periode de 24 mois. Les onze grandeurs derivees a la lecture ne doivent pas se traduire en onze requetes par mois.",
+        "security": [
+          {
+            "bearerAuth": [
+              "commercial",
+              "responsable_commercial",
+              "dg_filiale",
+              "dirigeant_groupe"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/JeuIdRequete"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Suivi de periode du jeu resolu, mois par mois.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiviPeriode"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "Le jeu EXISTE dans le perimetre commercial de l'appelant, mais JeuHypothesesPolicy::view(), appelee PAR DELEGATION, refuse la lecture. CAUSE PRINCIPALE : un commercial SANS ligne a son nom dans pilotage.repartition_commercial. Il n'existe PAS de SuiviPeriodePolicy et il ne doit pas en etre cree ; c'est un test de perimetre DEDIE ET BLOQUANT sur cette route, et non la presence d'un fichier, qui prouve que la protection existe (lecon de BUG-L1-16, defaut OUVERT au registre). ATTENTION — quand jeu_id est FOURNI et hors perimetre, le code observe est 404 ; quand jeu_id est ABSENT et que le perimetre commercial est vide, c'est 409 'aucun_jeu_actif'.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "409": {
+            "description": "UN SEUL CODE, 'aucun_jeu_actif', jete par Pilotage\\\\Services\\\\CycleVieJeuHypotheses::jeuActifCouvrant(). CAUSE UNIQUE : jeu_id absent et aucun jeu 'actif' de la filiale de contexte ne couvre la date du jour. NE SONT PAS PUBLIES ICI : 'periode_archivee' (famille 4 de triggers) n'est atteignable par AUCUNE route de ce contrat — pilotage.suivi_periode n'est ecrite que par la tache planifiee, jamais par une requete HTTP.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "422 DE FORME, SANS code : jeu_id non entier ou inferieur a 1. AUCUN 422 METIER n'est publie sur cette operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pilotage/cascade": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/FilialeContextePilotage"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Cascade"
+        ],
+        "operationId": "consulterCascade",
+        "summary": "Cascade d'un jeu : detail par ligne d'offre, total filiale, ecart d'arrondi et declinaison par commercial (EF-P7.1, EF-P7.2, EF-P7.8, RG-P18)",
+        "description": "docs/api.md ligne 141 : « GET /pilotage/cascade ?jeu_id — detail par ligne + total + ecart_arrondi ».\n\nCE QUI EST LU, ET CE QUI EST DERIVE (ADR-L6-03). Les lignes et le total viennent de pilotage.cascade_calculee, table de RESULTAT persistee et FIGEE avec son jeu des l'activation (ET-P04 : toute valeur affichee doit rester explicable A LA DATE DE CALCUL). L'ECART D'ARRONDI et la DECLINAISON PAR COMMERCIAL sont DERIVES A LA LECTURE et n'ont AUCUNE colonne : les stocker creerait une valeur a maintenir a chaque recalcul, et une repartition qui appartient au jeu s'y trouverait figee en double.\n\nL'ARITHMETIQUE EST ENTIERE, DE BOUT EN BOUT (ADR-L6-01). Les formules de docs/calculs.md § 4 s'ecrivent en entiers et JAMAIS en flottants : objectif_ligne = demiSup(objectif_ca x part) ; affaires = ceilDiv(objectif_ligne, ticket_moyen) ; offres = ceilDiv(affaires, taux_closing) ; pipeline_requis = offres x ticket_moyen ; rdv_requis = ceilDiv(offres x rdv_dixiemes, 10) ; pistes_requises = ceilDiv(offres, taux_piste_offre). DEUX ARRONDIS DISTINCTS ET NOMMES : DEMI SUPERIEUR, intdiv(2N + D, 2D), pour REPARTIR un montant selon une part — un objectif reparti n'est pas un volume, il ne se majore pas ; SUPERIEUR STRICT, ceilDiv(N, D) = intdiv(N + D - 1, D), pour TOUS les volumes (RG-P18). Confondre les deux, c'est soit sous-estimer l'effort, soit gonfler l'objectif. ceil() EST INTERDIT MEME LA OU LE CAHIER DES CHARGES DIT « arrondi au superieur » : (int) ceil($a / $b) est exactement la forme qui produit les 27 divergences mesurees sur 3 003 744 combinaisons.\n\nLE TOTAL EST LA SOMME DES LIGNES, JAMAIS UNE CASCADE DIRECTE SUR L'OBJECTIF (docs/calculs.md ligne 94). Sur le jeu de reference du CDC, la cascade directe rendrait 20 affaires la ou la somme des lignes en donne 21 : c'est le piege exact du document, et il est fige en test bloquant.\n\nVALEURS DE REFERENCE, INTOUCHABLES (docs/tests.md § 1, seuil lignes_de_reference_cascade_reproduites = 5). Objectif 400 000 000, closing '0.2500', rdv '3.0', piste vers offre '0.5000', lignes Etudes 35 %/25 M, Conseil 10 %/15 M, Formation 20 %/10 M, Facilitation 35 %/40 M : affaires 6/3/8/4 = 21 ; offres 24/12/32/16 = 84 ; pipeline 600/180/320/640 M = 1 740 000 000 ; rendez-vous 72/36/96/48 = 252 ; pistes 48/24/64/32 = 168 ; ecart d'arrondi 435 000 000 contre 400 000 000, soit '0.0875'. Comparaison d'ENTIERS STRICTS et de CHAINES, sans tolerance. Si le code diverge, C'EST LE CODE QUI A TORT.\n\nAUTORISATION PAR DELEGATION (ADR-L6-09). Il n'existe PAS de CascadeCalculeePolicy et il ne doit pas en etre cree. Le controleur resout le jeu AVANT toute lecture, puis appelle authorize('view', $jeu). Un commercial obtient donc la cascade des jeux ou il a une part dans repartition_commercial, et RIEN D'AUTRE. Le garde-fou contre l'oubli d'autorisation n'est pas une recommandation : c'est un test de perimetre DEDIE ET BLOQUANT sur cette route.\n\nNON PAGINEE, ET LA BORNE EST POSEE A L'ECRITURE (ARCHI-L6 standards.pagination). Une cascade compte autant de lignes que la filiale a de lignes d'offre, plus un total — quatre a dix, mesure sur le jeu de reference. La paginer rendrait le TOTAL invisible a l'utilisateur qui le lit, alors que c'est le seul chiffre qu'il vient chercher.\n\nBUDGET : au plus 12 requetes, dont EXACTEMENT 1 lecture de core.perimetre_supervision, et un nombre IDENTIQUE pour une periode de 3 mois et pour une periode de 24 mois (seuil requetes_max_lecture_suivi_periode). C'est cette EGALITE qui prouve l'absence de N+1, pas le plafond.",
+        "security": [
+          {
+            "bearerAuth": [
+              "commercial",
+              "responsable_commercial",
+              "dg_filiale",
+              "dirigeant_groupe"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/JeuIdRequete"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cascade du jeu resolu. La cascade existe pour TOUT jeu, quel que soit son statut : elle est calculee des la premiere ecriture de l'agregat et recalculee une derniere fois dans la transaction d'activation (ARB-L6-06). Un jeu 'brouillon' a donc une cascade lisible, ce qui permet au directeur general d'instruire sa decision avant de valider.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cascade"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "Le jeu EXISTE dans le perimetre commercial de l'appelant, mais la Policy refuse la lecture. CAUSE PRINCIPALE, COMPTEE ET NON ESTIMEE : un commercial SANS ligne a son nom dans pilotage.repartition_commercial — y compris quand la repartition est vide pour tout le monde (EF-P6.4 est Should). Rendu par JeuHypothesesPolicy::view() appelee par delegation. ATTENTION — ce chemin ne porte PAS de {id}, mais il resout un jeu : quand jeu_id est FOURNI et hors du perimetre commercial, la resolution echoue sous Global Scope et le code observe est 404, pas 403 ; quand jeu_id est ABSENT et que le perimetre commercial est vide (admin_groupe), la resolution ne trouve aucun jeu actif et le code observe est 409 'aucun_jeu_actif', pas 403.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "409": {
+            "description": "UN SEUL CODE, 'aucun_jeu_actif', jete par Pilotage\\\\Services\\\\CycleVieJeuHypotheses::jeuActifCouvrant(). CAUSE UNIQUE : jeu_id est ABSENT et aucun jeu de statut 'actif' de la filiale de contexte ne couvre la date du jour, bornes incluses. ON NE SUPPOSE PAS UN OBJECTIF — rendre une liste vide ou choisir un jeu au hasard ferait afficher une prevision qui n'engage personne. Meme geste que 'aucun_bareme_actif' en L5. Ce code est atteignable pour tout appelant dont le perimetre commercial est vide, admin_groupe compris.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "422 DE FORME, SANS code : jeu_id non entier ou inferieur a 1. AUCUN 422 METIER n'est publie sur cette operation — elle ne fait qu'une lecture.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pilotage/cascade/simuler": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/FilialeContextePilotage"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Cascade"
+        ],
+        "operationId": "simulerCascade",
+        "summary": "Simule une cascade sur un jeu d'hypotheses modifie, sans rien persister (EF-P7.9)",
+        "description": "docs/api.md ligne 142 : « POST /pilotage/cascade/simuler — corps = jeu modifie, ne persiste rien (EF-P7.9) ».\n\nAUCUNE ECRITURE, ET CE N'EST PAS UNE PROMESSE MAIS UNE PROPRIETE DE CONCEPTION. Le controleur appelle Pilotage\\\\Services\\\\CalculCascade, qui est une FONCTION PURE au sens strict : elle recoit ses entrees EN MEMOIRE, ne lit aucune table et n'ecrit rien. Le SEUL ecrivain de pilotage.cascade_calculee est Pilotage\\\\Services\\\\EnregistrementCascade (seuil ecrivains_de_cascade_calculee = 1), et il n'est PAS appele ici. C'est ce qui rend cette route gratuite en risque de persistance accidentelle — il n'y a pas de chemin d'ecriture a desactiver, il n'y en a simplement aucun.\n\nLA MEME METHODE SERT LA SIMULATION ET LE CALCUL PERSISTE. Une seconde implementation de RG-P18 divergerait au premier correctif, et la divergence se verrait sur une courbe, six mois plus tard. Les valeurs de reference de docs/tests.md § 1 doivent donc etre reproduites A L'IDENTIQUE par cette route et par GET /pilotage/cascade.\n\nLE CORPS NE PORTE QUE CE DONT LA CASCADE DEPEND. objectif_ca, les trois taux et les lignes : rien d'autre n'entre dans les six formules de docs/calculs.md § 4. libelle, date_debut, date_fin, scenario, mensuel et commerciaux SONT REFUSES en 422 DE FORME plutot qu'ACCEPTES ET IGNORES — accepter un champ sans effet laisserait croire que la simulation couvre la repartition mensuelle ou la declinaison par commercial, ce qu'elle ne fait pas. Un refus explicite vaut mieux qu'un silence.\n\nAUCUN jeu_id N'EST ACCEPTE : la simulation ne part d'aucun jeu existant et n'en modifie aucun. Un client qui veut simuler une variante lit d'abord le jeu (GET /pilotage/hypotheses?detail=complet), modifie ce qu'il veut, et envoie le tout.\n\nLA SOMME DES PARTS EST VERIFIEE ICI PAR LA FormRequest, DONC EN 422 DE FORME ET SANS CODE. Ce n'est pas une incoherence avec POST /pilotage/hypotheses : la ce refus vient de Pilotage\\\\Services\\\\AgregatJeuHypotheses::ecrire() et porte le code 'somme_parts_lignes_invalide' ; ici AUCUN service metier n'est traverse, aucun agregat n'existe, et publier un code que personne ne jette ferait ecrire au client une branche morte (ARB-L6-07).",
+        "security": [
+          {
+            "bearerAuth": [
+              "responsable_commercial"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EcritureSimulationCascade"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Resultat de la simulation. 200 et non 201 : RIEN N'EST CREE, et publier 201 sur une route qui ne persiste rien ferait chercher a un client un en-tete Location qui n'existera jamais.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulationCascade"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "L'appelant n'a pas le droit de simuler. LE MEME DROIT QUE CREER UN JEU : responsable_commercial seul, rendu par Modules\\\\Pilotage\\\\Policies\\\\JeuHypothesesPolicy::create() appelee en forme CLASSE. ADR-L6-09 fixe CINQ methodes et pas une de plus — view, create, update, soumettre, valider — et interdit d'en ajouter une sixieme ; la simulation est un geste de REDACTION d'hypotheses, elle se rattache donc a create (ARB-L6-08). Un dg_filiale recoit 403 : il valide, il ne redige pas. Ce chemin ne porte pas de {id} et ne resout aucun objet : la Policy est toujours atteinte, le code est donc bien 403 et jamais 404 pour une raison de perimetre.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "422": {
+            "description": "422 DE FORME UNIQUEMENT, SANS champ 'code', rendu par Modules\\\\Pilotage\\\\Http\\\\Requests\\\\SimulerCascadeRequest. AUCUN CODE METIER N'EST PUBLIE SUR CETTE OPERATION, ET LA RAISON EST ECRITE PLUS HAUT. Causes : champ obligatoire manquant ; lignes vide ; taux hors du motif a quatre decimales ou hors ]0,1[ ; rdv_moyens_par_offre hors du motif a une decimale ou nul ; objectif_ca nul, negatif ou a virgule ; ticket_moyen nul, negatif ou a virgule ; part hors ]0,1] ; somme des parts differente de 10000 dix-milliemes ; ligne_offre_id en double dans le tableau ; ligne_offre_id inconnu ou d'une autre filiale ; champ non prevu present — libelle, date_debut, date_fin, scenario, mensuel, commerciaux, jeu_id, statut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Jeton personnel Sanctum, en-tete Authorization: Bearer <jeton>. Expiration absolue de 480 minutes evaluee cote serveur a chaque requete (ADR-L1-08). Les listes de roles portees par 'security' sont INDICATIVES et documentent l'intention : l'autorisation reelle est rendue par Modules\\\\Pilotage\\\\Policies\\\\JeuHypothesesPolicy — UNE SEULE Policy pour tout L6 (ADR-L6-09, seuil policies_de_L6 = 1) —, jamais par le client, jamais par un filtrage d'interface (CLAUDE.md regle 3). IL N'EXISTE NI CascadeCalculeePolicy NI SuiviPeriodePolicy, et il ne doit pas en etre cree : elles ne seraient atteintes par aucune route et reproduiraient BUG-L1-16, defaut OUVERT au registre. La cascade et le suivi de periode sont autorises PAR DELEGATION — leurs controleurs resolvent le jeu AVANT toute lecture, puis appellent authorize('view', $jeu). C'est un TEST DE PERIMETRE DEDIE ET BLOQUANT par route, et non la presence d'un fichier, qui prouve que cette protection existe. La branche 'admin_groupe' vaut false sur TOUTES les methodes de L6, lecture comprise : un objectif de chiffre d'affaires est une donnee commerciale, et la matrice du CDC Pilocom § 9 porte un TIRET pour admin_groupe sur « Hypotheses et objectifs », « Repartition par commercial » et « Cascade et ecarts »."
+      }
+    },
+    "parameters": {
+      "Page": {
+        "name": "page",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1
+        },
+        "description": "Numero de page."
+      },
+      "ParPage": {
+        "name": "par_page",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 25
+        },
+        "description": "Taille de page. Defaut 25. MAXIMUM 100 : une valeur superieure est RAMENEE a 100 cote serveur, JAMAIS rejetee (ARCHI-L6 standards.pagination, identique a L0, L1, L2, L3, L4 et L5). Le plafond n'est pas negocie par le client. Une valeur non entiere ou inferieure a 1 est en revanche un 422 DE FORME, sans code."
+      },
+      "IdJeuChemin": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "description": "Identifiant du JEU D'HYPOTHESES (pilotage.jeu_hypotheses), bigserial expose tel quel (ARCHI-L6 standards.identifiants : aucune fusion de bases prevue, exposition authentifiee). Le jeu est charge PAR ANTICIPATION avec sa repartition par commercial, pour que la Policy travaille en memoire SANS EMETTRE DE REQUETE (ARCHI-L6 standards.forme_imposee_des_policies_commerciales). CETTE RECHERCHE S'EXECUTE SOUS GLOBAL SCOPE, DONC AVANT LA POLICY : quand le scope exclut la ligne, le code observe est 404 et jamais 403. Une contrainte ->whereNumber('id') est posee sur la route ; un {id} non numerique est un 404, jamais un 500."
+      },
+      "JeuIdRequete": {
+        "name": "jeu_id",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "description": "docs/api.md lignes 141 et 143. FACULTATIF, ET SON ABSENCE A UN SENS PRECIS (ADR-L6-09, resolution imposee aux deux routes de lecture) : le serveur resout alors LE JEU 'actif' DE LA FILIALE DE CONTEXTE COUVRANT LA DATE DU JOUR. Cette resolution est DETERMINISTE precisement parce qu'ADR-L6-02 interdit deux jeux actifs chevauchants — sans cette contrainte, le serveur devrait choisir, et choisirait mal. S'il n'existe aucun jeu actif couvrant aujourd'hui : 409 code 'aucun_jeu_actif', JAMAIS une liste vide ni un jeu pris au hasard — on ne suppose pas un objectif, comme L5 ne supposait pas un bareme. Fourni et hors du perimetre commercial de l'appelant, ou inexistant : 404. Fourni, trouve, mais la Policy refuse : 403."
+      },
+      "FilialeContextePilotage": {
+        "name": "X-Filiale-Id",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "description": "RGL1-03, CA-16, CA-17 — meme en-tete qu'en L1, L2, L3, L4 et L5 (docs/api.md lignes 147-149). Pour commercial, responsable_commercial et dg_filiale : IGNORE sans erreur. Pour dirigeant_groupe et admin_groupe : retrecit le contexte a cette seule filiale, sans jamais elargir au-dela du perimetre ; hors perimetre ou filiale inexistante, 403 code RG-06, journalise avec l'IP. CE 403-LA SURVIT AUX CHEMINS A {id}, contrairement aux refus de Policy : il est rendu par le middleware de contexte, AVANT toute recherche de modele.\n\nPARTICULARITE /pilotage/* : le middleware module:pilotage s'execute AVANT contexte.filiale et doit determiner UNE filiale pour interroger core.module_filiale. Pour un role multi-filiale il n'y parvient que par cet en-tete ; en son absence il rend 404 (Modules\\\\Core\\\\Http\\\\Middleware\\\\ModuleActif, resoudreFilialeDuContexte). Un dirigeant_groupe qui appelle GET /pilotage/suivi-periode sans X-Filiale-Id recoit donc 404 et non une liste vide. Ecrit ici pour que le client envoie l'en-tete au lieu d'imputer le 404 aux donnees."
+      }
+    },
+    "responses": {
+      "Err401": {
+        "description": "Non authentifie, jeton expire, ou compte desactive.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErreurMetier"
+            }
+          }
+        }
+      },
+      "Err403": {
+        "description": "Authentifie, MODULE PILOTAGE ACTIF, ressource TROUVEE dans le perimetre commercial, mais l'appelant est hors droits ou hors perimetre. Un refus de perimetre porte le code RG-06 et est journalise avec l'IP. AUCUN 403 DE CE CONTRAT NE SIGNALE UN MODULE INACTIF : ce cas est un 404, sans exception. ET AUCUN 403 N'EST RENDU LA OU LE GLOBAL SCOPE A DEJA EXCLU LA LIGNE : sur un chemin a {id}, le code observe est alors 404.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErreurMetier"
+            }
+          }
+        }
+      },
+      "Err404": {
+        "description": "QUATRE CAUSES INDISTINGUABLES A DESSEIN, COMPTEES ET NON ESTIMEES : (1) ressource inexistante ; (2) ressource hors du perimetre commercial de l'appelant — ce qui inclut TOUT compte admin_groupe, dont le perimetre commercial est vide par construction ; (3) MODULE pilotage INACTIF pour la filiale du contexte (RGL1-02, CA-18) ; (4) role multi-filiale ayant omis X-Filiale-Id. Un 403 sur la cause 3 ferait de la reponse un ORACLE DE LICENCE : il revelerait a une filiale qui n'a pas achete Pilocom que le module existe et lui est refuse. Le corps ne nomme JAMAIS le module : message generique, code 'introuvable'.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErreurMetier"
+            }
+          }
+        }
+      },
+      "_absence_de_Err409": "IL N'EXISTE VOLONTAIREMENT AUCUNE REPONSE 409 REUTILISABLE DANS CE CONTRAT. Chaque 409 est decrit EN TOUTE LETTRE sur son operation, parce que la regle du code d'erreur d'ARCHI-L6 exige que chacun NOMME LE SERVICE ET LA METHODE qui le produisent et COMPTE ses causes — ce qu'une reponse partagee ne peut pas faire. Doctrine generale, rappelee ici : un 409 est un conflit d'ETAT, l'objet existe et l'appelant a le droit, mais son etat courant interdit l'operation maintenant ; le code vient de Modules\\\\Core\\\\Exceptions\\\\ConflitDonnees. Sur un 422 le client corrige et rejoue ; sur un 409 il propose un arbitrage a l'utilisateur.",
+      "Err422": {
+        "description": "Validation d'entree. Le champ 'code' n'est present QUE si le refus vient d'un SERVICE (Modules\\\\Core\\\\Exceptions\\\\DonneeInvalideMetier) ; il est ABSENT sur un refus de FORME rendu par une FormRequest. Le client DOIT traiter le cas ou 'code' est absent : c'est le cas le plus frequent.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErreurValidation"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Meta": {
+        "type": "object",
+        "description": "Bloc de pagination unique de toute l'API, identique a API-L1, L2, L3, L4 et L5. 'total' est compte APRES le Global Scope de filiale ET le scope de visibilite, JAMAIS sur la table entiere (CA-19bis, defaut mesure en L1 : total = 7 au lieu de 2). Un total non filtre est un canal de fuite inter-filiales aussi surement que les elements eux-memes.",
+        "required": [
+          "page",
+          "par_page",
+          "total",
+          "total_pages"
+        ],
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "par_page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Valeur EFFECTIVEMENT appliquee apres plafonnement a 100. Un client qui a demande 500 lit 100 ici : le plafonnement est visible, il n'est pas silencieux."
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total_pages": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ErreurValidation": {
+        "type": "object",
+        "required": [
+          "message",
+          "errors"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "examples": [
+              "Les donnees sont invalides."
+            ]
+          },
+          "errors": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "somme_parts_lignes_invalide",
+              "somme_poids_mensuels_invalide",
+              "somme_parts_commerciaux_invalide",
+              "mois_manquants",
+              "periode_trop_longue",
+              "ligne_offre_inactive",
+              "commercial_hors_filiale",
+              "periode_chevauchante"
+            ],
+            "description": "PRESENT uniquement quand le refus vient d'un SERVICE (DonneeInvalideMetier). LISTE FERMEE DES 422 METIER DE L6 (ARCHI-L6 conventions.gestion_erreurs, NON NEGOCIABLES par les developpeurs). SEPT sont jetes par Pilotage\\\\Services\\\\AgregatJeuHypotheses::ecrire() : somme_parts_lignes_invalide, somme_poids_mensuels_invalide, somme_parts_commerciaux_invalide, mois_manquants, periode_trop_longue, ligne_offre_inactive, commercial_hors_filiale. LE HUITIEME, periode_chevauchante, est jete par Pilotage\\\\Services\\\\CycleVieJeuHypotheses::valider() et par l'interception du SQLSTATE 23P01 de la contrainte ex_jeu_hypotheses_periode_active — et UNIQUEMENT sur POST /pilotage/hypotheses/{id}/valider avec decision = 'approuve'. ABSENT sur tout refus de FORME — champ manquant, valeur hors enum, champ prohibited, par_page non entier, taux hors motif. N'EXISTE PAS ET NE DOIT PAS ETRE CREE : 'module_inactif' (c'est un 404, invariant 1), 'observe_indisponible' (une valeur observee indisponible n'est PAS une erreur, c'est un etat normal rendu par null), 'alerte_non_envoyee' (L6 n'emet aucune alerte, ce n'est donc pas un cas d'erreur), et aucun code sur un refus du directeur general (c'est un SUCCES en 200).",
+            "examples": [
+              "somme_parts_lignes_invalide"
+            ]
+          }
+        }
+      },
+      "ErreurMetier": {
+        "type": "object",
+        "required": [
+          "message",
+          "code"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "examples": [
+              "Ce jeu d'hypotheses n'est pas en attente de validation (statut courant : brouillon)."
+            ]
+          },
+          "code": {
+            "type": "string",
+            "description": "Code metier ferme de L6, ou identifiant de regle du CDC, ou code transverse des lots precedents (RG-06 sur un refus de perimetre, 'introuvable' sur un 404). DEUX SEULS CODES 409 SONT PUBLIES PAR CE CONTRAT, et chacun nomme son producteur : 'transition_interdite' — Pilotage\\\\Services\\\\CycleVieJeuHypotheses::soumettre() et ::valider() ; 'aucun_jeu_actif' — Pilotage\\\\Services\\\\CycleVieJeuHypotheses::jeuActifCouvrant(). TROIS CODES 409 D'ARCHI-L6 NE SONT PUBLIES NULLE PART ICI, ET C'EST DELIBERE : 'jeu_fige', 'cascade_figee' et 'periode_archivee' n'ont AUCUN producteur atteignable par les huit operations publiees — aucune route ne modifie un agregat gele, aucune n'ecrit dans cascade_calculee sur un jeu deja actif, aucune n'ecrit dans suivi_periode. Ils restent des filets EN BASE (ADR-L6-05, familles 1 a 4), interceptes et traduits en 409 par dev-backend, mais un client n'a aucune branche a ecrire pour eux tant qu'aucune route d'ecriture d'agregat n'est publiee. Voir ECART-L6-01. Jamais un code technique, jamais un SQLSTATE nu, jamais un nom de classe.",
+            "examples": [
+              "transition_interdite"
+            ]
+          }
+        }
+      },
+      "UtilisateurResume": {
+        "type": "object",
+        "description": "Projection minimale d'un utilisateur, identique a API-L2, L3, L4 et L5. N'expose ni e-mail de connexion, ni role, ni perimetre : ce DTO sert a AFFICHER un nom, pas a deduire des droits.",
+        "required": [
+          "id",
+          "nom",
+          "prenom"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "nom": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "prenom": {
+            "type": "string",
+            "maxLength": 100
+          }
+        }
+      },
+      "LigneOffreResume": {
+        "type": "object",
+        "description": "Projection minimale d'une ligne d'offre (pilotage.ligne_offre), identique a API-L5. Axe d'analyse de tout Pilocom.",
+        "required": [
+          "id",
+          "libelle"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "libelle": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "actif": {
+            "type": "boolean",
+            "description": "Rendu pour que le client signale une ligne d'offre DESACTIVEE encore portee par un jeu existant. Une ligne desactivee apres coup (EF-P2.4) ne casse RIEN : le jeu existant reste lisible et sa cascade reste juste ; seule une NOUVELLE ecriture la refuse, en 422 code 'ligne_offre_inactive'."
+          }
+        }
+      },
+      "EcritureHypotheseLigne": {
+        "type": "object",
+        "description": "Une ligne du jeu d'hypotheses (pilotage.hypothese_ligne, docs/schema-donnees.md lignes 585-586). AUCUN identifiant de ligne n'est accepte ni rendu : l'agregat est remplace d'un bloc et les identifiants ne survivent pas a un enregistrement (ADR-L6-04 consequence 1). La cle fonctionnelle est ligne_offre_id, unique par jeu (uq_hypothese_ligne sur (jeu_id, ligne_offre_id)).",
+        "required": [
+          "ligne_offre_id",
+          "part",
+          "ticket_moyen"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ligne_offre_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "pilotage.ligne_offre de la MEME filiale que le jeu, et ACTIVE au moment de l'ecriture. Inconnue ou d'une autre filiale : 422 DE FORME (regle exists portee sur la filiale de contexte). Connue mais actif = false : 422 code 'ligne_offre_inactive'. Deux lignes pour la meme ligne_offre_id dans le meme corps : 422 DE FORME — sans ce refus, la somme des parts serait vraie et la cascade fausse, le pire des deux mondes, et le tableau afficherait deux lignes « Formation »."
+          },
+          "part": {
+            "type": "string",
+            "pattern": "^[01]\\.[0-9]{4}$",
+            "description": "CHAINE decimale a QUATRE decimales, jamais un nombre JSON (invariant 3). decimal(5,4) en base, CHECK (part > 0 AND part <= 1) : le zero est EXCLU — une ligne d'offre a part nulle n'a rien a faire dans le jeu, on l'en retire, on ne l'y laisse pas a zero. La borne haute est 1 INCLUS, pour une filiale mono-ligne : '1.0000' est valide. La SOMME des parts de toutes les lignes doit valoir EXACTEMENT 10000 dix-milliemes, verifiee en ENTIERS et jamais par une egalite de flottants ; sinon 422 code 'somme_parts_lignes_invalide', avec l'ecart nomme dans le message.",
+            "examples": [
+              "0.3500"
+            ]
+          },
+          "ticket_moyen": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "ENTIER FCFA sans centimes. bigint NOT NULL, CHECK (ticket_moyen > 0) : EF-P6.2 l'exige strictement positif, et c'est un DIVISEUR — affaires = ceilDiv(objectif_ligne, ticket_moyen). Le CHECK rend la division par zero impossible en base, pas seulement improbable en service. C'EST UNE HYPOTHESE SAISIE PAR LE RESPONSABLE, PAS UN PRIX DE CATALOGUE (CDC Pilocom § 6.1) : aucune valeur n'est prise dans un referentiel de prix, et aucun champ de ce contrat n'en designe un. Un nombre a virgule est un 422 DE FORME.",
+            "examples": [
+              25000000
+            ]
+          }
+        }
+      },
+      "EcritureRepartitionMensuelle": {
+        "type": "object",
+        "description": "Un mois de la repartition (pilotage.repartition_mensuelle, docs/schema-donnees.md lignes 588-589, EF-P6.3).",
+        "required": [
+          "mois",
+          "poids"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "mois": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[0-9]{4}-[0-9]{2}-01$",
+            "description": "UN MOIS EST LE PREMIER JOUR DU MOIS, type date, JAMAIS un couple (annee, mois) ni une chaine 'AAAA-MM' (ARCHI-L6 standards.format_date). CHECK (EXTRACT(DAY FROM mois) = 1) en base, verifie accepte par PostgreSQL 16 le 23/09/2026 (2026-03-01 accepte, 2026-03-15 refuse). Un jour different de 01 est un 422 DE FORME. La table doit porter EXACTEMENT un mois par mois calendaire de [date_debut, date_fin], sans trou ni debordement : a defaut, 422 code 'mois_manquants'.",
+            "examples": [
+              "2026-03-01"
+            ]
+          },
+          "poids": {
+            "type": "string",
+            "pattern": "^[01]\\.[0-9]{4}$",
+            "description": "CHAINE decimale a QUATRE decimales. decimal(5,4), CHECK (poids >= 0 AND poids <= 1). LA BORNE BASSE EST ZERO INCLUS, CONTRAIREMENT A hypothese_ligne.part, ET LA DISSYMETRIE EST ASSUMEE : un mois de fermeture ou de treve des affaires porte legitimement un poids nul, et le retirer de la liste rendrait la periode trouee. Ecrit ici pour que la dissymetrie ne soit pas « harmonisee » en revue. La SOMME des poids doit valoir EXACTEMENT 10000 dix-milliemes ; sinon 422 code 'somme_poids_mensuels_invalide'. REPARTITION UNIFORME PAR DEFAUT (EF-P6.3), A CALCULER PAR LE CLIENT AVEC L'ALGORITHME IMPOSE, parce qu'un quotient uniforme ne somme JAMAIS a 100 % : q = intdiv(10000, N), R = 10000 - q x N, les R PREMIERS mois recoivent q + 1 et les autres q. Pour N = 12 : quatre mois a '0.0834' et huit a '0.0833', somme 10000 exactement. Sans cette regle, la proposition par defaut echouerait son propre controle de somme, ce qui est le plus sur moyen de faire croire a l'utilisateur que c'est LUI qui s'est trompe.",
+            "examples": [
+              "0.0834"
+            ]
+          }
+        }
+      },
+      "EcritureRepartitionCommercial": {
+        "type": "object",
+        "description": "Une part de commercial (pilotage.repartition_commercial, docs/schema-donnees.md lignes 591-592, EF-P6.4 priorite Should, EF-P7.8).",
+        "required": [
+          "utilisateur_id",
+          "part"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "utilisateur_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "core.utilisateur appartenant a la filiale du jeu et portant le role 'commercial' ou 'responsable_commercial'. Inconnu : 422 DE FORME. Connu mais ne remplissant pas ces conditions : 422 code 'commercial_hors_filiale', TROIS causes — autre filiale, filiale_id null (compte groupe), ou role inadequat. AUCUNE CLE ETRANGERE COMPOSITE ne porte cette regle : core.utilisateur.filiale_id est NULLABLE et une FK composite imposerait un UNIQUE (id, filiale_id) sur core.utilisateur. Elle est portee par le service et un test dedie, jamais par la base — meme arbitrage que RG-P02 sur core.affectation_piste. Unique par jeu (uq_repartition_commercial sur (jeu_id, utilisateur_id)) : un doublon dans le corps est un 422 DE FORME."
+          },
+          "part": {
+            "type": "string",
+            "pattern": "^[01]\\.[0-9]{4}$",
+            "description": "CHAINE decimale a QUATRE decimales. decimal(5,4), CHECK (part > 0 AND part <= 1). La somme des parts vaut EXACTEMENT 10000 dix-milliemes SI LE TABLEAU EST NON VIDE ; sinon 422 code 'somme_parts_commerciaux_invalide'. UN TABLEAU VIDE EST VALIDE et n'est PAS une erreur : EF-P6.4 est de priorite Should, et son absence signifie seulement que EF-P7.8 — la cascade declinee par commercial — n'est pas declinee. Une seule part a '0.4000' ne l'est pas."
+          }
+        }
+      },
+      "EcritureJeuHypotheses": {
+        "type": "object",
+        "description": "Corps de creation d'un jeu d'hypotheses (docs/api.md lignes 132-136). AGREGAT COMPLET, ecrit d'un seul bloc dans une transaction par Pilotage\\\\Services\\\\AgregatJeuHypotheses::ecrire().\n\nCHAMPS NON ACCEPTES, ET POURQUOI, PARCE QU'UNE OMISSION SILENCIEUSE EST PIRE QU'UN REFUS : 'statut' — seul Pilotage\\\\Services\\\\CycleVieJeuHypotheses le change, un jeu nait toujours 'brouillon' ; 'valide_par' et 'valide_at' — poses par la decision du directeur general, et lies par le CHECK ((valide_par IS NULL) = (valide_at IS NULL)) ; 'filiale_id' — derive du contexte, laisser le client le fixer viderait le cloisonnement de son sens ; 'created_by' et 'updated_by' — derives de l'appelant ; 'revision_de_id' — aucune route de revision n'est publiee par docs/api.md, l'accepter ici laisserait un client fabriquer une filiation que rien ne verifie (ECART-L6-02) ; tout identifiant de ligne fille. Chacun de ces champs, s'il est present, est un 422 DE FORME.",
+        "required": [
+          "libelle",
+          "date_debut",
+          "date_fin",
+          "objectif_ca",
+          "taux_closing",
+          "taux_piste_offre",
+          "rdv_moyens_par_offre",
+          "lignes",
+          "mensuel"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "libelle": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "OBLIGATOIRE, ET docs/api.md NE LE MENTIONNE PAS — c'est une correction, pas un ajout (ARB-L6-05). La colonne est varchar(120) NOT NULL avec CHECK (btrim(libelle) <> '') au dictionnaire et dans ARCHI-L6 : un client conforme a la seule ligne 132 de docs/api.md aurait omis le champ et recu un 500 SUR UNE REQUETE LICITE. C'est exactement le defaut mesure en L4 sur EcritureArticle.categorie_solution_id. Une chaine composee uniquement d'espaces est un 422 DE FORME.",
+            "examples": [
+              "Objectifs 2026 — scenario median"
+            ]
+          },
+          "date_debut": {
+            "type": "string",
+            "format": "date",
+            "description": "DATE METIER SANS HEURE, type date (ARCHI-L6 standards.format_date) : ce n'est PAS un timestamptz et il n'y a pas de fuseau a interpreter. Bornes INCLUSES."
+          },
+          "date_fin": {
+            "type": "string",
+            "format": "date",
+            "description": "DATE METIER SANS HEURE. CHECK (date_fin >= date_debut) : une date_fin anterieure est un 422 DE FORME (regle after_or_equal). LA DUREE MAXIMALE EST DE 24 MOIS — CHECK (date_fin < date_debut + INTERVAL '24 months'), verifie accepte par PostgreSQL 16 le 23/09/2026 — et son depassement est un 422 code 'periode_trop_longue', DELIBEREMENT PORTE PAR LE SERVICE ET NON PAR LA FormRequest (ARB-L6-04). MOTIF DE LA BORNE, NOMME : GET /pilotage/cascade et GET /pilotage/suivi-periode ne sont PAS pagines et repartition_mensuelle porte une ligne par mois ; sans borne a l'ECRITURE, une periode de dix ans rendrait 120 lignes non paginees et 120 poids a saisir. Cette borne est une LECTURE de l'architecte : aucune exigence ne fixe de duree maximale (AMB-L6-01)."
+          },
+          "objectif_ca": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "ENTIER FCFA sans centimes (CLAUDE.md regle 6). bigint NOT NULL, CHECK (objectif_ca > 0) : ZERO N'EST PAS UN OBJECTIF — une cascade sur objectif nul rendrait zero affaire et zero offre, donc un tableau vide qu'aucun message n'explique. Un nombre a virgule ou une chaine est un 422 DE FORME.",
+            "examples": [
+              400000000
+            ]
+          },
+          "taux_closing": {
+            "type": "string",
+            "pattern": "^[01]\\.[0-9]{4}$",
+            "description": "CHAINE decimale a QUATRE decimales. decimal(5,4), CHECK (taux_closing > 0 AND taux_closing < 1) — BORNES STRICTES DES DEUX COTES, exigees mot pour mot par EF-P6.2 (« taux strictement compris entre 0 et 100 % »). '0.0000' et '1.0000' sont REFUSES. Le zero est exclu parce que c'est un DIVISEUR : offres = ceilDiv(affaires, taux_closing). Un CHECK ici, et la division par zero de RG-P18 devient impossible en base, pas seulement improbable en service. Refus rendu en 422 DE FORME par la FormRequest (bornes) et garanti en base par le CHECK.",
+            "examples": [
+              "0.2500"
+            ]
+          },
+          "taux_piste_offre": {
+            "type": "string",
+            "pattern": "^[01]\\.[0-9]{4}$",
+            "description": "CHAINE decimale a QUATRE decimales. decimal(5,4), CHECK (taux_piste_offre > 0 AND taux_piste_offre < 1), memes bornes strictes et meme motif : c'est le DIVISEUR de pistes_requises = ceilDiv(offres, taux_piste_offre).",
+            "examples": [
+              "0.5000"
+            ]
+          },
+          "rdv_moyens_par_offre": {
+            "type": "string",
+            "pattern": "^[0-9]{1,3}\\.[0-9]$",
+            "description": "CHAINE decimale a UNE SEULE decimale, ET CE N'EST PAS UN TAUX. decimal(4,1) NOT NULL, CHECK (rdv_moyens_par_offre > 0) — dictionnaire ligne 579. C'est un NOMBRE MOYEN (3,0 rendez-vous par offre), manipule en DIXIEMES entiers dans le calcul (ADR-L6-01). UNE decimale, pas quatre : le dictionnaire le dit, et le porter a quatre serait une fausse precision. '3.0000' est un 422 DE FORME ; '3.0' est la forme attendue. Maximum '999.9' (decimal(4,1)).",
+            "examples": [
+              "3.0"
+            ]
+          },
+          "scenario": {
+            "type": "string",
+            "enum": [
+              "prudent",
+              "median",
+              "offensif"
+            ],
+            "default": "median",
+            "description": "FACULTATIF. varchar(10) NOT NULL DEFAULT 'median', CHECK (scenario IN ('prudent','median','offensif')) — dictionnaire ligne 580, EF-P6.9 (priorite Could). AUCUN MECANISME DEDIE N'EXISTE : trois scenarios sont TROIS JEUX de cette table, et « un seul actif » est deja garanti par la contrainte d'exclusion. C'est pourquoi une exigence Could ne coute rien ici. Une valeur hors enumeration est un 422 DE FORME."
+          },
+          "lignes": {
+            "type": "array",
+            "minItems": 1,
+            "description": "AU MOINS UNE LIGNE D'OFFRE — un tableau vide est un 422 DE FORME, sans code : un jeu sans ligne ne produirait aucune cascade. Quatre a dix lignes dans un cas courant. La somme des parts vaut 10000 dix-milliemes exactement.",
+            "items": {
+              "$ref": "#/components/schemas/EcritureHypotheseLigne"
+            }
+          },
+          "mensuel": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 24,
+            "description": "EXACTEMENT UN ELEMENT PAR MOIS CALENDAIRE DE [date_debut, date_fin], sans trou ni debordement (EF-P6.3). Le plafond de 24 decoule de la borne de duree de la periode. La somme des poids vaut 10000 dix-milliemes exactement.",
+            "items": {
+              "$ref": "#/components/schemas/EcritureRepartitionMensuelle"
+            }
+          },
+          "commerciaux": {
+            "type": "array",
+            "default": [],
+            "description": "FACULTATIF ET LEGITIMEMENT VIDE (EF-P6.4, priorite Should). CONSEQUENCE CONTRE-INTUITIVE, ECRITE POUR NE PAS ETRE PRISE POUR UN DEFAUT : sans repartition par commercial, AUCUN commercial ne voit ce jeu, ni sa cascade, ni son suivi de periode — la Policy lit « les siens » comme « ceux ou j'ai une part » (ADR-L6-09). C'est strict, c'est conforme a la matrice du CDC Pilocom § 9, et cela doit etre annonce en recette plutot que decouvert par un utilisateur.",
+            "items": {
+              "$ref": "#/components/schemas/EcritureRepartitionCommercial"
+            }
+          }
+        }
+      },
+      "HypotheseLigne": {
+        "type": "object",
+        "description": "Une ligne d'hypothese rendue. AUCUN IDENTIFIANT DE LIGNE N'EST EXPOSE, ET C'EST UNE PROTECTION, PAS UN OUBLI : l'agregat est remplace d'un bloc a chaque ecriture, les identifiants des lignes filles ne survivent donc pas a un enregistrement (ADR-L6-04 consequence 1). Ne pas les publier est le seul moyen sur qu'aucun client ne les memorise entre deux ecrans et ne travaille sur des lignes disparues. La cle stable est ligne_offre.id.",
+        "required": [
+          "ligne_offre",
+          "part",
+          "ticket_moyen"
+        ],
+        "properties": {
+          "ligne_offre": {
+            "$ref": "#/components/schemas/LigneOffreResume"
+          },
+          "part": {
+            "type": "string",
+            "pattern": "^[01]\\.[0-9]{4}$"
+          },
+          "ticket_moyen": {
+            "type": "integer",
+            "description": "ENTIER FCFA."
+          }
+        }
+      },
+      "RepartitionMensuelle": {
+        "type": "object",
+        "description": "Un mois de la repartition, rendu. Aucun identifiant de ligne fille n'est expose : la cle stable est 'mois'.",
+        "required": [
+          "mois",
+          "poids"
+        ],
+        "properties": {
+          "mois": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[0-9]{4}-[0-9]{2}-01$"
+          },
+          "poids": {
+            "type": "string",
+            "pattern": "^[01]\\.[0-9]{4}$"
+          }
+        }
+      },
+      "RepartitionCommercial": {
+        "type": "object",
+        "description": "Une part de commercial, rendue. Aucun identifiant de ligne fille n'est expose : la cle stable est utilisateur.id.",
+        "required": [
+          "utilisateur",
+          "part"
+        ],
+        "properties": {
+          "utilisateur": {
+            "$ref": "#/components/schemas/UtilisateurResume"
+          },
+          "part": {
+            "type": "string",
+            "pattern": "^[01]\\.[0-9]{4}$"
+          }
+        }
+      },
+      "JeuHypotheses": {
+        "type": "object",
+        "description": "Jeu d'hypotheses (pilotage.jeu_hypotheses, docs/schema-donnees.md lignes 577-583).\n\nPRESENCE DES TROIS COLLECTIONS, REGLE UNIQUE ET SANS EXCEPTION : lignes[], mensuel[] et commerciaux[] sont PRESENTS sur la reponse 201 de POST /pilotage/hypotheses et sur GET /pilotage/hypotheses?detail=complet ; ABSENTS partout ailleurs — liste en mode 'entete', reponses de soumettre et de valider. ABSENT N'EST PAS VIDE : un client ne doit jamais conclure d'une cle manquante que le jeu n'a pas de ligne. Un commerciaux[] PRESENT ET VIDE, lui, signifie bien qu'aucune part n'est attribuee.\n\nAUCUNE COLONNE DERIVEE N'EST PUBLIEE ICI : ni cascade, ni rythme, ni valeur observee, ni statut de periode. Elles ont leurs propres chemins, et les stocker creerait une valeur a maintenir a chaque recalcul (ADR-L6-03).",
+        "required": [
+          "id",
+          "libelle",
+          "date_debut",
+          "date_fin",
+          "objectif_ca",
+          "taux_closing",
+          "taux_piste_offre",
+          "rdv_moyens_par_offre",
+          "scenario",
+          "statut",
+          "valide_par",
+          "valide_at",
+          "revision_de_id",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "libelle": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "NON NULL en base : ce champ n'est jamais null dans une reponse."
+          },
+          "date_debut": {
+            "type": "string",
+            "format": "date"
+          },
+          "date_fin": {
+            "type": "string",
+            "format": "date"
+          },
+          "objectif_ca": {
+            "type": "integer",
+            "description": "ENTIER FCFA, toujours strictement positif."
+          },
+          "taux_closing": {
+            "type": "string",
+            "pattern": "^[01]\\.[0-9]{4}$"
+          },
+          "taux_piste_offre": {
+            "type": "string",
+            "pattern": "^[01]\\.[0-9]{4}$"
+          },
+          "rdv_moyens_par_offre": {
+            "type": "string",
+            "pattern": "^[0-9]{1,3}\\.[0-9]$",
+            "description": "UNE decimale — decimal(4,1), ce n'est pas un taux."
+          },
+          "scenario": {
+            "type": "string",
+            "enum": [
+              "prudent",
+              "median",
+              "offensif"
+            ]
+          },
+          "statut": {
+            "type": "string",
+            "enum": [
+              "brouillon",
+              "en_validation",
+              "actif",
+              "archive"
+            ],
+            "description": "QUATRE STATUTS, AUCUN AUTRE. Le cycle est brouillon -> en_validation -> actif -> archive, avec UN SEUL retour en arriere : le refus du directeur general ramene en_validation a brouillon. Un jeu ACTIF ne redevient JAMAIS brouillon ; il s'archive, et une revision est un NOUVEAU jeu (EF-P6.6). Des que le statut quitte 'brouillon', l'agregat est GELE PAR TRIGGER, pas par discipline (ADR-L6-05)."
+          },
+          "valide_par": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UtilisateurResume"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "NULL tant qu'aucune decision du directeur general n'a ete rendue. CHECK ((valide_par IS NULL) = (valide_at IS NULL)) : les deux sont toujours renseignes ensemble ou nuls ensemble. CHECK (statut NOT IN ('actif','archive') OR valide_par IS NOT NULL) : un jeu actif sans valideur serait une activation dont personne n'a repondu."
+          },
+          "valide_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "MOMENT SYSTEME : timestamptz, stockage UTC, ISO 8601 avec fuseau explicite (ARCHI-L6 standards.format_date). Null en meme temps que valide_par."
+          },
+          "revision_de_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "EF-P6.6 — identifiant du jeu dont celui-ci est la revision, AUTO-REFERENCE sur pilotage.jeu_hypotheses. CHECK (revision_de_id IS NULL OR revision_de_id <> id). Il vaut null pour tout jeu cree par POST /pilotage/hypotheses : aucune route de ce contrat ne cree de revision (ECART-L6-02). Il est publie parce que la colonne existe et sera renseignee des que L7 ou un correctif ouvrira ce chemin — un client qui ne saurait pas le lire afficherait une revision comme un jeu sans histoire."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lignes": {
+            "type": "array",
+            "description": "PRESENT uniquement sur la reponse 201 de POST /pilotage/hypotheses et sur GET ?detail=complet. Au moins un element quand present.",
+            "items": {
+              "$ref": "#/components/schemas/HypotheseLigne"
+            }
+          },
+          "mensuel": {
+            "type": "array",
+            "description": "PRESENT uniquement sur la reponse 201 de POST /pilotage/hypotheses et sur GET ?detail=complet. Couvre exactement [date_debut, date_fin], un element par mois, tries par mois croissant.",
+            "items": {
+              "$ref": "#/components/schemas/RepartitionMensuelle"
+            }
+          },
+          "commerciaux": {
+            "type": "array",
+            "description": "PRESENT uniquement sur la reponse 201 de POST /pilotage/hypotheses et sur GET ?detail=complet. PEUT ETRE VIDE : EF-P6.4 est de priorite Should et l'absence de repartition est un etat valide.",
+            "items": {
+              "$ref": "#/components/schemas/RepartitionCommercial"
+            }
+          }
+        }
+      },
+      "PageJeuHypotheses": {
+        "type": "object",
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JeuHypotheses"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        }
+      },
+      "RealiseMensuel": {
+        "type": "object",
+        "description": "LES SEPT GRANDEURS REALISEES d'un mois (pilotage.suivi_periode, docs/schema-donnees.md lignes 598-601). ELLES PORTENT TOUTES UN VOCABULAIRE DU CRM, ET C'EST LE PIEGE NOMME DU LOT : un developpeur cherchant « les offres emises » trouvera une table du module suivi, « les rendez-vous » une autre, « les affaires signees » une troisieme. AUCUNE DES SEPT NE PASSE PAR suivi. Leurs sources sont FERMEES par ADR-L6-03 : ca_signe et affaires viennent des core.devis de statut 'accepte' dont date_acceptation tombe dans le mois (RG-P15, RG-P13, docs/calculs.md § 7 — seule la version acceptee compte, jamais ses versions anterieures) ; offres_emises compte les core.devis dont date_emission tombe dans le mois (RG-P11, « offre » designe un devis emis) ; rdv_effectues compte les core.activite du mois dont le core.type_activite porte compte_rdv = true et dont la date_heure est posterieure a l'emission du PREMIER devis de la piste (RG-P12, par Pilotage\\\\Services\\\\DetecteurRdvQualifie, LIVRE EN L5 ET REUTILISE SANS ETRE REECRIT) ; pistes_qualifiees compte les lignes de core.historique_statut_piste du mois portant nouveau_statut = 'en_cours' (RG-P03) — et NON les entrees au pipeline, qui donneraient un chiffre proche et faux ; pipeline_brut et pipeline_pondere sont pris sur les pistes du pipeline A L'INSTANT calcule_at, par les formes GROUPEES de ValeurPiste et CalculProbabilite.\n\nTOUTES LES VALEURS SONT DES ENTIERS. Montants en FCFA sans centimes, volumes au sens fort. CHECK (>= 0) sur les sept.",
+        "required": [
+          "ca_signe",
+          "affaires",
+          "offres_emises",
+          "rdv_effectues",
+          "pistes_qualifiees",
+          "pipeline_brut",
+          "pipeline_pondere"
+        ],
+        "properties": {
+          "ca_signe": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA. FLUX du mois (RG-P15)."
+          },
+          "affaires": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "FLUX : nombre de devis acceptes dans le mois."
+          },
+          "offres_emises": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "FLUX : nombre de devis emis dans le mois (RG-P11)."
+          },
+          "rdv_effectues": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "FLUX : rendez-vous QUALIFIES au sens de RG-P12, pas toutes les activites."
+          },
+          "pistes_qualifiees": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "FLUX : passages au statut 'en_cours' dans le mois (RG-P03)."
+          },
+          "pipeline_brut": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA. STOCK, PAS UN FLUX : c'est la valeur du pipeline A L'INSTANT calcule_at, pas ce qui est entre pendant le mois. Il ne se cumule pas."
+          },
+          "pipeline_pondere": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA. STOCK. CHECK (pipeline_pondere <= pipeline_brut) EN BASE : le pondere est le brut multiplie par des probabilites toutes inferieures ou egales a 1, il ne peut pas le depasser. Ce CHECK attrape la faute exacte que RG-P17 interdit et que le prototype Excel avait commise."
+          }
+        }
+      },
+      "RealiseCumule": {
+        "type": "object",
+        "description": "Cumul du realise sur les mois DISPOSANT D'UN INSTANTANE. LES FLUX SE SOMMENT, LES STOCKS NON — c'est la distinction qu'une somme naive perdrait sans qu'aucun test ne la voie. ca_signe, affaires, offres_emises, rdv_effectues et pistes_qualifiees sont des sommes. pipeline_brut et pipeline_pondere sont pris TELS QUELS sur le DERNIER mois instantane, parce qu'additionner le pipeline de douze mois compterait douze fois la meme affaire ; pipeline_mois dit de quel mois ils viennent.",
+        "required": [
+          "ca_signe",
+          "affaires",
+          "offres_emises",
+          "rdv_effectues",
+          "pistes_qualifiees",
+          "pipeline_brut",
+          "pipeline_pondere",
+          "pipeline_mois",
+          "mois_instantanes"
+        ],
+        "properties": {
+          "ca_signe": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "affaires": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "offres_emises": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rdv_effectues": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pistes_qualifiees": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pipeline_brut": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "ENTIER FCFA, ou null si AUCUN mois n'a d'instantane. null dit « je ne sais pas », pas « le pipeline est vide »."
+          },
+          "pipeline_pondere": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pipeline_mois": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "pattern": "^[0-9]{4}-[0-9]{2}-01$",
+            "description": "Mois dont provient la valeur de stock. null en meme temps que les deux precedents."
+          },
+          "mois_instantanes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Nombre de mois de la periode disposant d'un instantane. C'est la BASE du cumul, rendue pour que le lecteur sache sur quoi il lit un total : cinq mois cumules sur une periode de douze ne se compare pas a un requis de douze mois."
+          }
+        }
+      },
+      "RequisMensuel": {
+        "type": "object",
+        "description": "Requis du mois, DERIVE A LA LECTURE et sans aucune colonne : total de la cascade reparti selon repartition_mensuelle.poids.\n\nLES NOMS SONT CEUX DU REALISE — offres_emises, rdv_effectues, pistes_qualifiees — ET NON CEUX DE LA CASCADE — offres, rdv_requis, pistes_requises. C'est delibere : requis et realise se comparent ici champ a champ, et une table de correspondance mentale est une source d'erreur de lecture. La cascade, elle, garde les noms de ses colonnes.\n\nARRONDIS, LES DEUX NOMMES D'ADR-L6-01 : objectif_ca par DEMI SUPERIEUR, demiSup(total.objectif_ligne x poids), parce qu'un montant REPARTI ne se majore pas ; les QUATRE VOLUMES par SUPERIEUR STRICT, ceilDiv(volume_total x poids_e4, 10000), parce que RG-P18 majore a chaque etage et que la repartition mensuelle en est un de plus. CONSEQUENCE ECRITE D'AVANCE : la somme des requis mensuels DEPASSE le requis de la periode. C'est le meme phenomene que l'ecart d'arrondi de la cascade, il est normal, et il ne doit pas etre « corrige » en revue par une soustraction sur le dernier mois.",
+        "required": [
+          "objectif_ca",
+          "affaires",
+          "offres_emises",
+          "rdv_effectues",
+          "pistes_qualifiees"
+        ],
+        "properties": {
+          "objectif_ca": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA. Part du mois dans l'objectif de la periode (EF-P6.3)."
+          },
+          "affaires": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "offres_emises": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rdv_effectues": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pistes_qualifiees": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "EcartMensuel": {
+        "type": "object",
+        "description": "Un ecart nomme entre le requis et le realise d'un mois. C'est le DETAIL de ce qui declenche alerte_ecart (EF-P7.7). DERIVE, sans colonne.",
+        "required": [
+          "grandeur",
+          "requis",
+          "realise",
+          "ecart_absolu",
+          "ecart_relatif",
+          "seuil",
+          "alerte"
+        ],
+        "properties": {
+          "grandeur": {
+            "type": "string",
+            "enum": [
+              "ca_signe",
+              "affaires",
+              "offres_emises",
+              "rdv_effectues",
+              "pistes_qualifiees"
+            ],
+            "description": "CINQ GRANDEURS, ET CINQ SEULEMENT : les FLUX. pipeline_brut et pipeline_pondere en sont ABSENTS, et c'est une decision, pas un oubli — ce sont des STOCKS, ils n'ont pas de requis mensuel et comparer un stock a un flux mensuel produirait un ecart qui ne veut rien dire. Pour grandeur = 'ca_signe', le requis est RequisMensuel.objectif_ca."
+          },
+          "requis": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER : montant FCFA pour 'ca_signe', volume pour les quatre autres."
+          },
+          "realise": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "null quand le mois n'a AUCUN instantane. null dit « je ne sais pas », jamais « zero realise »."
+          },
+          "ecart_absolu": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "ENTIER SIGNE : realise - requis. Negatif = retard. null quand realise est null."
+          },
+          "ecart_relatif": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^-?[0-9]+\\.[0-9]{4}$",
+            "description": "CHAINE decimale SIGNEE a QUATRE decimales, RATIO et non pourcentage : '-0.1250' signifie -12,50 %. null DANS DEUX CAS, comptes et non estimes : realise est null (pas d'instantane), OU requis vaut 0 — un mois a poids nul a un requis nul, et diviser par zero ne donne pas un ecart de 0 %, il ne donne AUCUN ecart. Calcul en entiers, demi superieur."
+          },
+          "seuil": {
+            "type": "string",
+            "pattern": "^[0-9]+\\.[0-9]{4}$",
+            "description": "RATIO a quatre decimales, issu de core.parametre_filiale cle 'seuil_ecart_alerte_pct' (defaut '10', donc '0.1000'), lu A TRAVERS Core\\\\Contracts\\\\ResolveurParametreFiliale et jamais en direct (ADR-L6-08). CONVERSION IMPOSEE : pct_e4 = valeur x 100, JAMAIS valeur x 10000 — la valeur textuelle '10' signifie DIX POUR CENT."
+          },
+          "alerte": {
+            "type": "boolean",
+            "description": "true quand l'ecart est DEFAVORABLE et que son amplitude DEPASSE STRICTEMENT le seuil : ecart_relatif < 0 ET |ecart_relatif_e4| > seuil_e4. COMPARAISON STRICTE, et l'EGALITE NE DECLENCHE PAS — « franchir » un seuil, c'est le depasser. Un ecart FAVORABLE ne declenche jamais d'alerte : depasser son objectif n'est pas un risque. false quand ecart_relatif est null : on n'alerte pas sur ce qu'on ne sait pas. CE DRAPEAU EST UN ETAT A LIRE, PAS LA TRACE D'UN MESSAGE ENVOYE — aucune alerte n'est emise en L6 (ADR-L6-06)."
+          }
+        }
+      },
+      "MoisSuiviPeriode": {
+        "type": "object",
+        "description": "Un mois de la periode. TOUS LES MOIS DE [date_debut, date_fin] SONT RENDUS, y compris ceux sans instantane et ceux a venir.",
+        "required": [
+          "mois",
+          "poids",
+          "requis",
+          "realise",
+          "statut",
+          "statut_mois_precedent",
+          "degradation",
+          "alerte_ecart",
+          "ecarts",
+          "calcule_at",
+          "snapshot_tardif"
+        ],
+        "properties": {
+          "mois": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[0-9]{4}-[0-9]{2}-01$",
+            "description": "PREMIER JOUR DU MOIS, type date. Jamais 'AAAA-MM'."
+          },
+          "poids": {
+            "type": "string",
+            "pattern": "^[01]\\.[0-9]{4}$",
+            "description": "Poids du mois dans la periode, recopie de repartition_mensuelle. Peut valoir '0.0000' : un mois de fermeture porte legitimement un poids nul."
+          },
+          "requis": {
+            "$ref": "#/components/schemas/RequisMensuel"
+          },
+          "realise": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RealiseMensuel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null quand aucune ligne de pilotage.suivi_periode n'existe pour (jeu, mois) : la tache planifiee n'a pas encore tourne, ou le mois est a venir. NULL N'EST PAS ZERO."
+          },
+          "statut": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "securise",
+              "vigilance",
+              "risque",
+              null
+            ],
+            "description": "RG-P17, CDC Pilocom § 6.4. varchar(10) NOT NULL en base, CHECK (statut IN ('securise','vigilance','risque')) : la valeur est CALCULEE par Pilotage\\\\Services\\\\EvaluateurStatut, JAMAIS SAISIE — aucune route de ce contrat ne l'accepte en entree. null ICI ne contredit PAS le NOT NULL de la colonne : il signale l'ABSENCE DE LIGNE, pas une colonne nulle. L'echelle est ORDONNEE : securise < vigilance < risque."
+          },
+          "statut_mois_precedent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "securise",
+              "vigilance",
+              "risque",
+              null
+            ],
+            "description": "Statut du mois precedent DE LA MEME PERIODE, lu par comparaison dans la meme table — il n'existe AUCUNE colonne statut_precedent, et il n'en sera pas cree. null pour le PREMIER mois de la periode, ou quand le mois precedent n'a pas d'instantane."
+          },
+          "degradation": {
+            "type": "boolean",
+            "description": "EF-P7.7. true quand le statut s'est AGGRAVE par rapport au mois precedent sur l'echelle ordonnee securise < vigilance < risque. false quand l'un des deux statuts est null : on ne declare pas une degradation qu'on ne peut pas etablir. LIMITE NOMMEE ET NON RESOLUE EN L6 (ADR-L6-03 consequence 2) : la degradation A L'INTERIEUR D'UN MOIS EST PERDUE, l'upsert de la tache ecrasant la valeur precedente. Seule la degradation d'un mois sur l'autre est detectable ici. La transition intra-mensuelle n'existe que dans une ligne de journal applicatif du canal 'pilotage', qui n'est ni cloisonnee par filiale ni soumise a une Policy et ne pourra donc JAMAIS servir de preuve — seulement d'aide au diagnostic, et de point d'accroche a L7."
+          },
+          "alerte_ecart": {
+            "type": "boolean",
+            "description": "EF-P7.7, second volet : true si AU MOINS UN element de ecarts[] porte alerte = true. ETAT A LIRE, PAS MESSAGE ENVOYE."
+          },
+          "ecarts": {
+            "type": "array",
+            "minItems": 5,
+            "maxItems": 5,
+            "description": "TOUJOURS LES CINQ GRANDEURS DE FLUX, dans cet ordre : ca_signe, affaires, offres_emises, rdv_effectues, pistes_qualifiees. Le tableau n'est PAS filtre sur les seules alertes — un client qui ne verrait que les ecarts en alerte ne saurait pas distinguer « tout va bien » de « rien n'est calcule ».",
+            "items": {
+              "$ref": "#/components/schemas/EcartMensuel"
+            }
+          },
+          "calcule_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "timestamptz NOT NULL en base — ET-P04. C'EST LA COLONNE QUI DIT CE QUE VAUT LA LIGNE. null ici signale l'absence de ligne, pas une colonne nulle."
+          },
+          "snapshot_tardif": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "DERIVE, SANS COLONNE. true quand calcule_at est POSTERIEUR a la fin du mois : l'instantane a ete pris en retard, donc le pipeline qu'il porte N'EST PAS CELUI DE CE MOIS-LA. Le drapeau le DIT ; rien ne le repare, et le snapshot n'est jamais reconstitue — rejouer l'appartenance au pipeline a une date passee est une chose que rien ne sait faire (ADR-L6-03 consequence 3). null quand le mois n'a pas d'instantane."
+          }
+        }
+      },
+      "RythmeRequis": {
+        "type": "object",
+        "description": "Rythme mensuel requis sur le RESTE DE LA PERIODE (RG-P16, docs/calculs.md § 5, Pilotage\\\\Services\\\\CalculRythme). DERIVE A LA LECTURE ET JAMAIS STOCKE : il depend de la DATE DU JOUR, le stocker le rendrait faux des le lendemain, silencieusement.\n\nrythme(volume) = ceilDiv(requis_total - realise_a_date, moisRestants). JAMAIS requis_total / duree_totale : le retard doit AUGMENTER l'effort restant.\n\nCINQ GRANDEURS, LES FLUX. pipeline_brut et pipeline_pondere n'ont PAS de rythme : ce sont des stocks, et « le pipeline a constituer chaque mois » n'est pas une grandeur definie par le corpus.",
+        "required": [
+          "mois_restants",
+          "ca_signe",
+          "affaires",
+          "offres_emises",
+          "rdv_effectues",
+          "pistes_qualifiees"
+        ],
+        "properties": {
+          "mois_restants": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Nombre de mois entiers entre aujourd'hui et jeu.date_fin, MINIMUM 1 — jamais 0. Sans ce minimum, la division explose le DERNIER JOUR de la periode, c'est-a-dire le jour ou l'ecran est le plus consulte. Vaut 1 aussi lorsque la date du jour est POSTERIEURE a date_fin."
+          },
+          "ca_signe": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA a signer chaque mois restant. Vaut 0 quand le reste a faire est nul ou negatif : l'objectif est atteint, on ne rend pas un rythme negatif."
+          },
+          "affaires": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "offres_emises": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rdv_effectues": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pistes_qualifiees": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "SuiviPeriode": {
+        "type": "object",
+        "description": "Suivi de periode complet d'un jeu. Non pagine : au plus 24 elements dans mois[], borne posee a l'ecriture du jeu.",
+        "required": [
+          "jeu",
+          "cascade_totaux",
+          "cumul_realise",
+          "rythme",
+          "statut_courant",
+          "alerte_ecart",
+          "seuil_ecart",
+          "mois"
+        ],
+        "properties": {
+          "jeu": {
+            "$ref": "#/components/schemas/JeuHypotheses"
+          },
+          "cascade_totaux": {
+            "$ref": "#/components/schemas/TotalCascade"
+          },
+          "cumul_realise": {
+            "$ref": "#/components/schemas/RealiseCumule"
+          },
+          "rythme": {
+            "$ref": "#/components/schemas/RythmeRequis"
+          },
+          "statut_courant": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "securise",
+              "vigilance",
+              "risque",
+              null
+            ],
+            "description": "Statut du DERNIER mois disposant d'un instantane — c'est ce que l'utilisateur vient lire en premier. null quand aucun mois n'a d'instantane : « je ne sais pas », jamais 'securise' par defaut. Supposer un statut favorable faute de mesure serait la plus dangereuse des valeurs de repli."
+          },
+          "alerte_ecart": {
+            "type": "boolean",
+            "description": "true si AU MOINS UN mois porte alerte_ecart = true. ETAT A LIRE ; AUCUNE ALERTE N'EST EMISE EN L6 (ADR-L6-06)."
+          },
+          "seuil_ecart": {
+            "type": "string",
+            "pattern": "^[0-9]+\\.[0-9]{4}$",
+            "description": "RATIO a quatre decimales applique a tous les ecarts de cette reponse, issu de core.parametre_filiale cle 'seuil_ecart_alerte_pct' (defaut '10' = '0.1000') par Core\\\\Contracts\\\\ResolveurParametreFiliale. Rendu UNE FOIS au niveau de la reponse ET repete dans chaque EcartMensuel, pour qu'une ligne d'ecart reste lisible seule."
+          },
+          "mois": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 24,
+            "description": "TOUS les mois de [date_debut, date_fin], dans l'ordre croissant, un par mois calendaire, sans trou ni debordement. Les mois sans instantane sont PRESENTS avec realise = null.",
+            "items": {
+              "$ref": "#/components/schemas/MoisSuiviPeriode"
+            }
+          }
+        }
+      },
+      "ValeurObserveeMontant": {
+        "type": "object",
+        "description": "Une valeur observee de type MONTANT (ENTIER FCFA), face a son hypothese. RG-P19 : les deux coexistent, sans substitution.",
+        "required": [
+          "hypothese",
+          "observe",
+          "source",
+          "ecart_relatif",
+          "alerte"
+        ],
+        "properties": {
+          "hypothese": {
+            "type": "integer",
+            "description": "ENTIER FCFA. Valeur saisie dans le jeu, JAMAIS modifiee par l'observation (RG-P19)."
+          },
+          "observe": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "ENTIER FCFA, ou null. NULL DIT « JE NE SAIS PAS », JAMAIS ZERO."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "calculee",
+              "indisponible"
+            ],
+            "description": "'indisponible' exactement quand observe est null. Publie en clair pour qu'un client ne deduise pas l'indisponibilite d'un zero."
+          },
+          "motif_indisponible": {
+            "type": "string",
+            "description": "PRESENT uniquement quand source = 'indisponible'. Nomme le denominateur nul qui empeche le calcul — par exemple « aucune affaire signee sur la periode observee ». Ce n'est PAS un code d'erreur : il n'existe aucun code 'observe_indisponible', et une valeur indisponible n'est pas une erreur mais un etat normal."
+          },
+          "ecart_relatif": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^-?[0-9]+\\.[0-9]{4}$",
+            "description": "RATIO SIGNE a quatre decimales : (observe - hypothese) / hypothese. null quand observe est null. L'hypothese est toujours strictement positive par CHECK, la division est donc toujours definie quand observe existe."
+          },
+          "alerte": {
+            "type": "boolean",
+            "description": "true quand |ecart_relatif| DEPASSE STRICTEMENT le seuil de la filiale ('seuil_ecart_hypothese_pct', defaut '10' = '0.1000'). L'EGALITE NE DECLENCHE PAS. ICI L'ECART EST ALERTANT DANS LES DEUX SENS, contrairement aux ecarts mensuels : une hypothese trop optimiste et une hypothese trop pessimiste sont toutes deux des hypotheses a revoir (EF-P6.8). false quand ecart_relatif est null. AUCUNE ALERTE N'EST EMISE : ce drapeau est un etat a lire."
+          }
+        }
+      },
+      "ValeurObserveeTaux": {
+        "type": "object",
+        "description": "Une valeur observee de type TAUX, chaine decimale a QUATRE decimales, face a son hypothese. RG-P19 : les deux coexistent, sans substitution.",
+        "required": [
+          "hypothese",
+          "observe",
+          "source",
+          "ecart_relatif",
+          "alerte"
+        ],
+        "properties": {
+          "hypothese": {
+            "type": "string",
+            "pattern": "^[01]\\.[0-9]{4}$"
+          },
+          "observe": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[01]\\.[0-9]{4}$",
+            "description": "CHAINE a quatre decimales, ou null. LE CAS LE PLUS IMPORTANT DE TOUT CE CONTRAT : un taux de closing observe sur ZERO offre emise vaut null, JAMAIS '0.0000'. '0.0000' signifierait « des offres ont ete emises et aucune signee », information OPPOSEE. Les deux situations DOIVENT produire des reponses differentes, et c'est la seule preuve que la confusion n'a pas eu lieu. NOTER QUE L'OBSERVE PEUT DEPASSER 1,0000 N'EST PAS POSSIBLE ICI : les deux taux observes sont des rapports de sous-ensembles."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "calculee",
+              "indisponible"
+            ]
+          },
+          "motif_indisponible": {
+            "type": "string",
+            "description": "PRESENT uniquement quand source = 'indisponible'. Nomme le denominateur nul — par exemple « aucune offre emise sur la periode observee »."
+          },
+          "ecart_relatif": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^-?[0-9]+\\.[0-9]{4}$",
+            "description": "RATIO SIGNE a quatre decimales : (observe - hypothese) / hypothese, calcule en dix-milliemes entiers. null quand observe est null."
+          },
+          "alerte": {
+            "type": "boolean",
+            "description": "true quand |ecart_relatif| depasse STRICTEMENT le seuil 'seuil_ecart_hypothese_pct'. Alertant DANS LES DEUX SENS (EF-P6.8). false quand ecart_relatif est null."
+          }
+        }
+      },
+      "ValeurObserveeNombreMoyen": {
+        "type": "object",
+        "description": "La valeur observee du NOMBRE MOYEN de rendez-vous par offre, chaine decimale a UNE decimale — decimal(4,1) au dictionnaire, ce n'est PAS un taux et le porter a quatre decimales serait une fausse precision.",
+        "required": [
+          "hypothese",
+          "observe",
+          "source",
+          "ecart_relatif",
+          "alerte"
+        ],
+        "properties": {
+          "hypothese": {
+            "type": "string",
+            "pattern": "^[0-9]{1,3}\\.[0-9]$"
+          },
+          "observe": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9]{1,3}\\.[0-9]$",
+            "description": "CHAINE a UNE decimale, ou null quand aucune offre n'a ete emise sur la periode observee. Calcule en DIXIEMES entiers."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "calculee",
+              "indisponible"
+            ]
+          },
+          "motif_indisponible": {
+            "type": "string",
+            "description": "PRESENT uniquement quand source = 'indisponible'."
+          },
+          "ecart_relatif": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^-?[0-9]+\\.[0-9]{4}$",
+            "description": "RATIO SIGNE a QUATRE decimales — le ratio est un ratio, meme quand la grandeur qu'il compare n'a qu'une decimale."
+          },
+          "alerte": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ValeursObservees": {
+        "type": "object",
+        "description": "EF-P6.8, RG-P19 — les QUATRE valeurs observees d'un jeu face aux hypotheses saisies, rendues par Pilotage\\\\Services\\\\ValeursObservees.\n\nFORMULES IMPOSEES, TOUTES CALCULEES SUR LE CUMUL DES INSTANTANES MENSUELS DU JEU, EN ARITHMETIQUE ENTIERE, ET TOUTES DERIVEES DE GRANDEURS DEJA DEFINIES PAR ADR-L6-03 : ticket_moyen observe = demiSup(ca_signe cumule / affaires cumulees), null si affaires = 0 ; taux_closing observe = affaires / offres_emises, null si offres_emises = 0 ; rdv_moyens_par_offre observe = rdv_effectues / offres_emises, null si offres_emises = 0 ; taux_piste_offre observe = offres_emises / pistes_qualifiees, null si pistes_qualifiees = 0.\n\nHYPOTHESE DE REFERENCE DU TICKET MOYEN : le ticket moyen est saisi PAR LIGNE D'OFFRE, pas au niveau du jeu ; l'hypothese comparee est donc la MOYENNE PONDEREE par les parts, en entiers — somme(part_e4 x ticket_moyen) rapportee a 10000, arrondi demi superieur. Sur le jeu de reference du CDC : 26 250 000 FCFA.\n\nCES QUATRE FORMULES NE FIGURENT NI DANS docs/calculs.md NI DANS ARCHI-L6 : elles sont un ARBITRAGE de l'architecte (ARB-L6-09) et une AMBIGUITE portee a la MOA (AMB-L6-03). Elles sont ecrites ici plutot que laissees a l'invention du developpeur.",
+        "required": [
+          "jeu",
+          "mois_observes",
+          "seuil_ecart",
+          "ticket_moyen",
+          "taux_closing",
+          "rdv_moyens_par_offre",
+          "taux_piste_offre"
+        ],
+        "properties": {
+          "jeu": {
+            "$ref": "#/components/schemas/JeuHypotheses"
+          },
+          "mois_observes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Nombre de mois de la periode disposant d'un instantane. C'EST LA BASE DE L'OBSERVATION, ET ELLE EST RENDUE PARCE QU'UN TAUX LU SANS SAVOIR SUR QUOI IL PORTE EST UN CHIFFRE SANS VALEUR : un taux de closing observe sur un seul mois ne se lit pas comme un taux observe sur neuf. Vaut 0 quand la tache planifiee n'a jamais tourne pour ce jeu ; les quatre valeurs sont alors toutes a source = 'indisponible'."
+          },
+          "seuil_ecart": {
+            "type": "string",
+            "pattern": "^[0-9]+\\.[0-9]{4}$",
+            "description": "RATIO a quatre decimales, issu de core.parametre_filiale cle 'seuil_ecart_hypothese_pct' (defaut '10', donc '0.1000') par Core\\\\Contracts\\\\ResolveurParametreFiliale — JAMAIS lu en direct par pilotage. CLE DISTINCTE de celle du suivi de periode ('seuil_ecart_alerte_pct') : deux exigences differentes, EF-P6.8 et EF-P7.7, deux parametres, et les confondre ferait varier une alerte en reglant l'autre."
+          },
+          "ticket_moyen": {
+            "$ref": "#/components/schemas/ValeurObserveeMontant"
+          },
+          "taux_closing": {
+            "$ref": "#/components/schemas/ValeurObserveeTaux"
+          },
+          "rdv_moyens_par_offre": {
+            "$ref": "#/components/schemas/ValeurObserveeNombreMoyen"
+          },
+          "taux_piste_offre": {
+            "$ref": "#/components/schemas/ValeurObserveeTaux"
+          }
+        }
+      },
+      "LigneCascade": {
+        "type": "object",
+        "description": "Une ligne de cascade (pilotage.cascade_calculee ou ligne_offre_id IS NOT NULL, docs/schema-donnees.md lignes 594-596). Les deux hypotheses de depart — part et ticket_moyen — sont rendues AVEC le resultat, et c'est ET-P04 qui l'exige : toute valeur affichee doit pouvoir etre expliquee par ses composants A LA DATE DE CALCUL. Sans elles, un lecteur verrait 24 offres sans pouvoir dire d'ou elles viennent.",
+        "required": [
+          "ligne_offre",
+          "part",
+          "ticket_moyen",
+          "objectif_ligne",
+          "affaires",
+          "offres",
+          "pipeline_requis",
+          "rdv_requis",
+          "pistes_requises"
+        ],
+        "properties": {
+          "ligne_offre": {
+            "$ref": "#/components/schemas/LigneOffreResume"
+          },
+          "part": {
+            "type": "string",
+            "pattern": "^[01]\\.[0-9]{4}$",
+            "description": "Part de l'objectif portee par cette ligne, recopiee de hypothese_ligne."
+          },
+          "ticket_moyen": {
+            "type": "integer",
+            "description": "ENTIER FCFA, recopie de hypothese_ligne. Diviseur de affaires."
+          },
+          "objectif_ligne": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA. bigint NOT NULL, CHECK (objectif_ligne >= 0). demiSup(objectif_ca x part) — ARRONDI DEMI SUPERIEUR, pas superieur strict : un objectif REPARTI ne se majore pas."
+          },
+          "affaires": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER AU SENS FORT. integer NOT NULL, CHECK (>= 0). ceilDiv(objectif_ligne, ticket_moyen). Un demi-contrat n'existe pas : ce n'est jamais un decimal arrondi a l'affichage."
+          },
+          "offres": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER AU SENS FORT. ceilDiv(affaires, taux_closing). CHECK (offres >= affaires) EN BASE : le taux de closing est strictement inferieur a 1, il faut toujours au moins autant d'offres que d'affaires. C'est le filet qui attrape une INVERSION DE LA DIVISION — la faute la plus probable de toute la cascade, et celle que le prototype Excel avait commise (CDC Pilocom § 12.3)."
+          },
+          "pipeline_requis": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA. bigint NOT NULL, CHECK (>= 0). offres x ticket_moyen — une multiplication, aucun arrondi."
+          },
+          "rdv_requis": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER AU SENS FORT. ceilDiv(offres x rdv_dixiemes, 10), rdv_dixiemes etant rdv_moyens_par_offre exprime en dixiemes entiers. Un demi-rendez-vous n'existe pas."
+          },
+          "pistes_requises": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER AU SENS FORT. ceilDiv(offres, taux_piste_offre)."
+          }
+        }
+      },
+      "TotalCascade": {
+        "type": "object",
+        "description": "Ligne de TOTAL de la filiale — pilotage.cascade_calculee ou ligne_offre_id IS NULL. « null = total » est la seule colonne de tout le module ou NULL porte une VALEUR METIER plutot qu'une absence, et c'est pour cela que c'est ecrit : il ne signifie jamais « ligne inconnue » ni « ligne supprimee ». Un index unique PARTIEL (uq_cascade_total sur (jeu_id) WHERE ligne_offre_id IS NULL) empeche deux totaux : en PostgreSQL NULL n'est jamais egal a NULL, donc un UNIQUE (jeu_id, ligne_offre_id) ordinaire les laisserait tous les deux passer, et le tableau de bord afficherait deux totaux sans que personne sache lequel lire.\n\nLE NOM 'objectif_ligne' EST CONSERVE SUR LE TOTAL, bien qu'il n'y ait pas de ligne : casse_json impose le nom de la colonne, sans transformation entre la base et l'API (ARCHI-L6 standards.casse_json). Le renommer ici creerait deux noms pour une meme colonne.\n\nCE TOTAL EST LA SOMME DES LIGNES, JAMAIS UNE CASCADE DIRECTE SUR L'OBJECTIF : sur le jeu de reference, la cascade directe rendrait 20 affaires au lieu de 21.",
+        "required": [
+          "objectif_ligne",
+          "affaires",
+          "offres",
+          "pipeline_requis",
+          "rdv_requis",
+          "pistes_requises"
+        ],
+        "properties": {
+          "objectif_ligne": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA. Somme des objectif_ligne des lignes."
+          },
+          "affaires": {
+            "type": "integer",
+            "minimum": 0,
+            "examples": [
+              21
+            ]
+          },
+          "offres": {
+            "type": "integer",
+            "minimum": 0,
+            "examples": [
+              84
+            ]
+          },
+          "pipeline_requis": {
+            "type": "integer",
+            "minimum": 0,
+            "examples": [
+              1740000000
+            ]
+          },
+          "rdv_requis": {
+            "type": "integer",
+            "minimum": 0,
+            "examples": [
+              252
+            ]
+          },
+          "pistes_requises": {
+            "type": "integer",
+            "minimum": 0,
+            "examples": [
+              168
+            ]
+          }
+        }
+      },
+      "EcartArrondi": {
+        "type": "object",
+        "description": "ECART D'ARRONDI DE RG-P18, DERIVE A LA LECTURE ET JAMAIS STOCKE (ADR-L6-03). Il n'existe AUCUNE colonne 'ecart_arrondi' : le stocker creerait une valeur a maintenir a chaque recalcul, alors que ses deux termes sont joignables a tout instant.\n\nIL EST EXPOSE ET JAMAIS CORRIGE SILENCIEUSEMENT (docs/calculs.md ligne 91). L'arrondi au superieur a chaque etage fait que la somme des affaires, multipliee par les tickets moyens, DEPASSE l'objectif. Sur le jeu de reference : 435 000 000 pour un objectif de 400 000 000, soit +8,75 %. Ce n'est pas un defaut de calcul, c'est le prix d'un volume entier ; le corriger reviendrait a demander un nombre fractionnaire de contrats.",
+        "required": [
+          "objectif_ca",
+          "ca_implicite",
+          "ecart_absolu",
+          "ecart_relatif"
+        ],
+        "properties": {
+          "objectif_ca": {
+            "type": "integer",
+            "description": "ENTIER FCFA. L'objectif saisi dans le jeu.",
+            "examples": [
+              400000000
+            ]
+          },
+          "ca_implicite": {
+            "type": "integer",
+            "description": "ENTIER FCFA. Somme, sur toutes les lignes, de affaires x ticket_moyen. C'est le chiffre d'affaires que la cascade suppose reellement, une fois les volumes arrondis au superieur.",
+            "examples": [
+              435000000
+            ]
+          },
+          "ecart_absolu": {
+            "type": "integer",
+            "description": "ENTIER FCFA SIGNE : ca_implicite - objectif_ca. Positif dans le cas general, l'arrondi au superieur ne pouvant que majorer.",
+            "examples": [
+              35000000
+            ]
+          },
+          "ecart_relatif": {
+            "type": "string",
+            "pattern": "^-?[0-9]+\\.[0-9]{4}$",
+            "description": "CHAINE decimale SIGNEE a QUATRE decimales, jamais un nombre JSON. RATIO et non pourcentage : '0.0875' signifie +8,75 %. Le serveur n'expose JAMAIS '8,75 %' — le formatage est affaire du client, et un second arrondi cote serveur creerait une seconde verite (ADR-L5-01, reprise mot pour mot). Calcul en entiers : intdiv(2 x ecart_absolu x 10000 + objectif_ca, 2 x objectif_ca), demi superieur, objectif_ca etant toujours strictement positif par CHECK.",
+            "examples": [
+              "0.0875"
+            ]
+          }
+        }
+      },
+      "CascadeCommercial": {
+        "type": "object",
+        "description": "Cascade declinee pour un commercial (EF-P7.8, priorite Should). ENTIEREMENT DERIVEE A LA LECTURE : cascade_calculee x repartition_commercial.part (ADR-L6-03). pilotage.cascade_calculee NE PORTE AUCUNE COLONNE utilisateur_id, et c'est delibere — l'ajouter multiplierait les lignes par le nombre de commerciaux et figerait une repartition qui appartient au jeu.\n\nARRONDIS, LES MEMES DEUX QU'AILLEURS : objectif par DEMI SUPERIEUR (c'est un montant reparti), les quatre volumes par SUPERIEUR STRICT (RG-P18). CONSEQUENCE ASSUMEE ET ECRITE D'AVANCE : la somme des objectifs et des volumes des commerciaux DEPASSE le total de la filiale, exactement comme la somme des lignes depasse l'objectif. C'est le meme phenomene, il est normal, et il ne doit pas etre « corrige » en revue par une soustraction sur le dernier commercial.\n\nNI TRIABLE NI FILTRABLE COTE SERVEUR (ADR-L6-03 consequence imposee) : aucune de ces valeurs n'est une colonne.",
+        "required": [
+          "utilisateur",
+          "part",
+          "objectif",
+          "affaires",
+          "offres",
+          "pipeline_requis",
+          "rdv_requis",
+          "pistes_requises"
+        ],
+        "properties": {
+          "utilisateur": {
+            "$ref": "#/components/schemas/UtilisateurResume"
+          },
+          "part": {
+            "type": "string",
+            "pattern": "^[01]\\.[0-9]{4}$"
+          },
+          "objectif": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA. demiSup(total.objectif_ligne x part)."
+          },
+          "affaires": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "offres": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pipeline_requis": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rdv_requis": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pistes_requises": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "Cascade": {
+        "type": "object",
+        "description": "Cascade persistee d'un jeu, lue par GET /pilotage/cascade. Non paginee : de cinq a onze elements dans lignes[] plus le total, bornes par construction.",
+        "required": [
+          "jeu",
+          "lignes",
+          "total",
+          "ecart_arrondi",
+          "par_commercial",
+          "calcule_at"
+        ],
+        "properties": {
+          "jeu": {
+            "$ref": "#/components/schemas/JeuHypotheses"
+          },
+          "lignes": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Une ligne par ligne d'offre du jeu, triees par pilotage.ligne_offre.ordre puis libelle. La ligne de TOTAL n'y figure PAS : elle est dans 'total'.",
+            "items": {
+              "$ref": "#/components/schemas/LigneCascade"
+            }
+          },
+          "total": {
+            "$ref": "#/components/schemas/TotalCascade"
+          },
+          "ecart_arrondi": {
+            "$ref": "#/components/schemas/EcartArrondi"
+          },
+          "par_commercial": {
+            "type": "array",
+            "description": "EF-P7.8. TABLEAU VIDE quand le jeu n'a aucune repartition par commercial — ce qui est un etat VALIDE, EF-P6.4 etant de priorite Should. Vide signifie ici « la cascade n'est pas declinee », pas « les commerciaux ont un objectif nul ».",
+            "items": {
+              "$ref": "#/components/schemas/CascadeCommercial"
+            }
+          },
+          "calcule_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "timestamptz NOT NULL — ET-P04. C'EST LA COLONNE QUI DIT CE QUE VAUT CETTE CASCADE : pour un jeu 'actif' ou 'archive', elle est figee avec lui et ne bougera plus, ce qui rend une prevision passee encore explicable."
+          }
+        }
+      },
+      "EcritureSimulationCascade": {
+        "type": "object",
+        "description": "Corps de POST /pilotage/cascade/simuler. NE CONTIENT QUE CE DONT LES SIX FORMULES DE docs/calculs.md § 4 DEPENDENT. Tout autre champ est refuse en 422 DE FORME plutot qu'accepte et ignore.",
+        "required": [
+          "objectif_ca",
+          "taux_closing",
+          "taux_piste_offre",
+          "rdv_moyens_par_offre",
+          "lignes"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "objectif_ca": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "ENTIER FCFA, strictement positif. Memes bornes qu'a l'ecriture d'un jeu."
+          },
+          "taux_closing": {
+            "type": "string",
+            "pattern": "^[01]\\.[0-9]{4}$",
+            "description": "CHAINE a quatre decimales, strictement dans ]0,1[. C'est un DIVISEUR : '0.0000' est refuse en 422 DE FORME, et aucune valeur par defaut n'est supposee."
+          },
+          "taux_piste_offre": {
+            "type": "string",
+            "pattern": "^[01]\\.[0-9]{4}$",
+            "description": "CHAINE a quatre decimales, strictement dans ]0,1[."
+          },
+          "rdv_moyens_par_offre": {
+            "type": "string",
+            "pattern": "^[0-9]{1,3}\\.[0-9]$",
+            "description": "CHAINE a UNE decimale, strictement positive. Ce n'est pas un taux."
+          },
+          "lignes": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Somme des parts = 10000 dix-milliemes exactement, verifiee par la FormRequest, donc en 422 DE FORME sans code.",
+            "items": {
+              "$ref": "#/components/schemas/EcritureHypotheseLigne"
+            }
+          }
+        }
+      },
+      "SimulationCascade": {
+        "type": "object",
+        "description": "Resultat d'une simulation. IL NE PORTE NI jeu, NI calcule_at, NI par_commercial, ET CHAQUE ABSENCE A UNE RAISON : aucun jeu n'est concerne, aucune date de calcul n'a de valeur probante puisque rien n'est conserve, et la declinaison par commercial suppose une repartition qui n'est pas dans le corps.",
+        "required": [
+          "persiste",
+          "lignes",
+          "total",
+          "ecart_arrondi"
+        ],
+        "properties": {
+          "persiste": {
+            "type": "boolean",
+            "const": false,
+            "description": "TOUJOURS false. Champ constant, publie pour que l'intention soit lisible dans la reponse elle-meme et pas seulement dans cette documentation : rien n'a ete ecrit, aucun identifiant n'a ete cree, aucun jeu n'a ete modifie."
+          },
+          "lignes": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/LigneCascade"
+            }
+          },
+          "total": {
+            "$ref": "#/components/schemas/TotalCascade"
+          },
+          "ecart_arrondi": {
+            "$ref": "#/components/schemas/EcartArrondi"
+          }
+        }
+      },
+      "DecisionValidationJeu": {
+        "type": "object",
+        "description": "Corps de la decision du directeur general (ADR-L6-04), sur le patron deja livre par POST /suivi/devis/{id}/validation en L4.\n\nIL NE PORTE PAS DE COMMENTAIRE, ET C'EST UN CHOIX EXPLICITE, PAS UN OUBLI : aucune colonne du dictionnaire ne saurait recevoir le motif d'un refus, et ce contrat n'en invente pas (CLAUDE.md, « ne jamais inventer une colonne absente de docs/schema-donnees.md »). Un champ 'commentaire' ou 'motif' present dans le corps est un 422 DE FORME. La question est portee a la MOA : AMB-L6-02.",
+        "required": [
+          "decision"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approuve",
+              "rejete"
+            ],
+            "description": "'approuve' -> le jeu passe en 'actif' (RG-P14 : l'activation suppose la validation du directeur general), apres archivage du jeu actif sortant et recalcul de la cascade, le tout dans UNE transaction. 'rejete' -> le jeu revient en 'brouillon', ce qui le degele et rend le responsable capable de corriger et de resoumettre. LES DEUX SONT DES SUCCES EN 200 : un refus n'est pas une erreur et ne porte aucun code."
+          }
+        }
+      }
+    }
+  },
+  "x-couverture-docs-api": {
+    "_principe": "CONFRONTATION EXHAUSTIVE ET DANS LES DEUX SENS. Aucun chemin de ce contrat n'est absent de docs/api.md, et aucun chemin L6 de docs/api.md n'est absent de ce contrat. La verification a ete faite ligne a ligne sur docs/api.md lignes 131-144, section Pilotage.",
+    "chemins_publies_par_docs_api_md_et_repris_ici": [
+      "docs/api.md ligne 131 — GET /pilotage/hypotheses ?periode&statut -> operationId listerJeuxHypotheses",
+      "docs/api.md lignes 132-133 — POST /pilotage/hypotheses -> operationId creerJeuHypotheses",
+      "docs/api.md ligne 134 — POST /pilotage/hypotheses/{id}/soumettre -> operationId soumettreJeuHypotheses",
+      "docs/api.md ligne 135 — POST /pilotage/hypotheses/{id}/valider -> operationId validerJeuHypotheses",
+      "docs/api.md ligne 136 — GET /pilotage/hypotheses/{id}/observe -> operationId consulterValeursObservees",
+      "docs/api.md ligne 141 — GET /pilotage/cascade ?jeu_id -> operationId consulterCascade",
+      "docs/api.md ligne 142 — POST /pilotage/cascade/simuler -> operationId simulerCascade",
+      "docs/api.md ligne 143 — GET /pilotage/suivi-periode ?jeu_id -> operationId consulterSuiviPeriode"
+    ],
+    "total": "SEPT chemins, HUIT operations. C'est exactement l'enumeration d'ARCHI-L6 standards.style_api.",
+    "chemin_de_docs_api_md_volontairement_absent": "docs/api.md ligne 144 — GET /pilotage/previsions/groupe, « dirigeant groupe, consolide sur le perimetre ». HORS L6 : la consolidation groupe (EF-P8.4) releve du lot L7, et ARCHI-L6 _portee le nomme comme hors perimetre. L'absence est donc VOULUE et non un oubli. Consequence a annoncer : un dirigeant groupe n'a, apres L6, AUCUNE vue consolidee — il lit filiale par filiale, en envoyant X-Filiale-Id.",
+    "aucun_chemin_invente": "Verifie : les huit operations se rattachent toutes a une ligne de docs/api.md. Aucune route de revision, de duplication, de modification, de rattrapage ni de notification n'a ete creee, meme la ou ARCHI-L6 ou le cahier des charges en supposent une — voir x-ecarts-constates. Une route inventee est un besoin invente.",
+    "aucune_route_delete": "Verifie : zero operation DELETE dans tout le contrat (RG-P20, seuil routes_DELETE_sur_les_entites_de_L6 = 0). Meme les deux services autorises a supprimer des lignes (AgregatJeuHypotheses, EnregistrementCascade) n'ont AUCUNE exposition en route."
+  },
+  "x-arbitrages": [
+    {
+      "id": "ARB-L6-01",
+      "objet": "GET /pilotage/hypotheses gagne un parametre 'detail' (entete | complet), absent de docs/api.md",
+      "constat": "docs/api.md ne publie NI GET /pilotage/hypotheses/{id}, NI PATCH /pilotage/hypotheses/{id}. Aucune route ne permet donc de RELIRE l'agregat d'un jeu : lignes, repartition mensuelle et repartition par commercial ne sortent du serveur qu'une seule fois, dans la reponse 201 de la creation. Or EF-P6.5 (Must) demande au DIRECTEUR GENERAL de valider ce jeu, et RG-P14 reserve l'activation a sa decision.",
+      "decision": "Un parametre de requete 'detail' est ajoute au chemin DEJA PUBLIE GET /pilotage/hypotheses. 'complet' joint lignes[], mensuel[] et commerciaux[] par anticipation, en TROIS requetes supplementaires quelle que soit la taille de la page.",
+      "justification": "Ce n'est pas un chemin invente mais un filtre ajoute a un chemin publie — le meme geste que 'tri' et 'sens' sur /pilotage/pipeline en L5. Il est porte par une exigence nommee : sans lui, le directeur general devrait approuver un agregat qu'aucune route ne lui permet de lire, et un brouillon serait perdu des le rechargement de l'ecran. Le trou de chemin lui-meme n'est PAS referme par cet arbitrage : il reste signale en ECART-L6-01.",
+      "a_corriger_dans": "docs/api.md ligne 131, par le redacteur du document, si le parametre est retenu."
+    },
+    {
+      "id": "ARB-L6-02",
+      "objet": "Le filtre ?periode de GET /pilotage/hypotheses est une DATE, pas une chaine de periode",
+      "constat": "docs/api.md ligne 131 publie « ?periode&statut » sans definir le type ni la semantique de 'periode'. Trois lectures etaient possibles : une chaine 'AAAA-MM', un couple (annee, semestre), ou une date.",
+      "decision": "DATE ISO 8601 (AAAA-MM-JJ). Filtre : jeux dont [date_debut, date_fin] CONTIENT cette date, bornes INCLUSES.",
+      "justification": "ARCHI-L6 standards.format_date interdit explicitement le couple (annee, mois) et la chaine 'AAAA-MM'. Les bornes incluses sont celles de la contrainte d'exclusion ex_jeu_hypotheses_periode_active, posee avec daterange(date_debut, date_fin, '[]') : un filtre et une contrainte ne doivent jamais dire deux choses differentes de la meme periode. L'acces est soutenu par l'index (filiale_id, date_debut, date_fin), deja prescrit par ARCHI-L6.",
+      "a_corriger_dans": "docs/api.md ligne 131."
+    },
+    {
+      "id": "ARB-L6-03",
+      "objet": "Le 422 de chevauchement de periode n'est PAS publie sur POST /pilotage/hypotheses, contrairement a docs/api.md ligne 133",
+      "constat": "docs/api.md ligne 133 annonce « 422 si Somme parts <> 100 % ou chevauchement de periode (RG-P14) » sur la creation. La seconde moitie est impossible a tenir sans casser deux exigences.",
+      "decision": "'periode_chevauchante' n'est publie QUE sur POST /pilotage/hypotheses/{id}/valider avec decision = 'approuve'. AUCUN controle de chevauchement a la creation.",
+      "justification": "DEUX RAISONS MESURABLES, toutes deux dans ARCHI-L6. (a) La contrainte d'exclusion porte WHERE (statut = 'actif') : un jeu neuf est 'brouillon', elle ne le regarde pas — un controle applicatif a la creation serait donc une regle en deux exemplaires, dont une sans filet. (b) EF-P6.9 autorise TROIS scenarios en brouillon sur la MEME periode, et EF-P6.6 impose qu'une revision reparte en brouillon sur la periode du jeu revise : un controle a la creation interdirait les deux. Le test (b) d'ARCHI-L6 strategie_tests.test_de_RG_P14 exige d'ailleurs que « deux jeux brouillon chevauchants » soient ACCEPTES.",
+      "a_corriger_dans": "docs/api.md ligne 133 : deplacer la mention du chevauchement vers la ligne 135."
+    },
+    {
+      "id": "ARB-L6-04",
+      "objet": "La borne de 24 mois est verifiee par le SERVICE et non par la FormRequest",
+      "constat": "date_fin < date_debut + 24 mois est une contrainte purement formelle : les deux champs sont dans le corps, une regle de FormRequest suffirait techniquement. Mais ARCHI-L6 conventions.gestion_erreurs publie 'periode_trop_longue' comme un code metier, et la regle du code d'erreur veut qu'un refus de FormRequest soit un 422 DE FORME SANS code.",
+      "decision": "La borne n'est PAS une regle de FormRequest. Elle est verifiee par Pilotage\\\\Services\\\\AgregatJeuHypotheses::ecrire(), qui jette 'periode_trop_longue' en 422 metier, et elle est doublee en base par le CHECK (date_fin < date_debut + INTERVAL '24 months').",
+      "justification": "Si la FormRequest l'attrapait, le code publie par ARCHI-L6 ne serait JAMAIS rendu : le client ecrirait une branche morte sur son chemin d'erreur, c'est-a-dire du code non teste sur le chemin le moins teste. Entre supprimer le code et deplacer le controle, c'est le contrat d'architecture qui fait foi sur les codes. La regle inverse reste appliquee a date_fin >= date_debut, qui est bien un 422 DE FORME sans code."
+    },
+    {
+      "id": "ARB-L6-05",
+      "objet": "'libelle' est OBLIGATOIRE dans le corps de POST /pilotage/hypotheses, alors que docs/api.md ligne 132 ne le mentionne pas",
+      "constat": "docs/api.md ligne 132 enumere objectif_ca, date_debut, date_fin, taux_closing, taux_piste_offre, rdv_moyens_par_offre, lignes, mensuel et commerciaux. 'libelle' n'y figure pas. Or docs/schema-donnees.md ligne 577 et ARCHI-L6 modele_donnees posent libelle varchar(120) NOT NULL avec CHECK (btrim(libelle) <> '').",
+      "decision": "'libelle' entre dans 'required', avec minLength 1 et maxLength 120.",
+      "justification": "C'EST LA LECON NUMERO UN DES LOTS PRECEDENTS. Un client conforme a la seule ligne 132 aurait omis le champ et recu un 500 SUR UNE REQUETE LICITE. C'est exactement le defaut mesure en L4 sur EcritureArticle.categorie_solution_id, ou le contrat declarait facultatif ce que la migration exigeait — et la aussi, c'etait le contrat qui avait tort.",
+      "a_corriger_dans": "docs/api.md ligne 132."
+    },
+    {
+      "id": "ARB-L6-06",
+      "objet": "Quand la cascade est calculee et ecrite — ARCHI-L6 nomme l'ecrivain mais pas l'appelant",
+      "constat": "ARCHI-L6 impose Pilotage\\\\Services\\\\EnregistrementCascade comme SEUL ecrivain de pilotage.cascade_calculee, et precise qu'elle est recalculee une derniere fois dans la transaction d'activation. Il ne dit pas qui l'appelle avant. Sans reponse, GET /pilotage/cascade sur un jeu 'brouillon' rendrait un 404 ou un tableau vide, et personne ne saurait lequel.",
+      "decision": "EnregistrementCascade est appelee a DEUX moments, et a deux seulement : (1) a la fin de la transaction de Pilotage\\\\Services\\\\AgregatJeuHypotheses::ecrire(), de sorte que TOUT jeu possede une cascade des sa creation ; (2) par Pilotage\\\\Services\\\\CycleVieJeuHypotheses::valider() sur decision = 'approuve', AVANT le changement de statut. GET /pilotage/cascade rend donc toujours une cascade, quel que soit le statut du jeu.",
+      "justification": "EF-P6.5 (Must) demande au directeur general de valider ; il ne peut le faire a l'aveugle. Faire calculer la cascade des la creation lui donne la vue dont il a besoin, sans route supplementaire et sans deuxieme ecrivain. L'appel par AgregatJeuHypotheses ne viole PAS le seuil ecrivains_de_cascade_calculee = 1 : il delegue, et ne nomme ni CascadeCalculee:: ni cascade_calculee, ce que la commande de controle verifie par grep."
+    },
+    {
+      "id": "ARB-L6-07",
+      "objet": "POST /pilotage/cascade/simuler ne publie AUCUN code metier, pas meme 'somme_parts_lignes_invalide'",
+      "constat": "La somme des parts doit valoir 100 % pour qu'une cascade ait un sens. Sur POST /pilotage/hypotheses, ce refus porte le code 'somme_parts_lignes_invalide', jete par AgregatJeuHypotheses::ecrire(). Sur simuler, aucun agregat n'est ecrit et ce service n'est PAS traverse.",
+      "decision": "La somme est verifiee par Modules\\\\Pilotage\\\\Http\\\\Requests\\\\SimulerCascadeRequest, donc en 422 DE FORME, SANS code. Aucun code metier n'est publie sur cette operation.",
+      "justification": "La regle du code d'erreur d'ARCHI-L6 est explicite : tout code publie doit etre adosse a un jet d'exception identifiable dans un Service. Publier ici un code que personne ne jette ferait ecrire au client une branche morte. Le contrat dit donc au client, en clair, que le meme defaut se signale differemment selon la route — mieux vaut une asymetrie ecrite qu'une promesse fausse."
+    },
+    {
+      "id": "ARB-L6-08",
+      "objet": "POST /pilotage/cascade/simuler est autorise par JeuHypothesesPolicy::create, appelee en forme CLASSE",
+      "constat": "ADR-L6-09 fixe CINQ methodes de Policy pour L6 — view, create, update, soumettre, valider — et interdit d'en ajouter une sixieme. Il ne dit pas laquelle garde la simulation, qui ne porte sur aucun objet persiste.",
+      "decision": "Gate::authorize('create', JeuHypotheses::class). Responsable commercial seul ; le directeur general de filiale recoit 403.",
+      "justification": "Simuler est un geste de REDACTION d'hypotheses — on essaie une variante avant de l'ecrire. La matrice du CDC Pilocom § 9 donne « C L M » au responsable et « L V » au directeur general : il valide, il ne redige pas. Rattacher la simulation a create evite une sixieme methode que l'ADR interdit, et evite surtout une Policy de plus qui ne serait atteinte par rien (BUG-L1-16). CONSEQUENCE ASSUMEE ET ECRITE : un directeur general ne peut pas simuler. S'il doit le pouvoir, c'est une decision MOA, pas un correctif de developpeur."
+    },
+    {
+      "id": "ARB-L6-09",
+      "objet": "Les quatre formules des valeurs observees d'EF-P6.8 sont fixees ici, faute de source",
+      "constat": "docs/calculs.md ne comporte AUCUN paragraphe sur les valeurs observees. ARCHI-L6 les nomme — ticket moyen observe, taux de closing observe, rendez-vous moyens observes, taux piste vers offre observe — et impose la regle du null, mais ne publie pas les formules. Sans decision, chaque developpeur en inventerait une.",
+      "decision": "Sur le CUMUL des instantanes mensuels du jeu, en arithmetique entiere : ticket_moyen = demiSup(ca_signe / affaires), null si affaires = 0 ; taux_closing = affaires / offres_emises, null si offres_emises = 0 ; rdv_moyens_par_offre = rdv_effectues / offres_emises, null si offres_emises = 0 ; taux_piste_offre = offres_emises / pistes_qualifiees, null si pistes_qualifiees = 0. Hypothese de reference du ticket moyen : moyenne des ticket_moyen PONDEREE par les parts, en entiers.",
+      "justification": "Ces quatre formules ne mobilisent QUE des grandeurs deja definies et dont les sources sont fermees par ADR-L6-03 : aucune table nouvelle, aucune source hors core et pilotage, aucun risque de dependance vers suivi. Elles sont l'exact miroir des trois hypotheses du jeu, ce qui est la seule facon de les comparer sans table de correspondance. Elles restent portees a la MOA en AMB-L6-03 : je distingue ce que j'ai lu de ce que j'ai deduit."
+    },
+    {
+      "id": "ARB-L6-10",
+      "objet": "La resolution du jeu actif vit dans CycleVieJeuHypotheses, pas dans un service dedie",
+      "constat": "ADR-L6-09 impose que GET /pilotage/cascade et GET /pilotage/suivi-periode resolvent le jeu actif couvrant la date du jour quand jeu_id est absent, et rendent 409 'aucun_jeu_actif' sinon. Il ne nomme ni le service ni la methode. Or la regle du code d'erreur exige que tout code publie nomme le fichier et la methode qui le jettent.",
+      "decision": "Pilotage\\\\Services\\\\CycleVieJeuHypotheses::jeuActifCouvrant(int $filialeId, CarbonInterface $jour): JeuHypotheses, qui jette ConflitDonnees('aucun_jeu_actif').",
+      "justification": "DEUX RAISONS. (1) CycleVieJeuHypotheses est deja le GARDIEN de l'etat du jeu : « quel jeu est actif aujourd'hui » est une question d'etat, pas de calcul. (2) CONTRAINTE MESUREE, ET ELLE EST DECISIVE : le seuil ecrivains_du_jeu_d_hypotheses d'ARCHI-L6 se verifie par un grep qui exclut nommement Services/(AgregatJeuHypotheses|CycleVieJeuHypotheses|RevisionJeuHypotheses|SuiviDePeriode|EnregistrementCascade).php. Un service nouveau, meme en lecture seule, nommant 'jeu_hypotheses' ou 'JeuHypotheses::' ferait ECHOUER cette porte. Le placer dans un fichier deja exclu est la seule solution qui ne demande ni a rouvrir ARCHI-L6, ni a affaiblir un seuil."
+    },
+    {
+      "id": "ARB-L6-11",
+      "objet": "POST /pilotage/cascade/simuler rend 200 et non 201",
+      "constat": "docs/api.md table des conventions ligne 10 admet « 200 / 201 succes » sans discriminer, et toutes les creations des contrats precedents publient 201.",
+      "decision": "200 OK. Le corps porte en outre un champ constant persiste = false.",
+      "justification": "RIEN N'EST CREE : aucun identifiant, aucune ligne, aucun etat. Publier 201 ferait chercher a un client genere un en-tete Location qui n'existera jamais, et l'inviterait a croire qu'une ressource est adressable. Le champ persiste rend l'intention lisible dans la reponse elle-meme, et non seulement dans la documentation."
+    }
+  ],
+  "x-ecarts-constates": [
+    {
+      "id": "ECART-L6-01",
+      "gravite": "MAJEUR — fonctionnalite non adressable",
+      "objet": "AUCUNE ROUTE DE MODIFICATION D'UN JEU D'HYPOTHESES N'EST PUBLIEE PAR docs/api.md, ALORS QU'ADR-L6-04 EN SUPPOSE UNE",
+      "constat_mesure": "docs/api.md lignes 131-136 publie GET et POST /pilotage/hypotheses, POST /{id}/soumettre, POST /{id}/valider, GET /{id}/observe. NI PATCH, NI PUT, NI GET /{id}. ARCHI-L6 standards.style_api enumere exactement ces sept chemins. Or ADR-L6-04 decision ecrit « creation ET MODIFICATION remplacent l'ensemble en une transaction », consequence 2 parle du « corps de MODIFICATION », et son option A retenue justifie le refus du directeur general par « le responsable CORRIGE et resoumet ». ADR-L6-09 impose par ailleurs une methode de Policy 'update' parmi les cinq.",
+      "consequences_mesurables": "QUATRE, comptees et non estimees. (1) Un brouillon ne peut JAMAIS etre modifie : la seule facon de corriger une virgule est de creer un nouveau jeu. (2) Le refus du directeur general ramene le jeu en 'brouillon' et degele l'agregat — pour rien, puisqu'aucune route ne permet de le reecrire : la boucle « corrige et resoumet » d'ADR-L6-04 EST ROMPUE. (3) JeuHypothesesPolicy::update ne serait atteinte par AUCUNE route : c'est la definition exacte de BUG-L1-16, defaut OUVERT au registre, et ADR-L6-09 s'interdit precisement d'en creer. (4) Les codes 409 'jeu_fige' et 'cascade_figee' d'ARCHI-L6 conventions.gestion_erreurs n'ont AUCUN producteur atteignable et ne sont donc publies sur aucune operation de ce contrat.",
+      "ce_que_ce_contrat_a_fait": "Il n'invente pas la route : une route inventee est un besoin invente, et docs/api.md fait autorite sur les chemins. Il publie les huit operations reelles, il ne publie aucun code sans producteur, et il attenue le cas le plus grave — la lecture impossible de l'agregat — par le parametre 'detail' d'ARB-L6-01, qui n'ajoute aucun chemin.",
+      "a_trancher_par": "Chef de projet et MOA, AVANT le demarrage de dev-backend. Deux issues seulement : soit docs/api.md publie PATCH /pilotage/hypotheses/{id} (corps identique a la creation, autorise par JeuHypothesesPolicy::update, refusant tout jeu hors 'brouillon' en 409 'jeu_fige') et ce contrat est complete ; soit ADR-L6-04, ADR-L6-09 et les codes 'jeu_fige' et 'cascade_figee' sont amendes pour reconnaitre qu'un jeu n'est jamais modifie apres sa creation. LA PREMIERE EST LA SEULE COMPATIBLE AVEC EF-P6.5."
+    },
+    {
+      "id": "ECART-L6-02",
+      "gravite": "MAJEUR — deux exigences du cahier des charges sans chemin",
+      "objet": "EF-P6.6 (REVISION d'un jeu active) et EF-P6.7 (DUPLICATION sur la periode suivante) n'ont AUCUNE route publiee",
+      "constat_mesure": "ARCHI-L6 impose Pilotage\\\\Services\\\\RevisionJeuHypotheses, « UNE SEULE implementation pour deux besoins : copie integrale de l'agregat dans un nouveau jeu en brouillon, avec revision_de_id renseigne (revision) ou nul et dates decalees (duplication) ». La colonne pilotage.jeu_hypotheses.revision_de_id existe au dictionnaire (docs/schema-donnees.md ligne 582) et ARCHI-L6 lui pose un CHECK et un index. AUCUNE ligne de docs/api.md n'expose de chemin pour declencher l'un ou l'autre.",
+      "consequences_mesurables": "TROIS. (1) EF-P6.6 est inatteignable : « modifier un jeu active » n'a aucun geste possible, alors que le gel par trigger le rend par ailleurs impossible directement — l'exigence est donc bloquee des deux cotes. (2) revision_de_id vaudra null sur 100 % des lignes creees par L6, et l'index pose dessus ne servira rien. (3) RevisionJeuHypotheses, service impose par ARCHI-L6, n'aurait AUCUN appelant.",
+      "ce_que_ce_contrat_a_fait": "Il REFUSE revision_de_id dans le corps de creation, en 422 DE FORME : l'accepter laisserait un client fabriquer une filiation que rien ne verifie, sur un jeu qui n'est pas une copie. Il PUBLIE revision_de_id en lecture, parce que la colonne existe et sera renseignee des qu'un chemin sera ouvert — un client qui ne saurait pas le lire afficherait une revision comme un jeu sans histoire.",
+      "a_trancher_par": "Chef de projet et MOA. Issue attendue : docs/api.md publie POST /pilotage/hypotheses/{id}/reviser et POST /pilotage/hypotheses/{id}/dupliquer, ou l'un des deux avec un corps discriminant. Tant que ce n'est pas fait, EF-P6.6 et EF-P6.7 doivent etre declares NON LIVRES par L6, et non presumes livres."
+    },
+    {
+      "id": "ECART-L6-03",
+      "gravite": "MOYEN — deja tranche par ARCHI-L6, rappele ici pour la recette",
+      "objet": "EF-P7.7 (Must) est servi dans sa DETECTION et non dans son EMISSION",
+      "constat_mesure": "ADR-L6-06 a tranche pour l'option B : core.notification n'est PAS migree et pilotage n'emet aucune notification, docs/lots.md ligne 15 placant « notifications » dans le lot L7. La table est pourtant DECRITE au dictionnaire (docs/schema-donnees.md lignes 374-426), VALIDEE par la MOA le 14/09/2026, et sa liste blanche porte deja le type 'statut_periode_degrade' (ligne 413).",
+      "consequences_mesurables": "A la fin de L6, PERSONNE N'EST PREVENU. Un responsable commercial ou un directeur general qui n'ouvre pas GET /pilotage/suivi-periode ne saura pas que sa periode est passee en Vigilance ou A risque. La degradation A L'INTERIEUR d'un mois n'est meme pas conservee : l'upsert de la tache planifiee l'ecrase, et elle ne survit que dans une ligne de journal applicatif qui n'est ni cloisonnee par filiale ni soumise a une Policy — elle ne pourra donc jamais servir de preuve qu'une alerte a eu lieu.",
+      "ce_que_ce_contrat_a_fait": "Il l'ecrit en clair a trois endroits — invariant 5 de l'entete, description de GET /pilotage/suivi-periode, descriptions de 'alerte_ecart' et de 'degradation' — pour qu'AUCUN CLIENT N'ATTENDE UN CANAL QUI N'EXISTE PAS. Il ne publie ni champ 'alerte_envoyee', ni 'notifie_at', ni code 'alerte_non_envoyee', ni route de notification.",
+      "a_trancher_par": "Deja tranche par ADR-L6-06. A INSCRIRE EN TETE DU PERIMETRE DE L7, avec les trois decisions manquantes que L7 retrouvera : canal des deux types de pilotage, resolution de « le responsable commercial et le directeur general » vers des comptes, et reserve R-01 (preferences de notification d'EF-13.6, aucune table ne les porte)."
+    },
+    {
+      "id": "ECART-L6-04",
+      "gravite": "MINEUR — coherence documentaire",
+      "objet": "docs/api.md ligne 133 place le 422 de chevauchement sur la creation, ou il est impossible",
+      "constat_mesure": "Voir ARB-L6-03. La contrainte ex_jeu_hypotheses_periode_active porte WHERE (statut = 'actif') ; EF-P6.9 et EF-P6.6 exigent que des brouillons chevauchants soient acceptes ; le test (b) d'ARCHI-L6 strategie_tests.test_de_RG_P14 l'impose.",
+      "consequences_mesurables": "Un client ecrirait une branche d'erreur 'periode_chevauchante' sur la creation, qui ne serait jamais rendue, et n'en ecrirait pas sur la validation, ou elle sera rendue.",
+      "ce_que_ce_contrat_a_fait": "Le code est publie sur POST /{id}/valider uniquement, avec ses DEUX producteurs nommes.",
+      "a_trancher_par": "Redacteur de docs/api.md : deplacer la mention de la ligne 133 vers la ligne 135."
+    },
+    {
+      "id": "ECART-L6-05",
+      "gravite": "MINEUR — a verifier avant la premiere migration",
+      "objet": "AUCUNE DES SIX TABLES DE L6 N'EXISTE EN BASE : tous les types publies ici sont PRESCRIPTIFS",
+      "constat_mesure": "database/migrations/pilotage/ s'arrete a 2026_09_18_000414 (liste complete verifiee le 23/09/2026). jeu_hypotheses, hypothese_ligne, repartition_mensuelle, repartition_commercial, cascade_calculee et suivi_periode ne sont PAS migrees. La contrainte ex_jeu_hypotheses_periode_active et les index uq_hypothese_ligne, uq_repartition_mensuelle, uq_repartition_commercial, uq_cascade_total, uq_cascade_ligne et uq_suivi_periode n'existent pas davantage. L'extension btree_gist non plus (mesuree a 0 par ARCHI-L6).",
+      "consequences_mesurables": "Les noms de contraintes cites dans ce contrat — et en particulier ex_jeu_hypotheses_periode_active, sur lequel un service va filtrer un SQLSTATE 23P01 — n'ont pas pu etre LUS dans une migration. En L4, une coquille sur un nom de contrainte (uq_article_reference_filiale au lieu de uq_article_filiale_reference) aurait rendu un 500 la ou le contrat publiait un 409.",
+      "ce_que_ce_contrat_a_fait": "Il le dit dans son entete plutot que de le taire, et il impose a dev-backend une confrontation ligne a ligne AVANT de coder les services : chaque type, chaque NOT NULL et chaque nom de contrainte de ce contrat contre la migration reellement ecrite, tout ecart remonte au tech-lead.",
+      "a_trancher_par": "Personne — c'est une obligation de verification, pas une decision. Elle est close le jour ou les migrations de L6 sont ecrites et confrontees."
+    }
+  ],
+  "x-ambiguites-moa": [
+    {
+      "id": "AMB-L6-01",
+      "objet": "Duree maximale d'une periode d'hypotheses : 24 mois est une LECTURE DE L'ARCHITECTE",
+      "constat": "AUCUNE exigence ne fixe de duree maximale a une periode. L'exemple du CDC Pilocom § 6.3 porte sur neuf mois. ARCHI-L6 pose CHECK (date_fin < date_debut + INTERVAL '24 months') et le trace lui-meme comme une lecture (AMB-L6-03 de son propre registre).",
+      "effet_sur_ce_contrat": "Le corps de creation plafonne 'mensuel' a 24 elements et publie le code 422 'periode_trop_longue'. GET /pilotage/cascade et GET /pilotage/suivi-periode ne sont pas pagines PARCE QUE cette borne existe : la lever obligerait a les paginer, donc a rendre les totaux invisibles.",
+      "a_trancher_par": "MOA. Question exacte : une periode d'hypotheses peut-elle depasser deux ans ? Si oui, la borne saute ET les deux routes de lecture doivent etre repensees.",
+      "reprise_de": "ARCHI-L6 ambiguites_moa_a_trancher."
+    },
+    {
+      "id": "AMB-L6-02",
+      "objet": "Le motif du refus d'un jeu par le directeur general n'est conserve nulle part",
+      "constat": "EF-P6.5 demande la validation du directeur general et ne dit rien du refus. Aucune colonne du dictionnaire ne porte un motif. ADR-L6-04 refuse d'inventer 'motif_rejet' et le porte a la MOA.",
+      "effet_sur_ce_contrat": "Le corps de POST /{id}/valider est { decision } et RIEN D'AUTRE ; un champ 'commentaire' ou 'motif' y est un 422 DE FORME. Le responsable saura que c'est refuse, PAS POURQUOI — et il devra le demander de vive voix. QUI a refuse et QUAND existe, dans core.journal_audit.",
+      "a_trancher_par": "MOA. Question exacte : le directeur general doit-il motiver son refus, et ce motif doit-il etre conserve et relisible ? Si oui, il faut une colonne au dictionnaire AVANT la premiere migration de L6 — apres, c'est une migration de plus sur une table gelee par trigger."
+    },
+    {
+      "id": "AMB-L6-03",
+      "objet": "Les formules des quatre valeurs observees d'EF-P6.8 ne figurent dans AUCUN document",
+      "constat": "docs/calculs.md ne comporte aucun paragraphe sur les valeurs observees ; ARCHI-L6 les nomme et impose la regle du null, sans publier les formules. En particulier, le ticket moyen est une hypothese PAR LIGNE D'OFFRE, alors que les trois autres hypotheses sont au niveau du jeu : la grandeur observee correspondante n'a pas de definition evidente.",
+      "effet_sur_ce_contrat": "Les quatre formules sont fixees par ARB-L6-09, au niveau du JEU et sur le cumul des instantanes mensuels. Le ticket moyen de reference est la moyenne des ticket_moyen ponderee par les parts.",
+      "a_trancher_par": "MOA. DEUX questions exactes. (1) Le ticket moyen observe se lit-il au niveau du jeu, ou LIGNE D'OFFRE PAR LIGNE D'OFFRE ? La seconde lecture est plus riche mais exige d'attribuer chaque devis signe a une ligne d'offre par sa piste, ce qui n'est pas dans les sources fermees d'ADR-L6-03. (2) L'observation porte-t-elle sur TOUTE la periode ecoulee, ou sur une fenetre glissante ?"
+    },
+    {
+      "id": "AMB-L6-04",
+      "objet": "Le sens du franchissement de seuil n'est pas defini : un ecart FAVORABLE alerte-t-il ?",
+      "constat": "EF-P7.7 parle du « franchissement d'un seuil d'ecart parametrable » et EF-P6.8 d'un ecart entre hypothese et observe. Aucun des deux ne dit si depasser son objectif declenche la meme alerte que le manquer, ni si l'egalite au seuil compte comme un franchissement.",
+      "effet_sur_ce_contrat": "DECISION ECRITE, DIFFERENTE SELON LA ROUTE, ET C'EST DELIBERE. Sur GET /pilotage/suivi-periode, alerte = ecart DEFAVORABLE et |ecart| > seuil, comparaison STRICTE : depasser son objectif n'est pas un risque. Sur GET /pilotage/hypotheses/{id}/observe, alerte = |ecart| > seuil DANS LES DEUX SENS : une hypothese trop pessimiste est une hypothese a revoir autant qu'une hypothese trop optimiste. L'egalite ne declenche dans aucun des deux cas.",
+      "a_trancher_par": "MOA. Question exacte : un commercial en avance sur son objectif doit-il apparaitre en alerte ? Et l'atteinte exacte du seuil est-elle un franchissement ?"
+    },
+    {
+      "id": "AMB-L6-05",
+      "objet": "Aucun chemin de rattrapage pour un mois sans instantane",
+      "constat": "La tache planifiee quotidienne ecrit un instantane par (jeu, mois). Si elle n'a pas tourne pendant un mois — panne, deploiement, module active en cours de periode —, ce mois n'aura JAMAIS de snapshot fidele : sa ligne, ecrite en retard, portera un pipeline qui n'est pas le sien, et le drapeau snapshot_tardif le dira sans le reparer (ADR-L6-03 consequence 3). ARCHI-L6 le porte deja en dette assumee.",
+      "effet_sur_ce_contrat": "Le contrat expose la lacune plutot que de la masquer : realise = null, statut = null, calcule_at = null sur un mois sans instantane, et snapshot_tardif = true sur un instantane pris apres la fin de son mois. AUCUNE ROUTE DE RATTRAPAGE n'est publiee — docs/api.md n'en propose aucune, et une route de recalcul inventee serait un besoin invente.",
+      "a_trancher_par": "MOA et chef de projet. Question exacte : un mois sans instantane doit-il pouvoir etre recalcule a la demande, en sachant que son pipeline ne sera PAS celui de l'epoque ? Si oui, cela suppose une route ou une commande artisan, et une decision sur ce que vaut un chiffre reconstitue."
+    },
+    {
+      "id": "AMB-L6-06",
+      "objet": "Sans repartition par commercial, AUCUN commercial ne voit les hypotheses de sa filiale",
+      "constat": "EF-P6.4 (repartition par commercial) est de priorite Should : un jeu sans aucune ligne de repartition est un agregat VALIDE. ADR-L6-09 lit « les siens » de la matrice du CDC Pilocom § 9 comme « les jeux ou j'ai une part ». Les deux ensemble donnent : repartition absente, donc aucun commercial n'a de part, donc aucun commercial ne voit ni le jeu, ni sa cascade, ni son suivi de periode.",
+      "effet_sur_ce_contrat": "GET /pilotage/hypotheses rend une liste VIDE a ces commerciaux — 200, pas 403 ; GET /pilotage/cascade et GET /pilotage/suivi-periode leur rendent 403. C'est ecrit dans les trois descriptions concernees pour que la recette ne le prenne pas pour un defaut.",
+      "a_trancher_par": "MOA. Question exacte : un commercial doit-il voir l'objectif de sa filiale meme lorsqu'aucune part ne lui est attribuee ? Si oui, la lecture de « les siens » change et ADR-L6-09 est a amender.",
+      "reprise_de": "ARCHI-L6 ambiguites_moa_a_trancher, non levee a ce jour."
+    },
+    {
+      "id": "AMB-L6-07",
+      "objet": "Le directeur general de filiale ne peut pas simuler une cascade",
+      "constat": "EF-P7.9 (« simuler l'impact d'une modification ») ne nomme pas de role. ADR-L6-09 interdit une sixieme methode de Policy et donne « C L M » au responsable commercial, « L V » au directeur general.",
+      "effet_sur_ce_contrat": "POST /pilotage/cascade/simuler est garde par JeuHypothesesPolicy::create : un directeur general recoit 403 (ARB-L6-08).",
+      "a_trancher_par": "MOA. Question exacte : le directeur general doit-il pouvoir essayer une variante avant d'approuver un jeu ? Si oui, il faut soit elargir le predicat de create, soit une sixieme methode de Policy — et alors ADR-L6-09 est a rouvrir."
+    },
+    {
+      "id": "AMB-L6-08",
+      "objet": "Apres L6, un dirigeant groupe n'a aucune vue consolidee",
+      "constat": "GET /pilotage/previsions/groupe (docs/api.md ligne 144) releve du lot L7. Le dirigeant groupe lit donc filiale par filiale, en envoyant X-Filiale-Id — et sans cet en-tete, le middleware module:pilotage lui rend 404, pas une liste.",
+      "effet_sur_ce_contrat": "Aucune route de consolidation n'est publiee. Le comportement du 404 sans X-Filiale-Id est ecrit dans la description du parametre, pour qu'il ne soit pas impute aux donnees.",
+      "a_trancher_par": "Chef de projet. A confirmer comme perimetre de L7 et a annoncer en recette de L6, plutot que decouvert par un dirigeant qui cherche son tableau consolide."
+    }
+  ],
+  "x-ruptures-de-compatibilite": [
+    {
+      "objet": "AUCUNE.",
+      "nature": "Ce contrat n'ajoute, ne retire ni ne modifie AUCUN chemin, AUCUN schema et AUCUN champ des contrats geles API-L1, API-L2, API-L3, API-L4 et API-L5.",
+      "verification": "Les huit operations vivent toutes sous /pilotage/hypotheses*, /pilotage/cascade* et /pilotage/suivi-periode, qu'API-L5 declarait explicitement HORS PERIMETRE et absents a dessein. Les schemas transverses repris — Meta, ErreurValidation, ErreurMetier, UtilisateurResume, LigneOffreResume — sont recopies A L'IDENTIQUE d'API-L5 dans leur structure ; seules leurs descriptions sont enrichies des codes propres a L6, ce qui n'est pas une rupture de contrat pour un client.",
+      "un_point_a_surveiller": "API-L5 publie sur GET /pilotage/pipeline un champ 'couverture' dont la valeur est null « faute d'objectif, les objectifs appartenant au lot L6 ». L6 CREE ces objectifs. CE CONTRAT NE MODIFIE PAS API-L5 et 'couverture' reste donc null apres L6 : renseigner ce champ serait une modification d'un contrat gele, et elle n'a PAS ete faite ici. A porter au chef de projet comme un point ouvert, et non a decider par un developpeur au detour d'une Resource."
+    }
+  ]
+}
