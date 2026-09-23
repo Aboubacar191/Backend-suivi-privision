@@ -38,7 +38,7 @@ partagent un seul back-end et une seule base.
 ```
 app/Modules/{Core,Suivi,Pilotage}/
     Models/  Services/  Policies/  Http/{Controllers,Requests,Resources}/
-    Events/  Listeners/  Contracts/
+    Events/  Listeners/  Contracts/  Jobs/  Console/Commands/
 database/migrations/{core,suivi,pilotage}/
 tests/{Unit,Feature}/{Core,Suivi,Pilotage}/
 ```
@@ -63,7 +63,7 @@ cp .env.example .env && php artisan key:generate
 composer install && php artisan migrate --seed
 php artisan test              # tous les tests
 ./vendor/bin/pint             # style
-./vendor/bin/phpstan analyse  # analyse statique
+composer analyse               # analyse statique (memory_limit=256M, mesuré nécessaire — BUG-L4-06)
 ```
 
 > Sans `.env`, la configuration retombe sur le port PostgreSQL par défaut (5432) —

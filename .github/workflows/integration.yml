@@ -115,7 +115,7 @@ jobs:
         run: ./vendor/bin/pint --test
 
       - name: Porte 2 — analyse statique (Larastan)
-        run: ./vendor/bin/phpstan analyse --no-progress
+        run: composer analyse
 
       # Corrige BUG-11 (QA-L0) : phpmd/phpmd 2.15 est installe et phpmd.xml
       # est en place depuis le depot, mais n'etait cable sur aucune porte.
