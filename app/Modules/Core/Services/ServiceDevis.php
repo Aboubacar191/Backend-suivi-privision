@@ -85,7 +85,7 @@ class ServiceDevis
                 // fournit pas) sont explicitees ici : create() ne relit
                 // jamais les DEFAULT, et API-L2 components.schemas.Devis
                 // les declare NON nullables.
-                return Devis::query()->create([
+                return $this->inserer([
                     'total_ht' => 0,
                     'total_tva' => 0,
                     'total_ttc' => 0,
@@ -113,6 +113,71 @@ class ServiceDevis
                 throw $exception;
             }
         });
+    }
+
+    /**
+     * ARCHI-L4-ADDENDUM § adr[0] ADR-L4-09, conventions.services_imposes_amendes
+     * — RG-14, RG-33. Modules\Core\Services\ServiceDevis devient l'unique
+     * point d'insertion de core.devis du projet (seuils_qualite.
+     * points_d_insertion_de_core_devis = 1) : Modules\Suivi\Services\
+     * VersionDevis::creer() delegue ICI l'INSERT de l'en-tete de la nouvelle
+     * version et la bascule de la source, au lieu de les ecrire lui-meme.
+     * N'OUVRE AUCUNE TRANSACTION (conventions.forme_de_l_appel_inter_module) :
+     * elle s'execute DANS celle ouverte par l'appelant de suivi, pour que la
+     * copie des lignes (suivi.ligne_devis, restee ecrite par suivi) et la
+     * creation de l'en-tete soient atomiques ensemble.
+     *
+     * CE QU'ELLE NE FAIT PAS (conventions.ce_que_creerVersion_fait_exactement) :
+     * aucune lecture du catalogue, aucun calcul de total, aucune allocation
+     * de numero, aucun evenement. AMB-L4-10 (transitions 'accepte'/'refuse'/
+     * 'expire' -> 'remplace') et AMB-L4-11 (date_validite non copiee) sont
+     * volontairement NON traitees ici : comportement identique a celui de
+     * Suivi\Services\VersionDevis avant deplacement.
+     */
+    public function creerVersion(Devis $source, Utilisateur $auteur): Devis
+    {
+        $nouveau = $this->inserer([
+            'filiale_id' => $source->filiale_id,
+            'piste_id' => $source->piste_id,
+            'version' => $source->version + 1,
+            'parent_id' => $source->getKey(),
+            'contact_destinataire_id' => $source->contact_destinataire_id,
+            'statut' => 'brouillon',
+            'total_ht' => $source->total_ht,
+            'total_tva' => $source->total_tva,
+            'total_ttc' => $source->total_ttc,
+            'total_recurrent_mensuel_ht' => $source->total_recurrent_mensuel_ht,
+            'duree_engagement_mois' => $source->duree_engagement_mois,
+            'devise' => $source->devise,
+            'remise_globale' => $source->remise_globale,
+            'mode_remise' => $source->mode_remise,
+            'externe' => $source->externe,
+            'numero' => null,
+            'pdf_path' => null,
+            'date_emission' => null,
+            'date_acceptation' => null,
+            'created_by' => $auteur->getKey(),
+            'updated_by' => $auteur->getKey(),
+        ]);
+
+        $source->statut = 'remplace';
+        $source->updated_by = $auteur->getKey();
+        $source->save();
+
+        return $nouveau;
+    }
+
+    /**
+     * ARCHI-L4-ADDENDUM § seuils_qualite.points_d_insertion_de_core_devis
+     * — UNIQUE point d'insertion d'une ligne core.devis de tout le projet
+     * (CTRL-L4-A). L'appel existant de creer() y est deplace sans
+     * changement ; creerVersion() le partage.
+     *
+     * @param  array<string, mixed>  $donnees
+     */
+    private function inserer(array $donnees): Devis
+    {
+        return Devis::query()->create($donnees);
     }
 
     /**

@@ -2,6 +2,7 @@
 
 namespace Modules\Suivi\Services;
 
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Modules\Core\Exceptions\ConflitDonnees;
 use Modules\Core\Exceptions\RefusMetier;
@@ -220,9 +221,9 @@ class CircuitValidationDevis
      * meme devis n'est plus 'en_attente'. Tri TOTAL : created_at croissant,
      * departage par niveau puis id.
      *
-     * @return \Illuminate\Support\Collection<int, ValidationDevis>
+     * @return Collection<int, ValidationDevis>
      */
-    public function fileAttente(Utilisateur $utilisateur, ?int $niveauDemande = null): \Illuminate\Support\Collection
+    public function fileAttente(Utilisateur $utilisateur, ?int $niveauDemande = null): Collection
     {
         $niveauxDecidables = $this->niveauxDecidablesPar($utilisateur);
 

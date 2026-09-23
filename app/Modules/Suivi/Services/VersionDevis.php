@@ -6,6 +6,13 @@ use Illuminate\Support\Facades\DB;
 use Modules\Core\Exceptions\ConflitDonnees;
 use Modules\Core\Models\Devis;
 use Modules\Core\Models\Utilisateur;
+use Modules\Core\Services\ActivationModule;
+use Modules\Core\Services\EmissionDevis;
+use Modules\Core\Services\JournalAudit;
+use Modules\Core\Services\PublicationEvenement;
+use Modules\Core\Services\ServiceDevis;
+use Modules\Core\Services\TransitionStatutDevis;
+use Modules\Core\Services\TransitionStatutPiste;
 use Modules\Suivi\Models\LigneDevis as LigneDevisModele;
 
 /**
@@ -15,6 +22,15 @@ use Modules\Suivi\Models\LigneDevis as LigneDevisModele;
  * NOUVEAU devis 'brouillon', version = version + 1, parent_id = source ;
  * COPIE PAR VALEURS (jamais par reference) toutes les lignes de la source ;
  * passe la source au statut 'remplace'. Le tout dans UNE transaction.
+ *
+ * ARCHI-L4-ADDENDUM § adr[0] ADR-L4-09 — L'EN-TETE DU DEVIS EST DESORMAIS
+ * ECRIT PAR core (Modules\Core\Services\ServiceDevis::creerVersion(),
+ * injecte par constructeur) : ce service N'INSERE PLUS de ligne core.devis
+ * ni ne bascule lui-meme la source en 'remplace' (seuils_qualite.
+ * points_d_insertion_de_core_devis = 1). Ce qui reste ICI : la garde
+ * garantirVersionnable(), l'ouverture de LA transaction, et la COPIE DES
+ * LIGNES (suivi.ligne_devis est une table de suivi, elle reste ecrite par
+ * suivi).
  *
  * RG-30 — LA COPIE EST UNE COPIE DE VALEURS : les lignes de la nouvelle
  * version portent les designations, prix unitaires et taux de TVA DE LA
@@ -29,6 +45,27 @@ use Modules\Suivi\Models\LigneDevis as LigneDevisModele;
 class VersionDevis
 {
     /**
+     * ARCHI-L4-ADDENDUM § standards.forme_de_l_appel_inter_module —
+     * injection de constructeur, jamais par facade ni resolution dynamique.
+     * VALEUR PAR DEFAUT REQUISE : tests/Feature/Suivi/Services/
+     * VersionDevisTest.php instancie ce service par `new VersionDevis`
+     * (hors conteneur), et ce fichier de test reste inchange (ADR-L4-09).
+     * Le conteneur Laravel resout normalement ServiceDevis par type-hint
+     * pour tout appel passant par lui (VersionDevisController) ; la valeur
+     * par defaut n'est evaluee que pour une instanciation directe.
+     */
+    public function __construct(
+        private readonly ServiceDevis $serviceDevis = new ServiceDevis(
+            new ActivationModule(new JournalAudit),
+            new EmissionDevis(
+                new TransitionStatutDevis,
+                new TransitionStatutPiste(new PublicationEvenement),
+                new PublicationEvenement,
+            ),
+        ),
+    ) {}
+
+    /**
      * @return Devis LA NOUVELLE VERSION (id different de $source)
      */
     public function creer(Devis $source, Utilisateur $auteur): Devis
@@ -36,25 +73,7 @@ class VersionDevis
         $this->garantirVersionnable($source);
 
         return DB::transaction(function () use ($source, $auteur): Devis {
-            $nouveau = Devis::query()->create([
-                'filiale_id' => $source->filiale_id,
-                'piste_id' => $source->piste_id,
-                'version' => $source->version + 1,
-                'parent_id' => $source->getKey(),
-                'contact_destinataire_id' => $source->contact_destinataire_id,
-                'statut' => 'brouillon',
-                'total_ht' => $source->total_ht,
-                'total_tva' => $source->total_tva,
-                'total_ttc' => $source->total_ttc,
-                'total_recurrent_mensuel_ht' => $source->total_recurrent_mensuel_ht,
-                'duree_engagement_mois' => $source->duree_engagement_mois,
-                'devise' => $source->devise,
-                'remise_globale' => $source->remise_globale,
-                'mode_remise' => $source->mode_remise,
-                'externe' => $source->externe,
-                'created_by' => $auteur->getKey(),
-                'updated_by' => $auteur->getKey(),
-            ]);
+            $nouveau = $this->serviceDevis->creerVersion($source, $auteur);
 
             $lignesSource = LigneDevisModele::query()
                 ->where('devis_id', $source->getKey())
@@ -79,10 +98,6 @@ class VersionDevis
                     'updated_by' => $auteur->getKey(),
                 ]);
             }
-
-            $source->statut = 'remplace';
-            $source->updated_by = $auteur->getKey();
-            $source->save();
 
             return $nouveau;
         });
