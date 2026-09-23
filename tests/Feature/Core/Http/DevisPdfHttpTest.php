@@ -136,7 +136,10 @@ class DevisPdfHttpTest extends TestCase
         $url = $reponse->json('pdf_url');
         $this->assertNotNull($url);
 
-        $telechargement = $this->get($url);
+        // SEC-L4-01 : le point de livraison exige desormais 'auth:sanctum'
+        // EN PLUS de 'signed' — l'appel authentifie remplace le lien nu.
+        $telechargement = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->get($url);
 
         $telechargement->assertOk();
         $telechargement->assertHeader('Content-Disposition');
@@ -167,7 +170,12 @@ class DevisPdfHttpTest extends TestCase
         );
         $this->assertNotSame($url, $urlAlteree);
 
-        $this->get($urlAlteree)->assertStatus(403);
+        // SEC-L4-01 : 'auth:sanctum' s'ajoute a 'signed', il ne le
+        // remplace pas — une signature alteree reste refusee (403) meme
+        // pour un appelant authentifie et legitime.
+        $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->get($urlAlteree)
+            ->assertStatus(403);
     }
 
     public function test_url_signee_expiree_est_refusee(): void
@@ -182,7 +190,11 @@ class DevisPdfHttpTest extends TestCase
             ['id' => $devis->getKey()],
         );
 
-        $this->get($urlExpiree)->assertStatus(403);
+        // SEC-L4-01 : meme remarque — une URL expiree reste refusee (403)
+        // meme pour un appelant authentifie.
+        $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->get($urlExpiree)
+            ->assertStatus(403);
     }
 
     public function test_devis_sans_pdf_path_est_refuse_a_la_livraison(): void
@@ -194,7 +206,50 @@ class DevisPdfHttpTest extends TestCase
 
         $url = URL::temporarySignedRoute('devis.pdf', now()->addMinutes(15), ['id' => $devis->getKey()]);
 
-        $this->get($url)->assertStatus(404);
+        // SEC-L4-01 : la route exige desormais 'auth:sanctum' ; sans lui la
+        // requete rendrait 401 avant meme d'atteindre le controleur.
+        $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->get($url)
+            ->assertStatus(404);
+    }
+
+    /**
+     * SEC-L4-01 (mission dev-backend) — LA PREUVE EXIGEE DE LA MISSION.
+     * Meme test que son homonyme de DevisBonAccordHttpTest, applique cette
+     * fois au point de livraison du PDF : une URL signee VALIDE pour un
+     * devis de la filiale A, appelee avec le jeton d'un utilisateur de la
+     * filiale B, doit etre refusee. AVANT LE CORRECTIF, cette sequence
+     * rendait 200 pour la meme raison exacte : 'auth:sanctum' absent de la
+     * route -> Auth::user() null -> Global Scope desactive (RGL0-05) ->
+     * Devis::query()->find($id) rendait le devis de la filiale A a
+     * n'importe qui. 404 ET NON 403 : un 403 confirmerait a l'appelant hors
+     * perimetre que ce devis existe.
+     */
+    public function test_telechargement_refuse_pour_devis_dune_autre_filiale_meme_avec_url_signee_valide(): void
+    {
+        $devis = $this->devisAvecPdf();
+
+        // L'URL signee est generee ici DIRECTEMENT (comme le ferait
+        // DevisResource pour un appelant legitime de la filiale A) : elle
+        // est donc VALIDE, non expiree, et cible un devis qui porte bien un
+        // pdf_path. Les trois autres controles sont donc satisfaits par
+        // construction ; seul le quatrieme (cloisonnement par filiale) est
+        // sous test ici.
+        $url = URL::temporarySignedRoute(
+            'devis.pdf',
+            now()->addMinutes(15),
+            ['id' => $devis->getKey()],
+        );
+
+        $autreGroupe = Groupe::factory()->create();
+        $autreFiliale = Filiale::factory()->for($autreGroupe)->create();
+        $autreCommercial = Utilisateur::factory()->create(['filiale_id' => $autreFiliale->getKey()]);
+        $autreCommercial->assignRole('commercial');
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($autreCommercial))
+            ->get($url);
+
+        $reponse->assertStatus(404);
     }
 
     /**
@@ -264,7 +319,10 @@ class DevisPdfHttpTest extends TestCase
             ['id' => $devis->getKey()],
         );
 
-        $reponseExpiree = $this->get($urlExpiree);
+        // SEC-L4-01 : la route exige desormais 'auth:sanctum' ; sans lui la
+        // requete rendrait 401 avant meme d'atteindre ValidateSignature.
+        $reponseExpiree = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->get($urlExpiree);
         $reponseExpiree->assertStatus(403);
         $this->assertStringNotContainsString($devis->pdf_path, $reponseExpiree->getContent());
         $this->assertStringNotContainsString('"pdf_path"', $reponseExpiree->getContent());
@@ -275,7 +333,8 @@ class DevisPdfHttpTest extends TestCase
         ]);
         $urlSansPdf = URL::temporarySignedRoute('devis.pdf', now()->addMinutes(15), ['id' => $devisSansPdf->getKey()]);
 
-        $reponse404 = $this->get($urlSansPdf);
+        $reponse404 = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->get($urlSansPdf);
         $reponse404->assertStatus(404);
         $this->assertStringNotContainsString('pdf_path', $reponse404->getContent());
     }

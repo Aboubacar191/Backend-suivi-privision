@@ -65,17 +65,48 @@ Route::prefix('v1')->group(function (): void {
 
     // --- Amendement MOA du 17/09/2026 (docs/decisions.md) — API-L2.json,
     // extension x-livraison-bon-accord sur /devis/{id}/reponse. Point de
-    // livraison de l'URL signee rendue par Devis.bon_accord_url, HORS DU
-    // GROUPE auth:sanctum + contexte.filiale A DESSEIN : c'est une URL
-    // signee, pas un point Sanctum — le navigateur ne peut pas poser
-    // d'en-tete Authorization sur une navigation directe. Seul le
-    // middleware 'signed' (Illuminate\Routing\Middleware\ValidateSignature)
-    // protege cette route ; la Policy a deja ete verifiee, sous Global
-    // Scope, au moment ou l'URL a ete GENEREE (DevisResource, appelee
-    // uniquement apres $this->authorize(...) dans DevisController).
+    // livraison de l'URL signee rendue par Devis.bon_accord_url.
+    //
+    // SEC-L4-01 (mission dev-backend, correctif de securite) — CETTE ROUTE
+    // NE PORTAIT JUSQU'ICI QUE 'signed', SANS auth:sanctum. Consequence
+    // mesuree : Auth::user() valait null a l'execution, ce qui DESACTIVE le
+    // Global Scope Modules\Core\Models\Scopes\FiltragePerimetreFiliale (il
+    // ne filtre pas quand l'utilisateur est null — comportement voulu pour
+    // le contexte console, mais ici c'etait une route HTTP). Devis::
+    // query()->find($id) rendait donc N'IMPORTE QUEL devis, de N'IMPORTE
+    // QUELLE filiale, a quiconque detenait l'URL signee : le quatrieme
+    // controle impose par le contrat (« devis appartenant aux filiales
+    // autorisees, Global Scope ») n'etait, de fait, jamais applique. Que
+    // cette route ait ete livree et validee en L2 ne la rendait pas saine :
+    // cela rendait seulement la validation de L2 insuffisante sur ce point.
+    //
+    // CORRECTIF : 'auth:sanctum' AJOUTE, 'signed' CONSERVE — les deux se
+    // cumulent, aucun ne remplace l'autre. Le client recupere desormais ce
+    // fichier par un appel authentifie (fetch + blob), plus par un lien nu
+    // pose tel quel dans le DOM : changement de contrat d'appel accepte
+    // (mission SEC-L4-01).
+    //
+    // 'contexte.filiale' DELIBEREMENT ABSENT, ET C'EST UN CHOIX JUSTIFIE :
+    // ce middleware n'existe que pour DESAMBIGUISER le perimetre d'un role
+    // multi-filiale quand la requete ELLE-MEME ne designe aucune filiale
+    // (listes, creations — RGL1-03). Ici {id} designe deja UN SEUL devis,
+    // donc UNE SEULE filiale : le Global Scope (perimetreCommercial(),
+    // qui s'applique de toute facon des que l'utilisateur est authentifie)
+    // refuse deja tout devis hors du perimetre COMPLET de l'appelant,
+    // multi-filiale ou non. Exiger X-Filiale-Id ici n'ajouterait donc AUCUN
+    // cloisonnement supplementaire — le devis cible reste le meme, quelle
+    // que soit la filiale annoncee dans l'en-tete — et alourdirait un simple
+    // telechargement pour dirigeant_groupe/admin_groupe. PREUVE, pas
+    // declaration : voir le test de cloisonnement croise (URL signee valide
+    // d'un devis de la filiale A, appelee avec le jeton d'un utilisateur de
+    // la filiale B -> 404) dans DevisBonAccordHttpTest et DevisPdfHttpTest.
+    //
+    // ROUTE HORS DU GROUPE 'module:suivi', INCHANGE : elle vit dans core,
+    // l'inscrire sous module:suivi la rendrait inaccessible en installation
+    // Pilocom seule.
     Route::get('/devis/{id}/bon-accord', [DevisController::class, 'bonAccord'])
         ->name('devis.bon-accord')
-        ->middleware('signed');
+        ->middleware(['auth:sanctum', 'signed']);
 
     // --- L4d-1 (fermeture de fuite, ET-09/ADR-L4-07) — API-L4.json,
     // extension x-livraison-pdf ; API-L2.json ARB-L4-01 EXECUTE. Point de
@@ -83,15 +114,17 @@ Route::prefix('v1')->group(function (): void {
     // DevisResume.pdf_url. VIT DANS core et HORS DU GROUPE 'module:suivi' A
     // DESSEIN : la generation du PDF est une capacite du CRM (suivi), mais
     // la LIVRAISON est une capacite de core — l'inscrire sous module:suivi
-    // la rendrait inaccessible en installation Pilocom seule. Meme forme
-    // exacte que 'devis.bon-accord' juste au-dessus : HORS DU GROUPE
-    // auth:sanctum + contexte.filiale, seul le middleware 'signed'
-    // (Illuminate\Routing\Middleware\ValidateSignature) protege cette
-    // route ; la Policy a deja ete verifiee, sous Global Scope, au moment
-    // ou l'URL a ete GENEREE (DevisResource / DevisResumeResource).
+    // la rendrait inaccessible en installation Pilocom seule.
+    //
+    // SEC-L4-01 — MEME DEFAUT EXACT, MEME CORRECTIF EXACT QUE
+    // 'devis.bon-accord' juste au-dessus : 'auth:sanctum' AJOUTE, 'signed'
+    // CONSERVE, 'contexte.filiale' toujours absent pour le meme motif (voir
+    // le commentaire ci-dessus, valable au caractere pres ici — {id}
+    // designe un seul devis, le Global Scope suffit, la preuve est le meme
+    // test de cloisonnement croise dans DevisPdfHttpTest).
     Route::get('/devis/{id}/pdf', [DevisController::class, 'pdf'])
         ->name('devis.pdf')
-        ->middleware('signed');
+        ->middleware(['auth:sanctum', 'signed']);
 
     Route::middleware(['auth:sanctum', 'contexte.filiale'])->group(function (): void {
         Route::post('/auth/deconnexion', [AuthController::class, 'deconnexion']);

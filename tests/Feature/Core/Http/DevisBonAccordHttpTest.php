@@ -239,7 +239,10 @@ class DevisBonAccordHttpTest extends TestCase
         $url = $reponse->json('bon_accord_url');
         $this->assertNotNull($url);
 
-        $telechargement = $this->get($url);
+        // SEC-L4-01 : le point de livraison exige desormais 'auth:sanctum'
+        // EN PLUS de 'signed' — l'appel authentifie remplace le lien nu.
+        $telechargement = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->get($url);
 
         $telechargement->assertOk();
         $telechargement->assertHeader('Content-Disposition');
@@ -276,7 +279,12 @@ class DevisBonAccordHttpTest extends TestCase
         );
         $this->assertNotSame($url, $urlAlteree);
 
-        $this->get($urlAlteree)->assertStatus(403);
+        // SEC-L4-01 : 'auth:sanctum' s'ajoute a 'signed', il ne le
+        // remplace pas — une signature alteree reste refusee (403) meme
+        // pour un appelant authentifie et legitime.
+        $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->get($urlAlteree)
+            ->assertStatus(403);
     }
 
     public function test_url_signee_expiree_est_refusee(): void
@@ -301,7 +309,60 @@ class DevisBonAccordHttpTest extends TestCase
             ['id' => $devis->getKey()],
         );
 
-        $this->get($urlExpiree)->assertStatus(403);
+        // SEC-L4-01 : meme remarque — une URL expiree reste refusee (403)
+        // meme pour un appelant authentifie.
+        $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->get($urlExpiree)
+            ->assertStatus(403);
+    }
+
+    /**
+     * SEC-L4-01 (mission dev-backend) — LA PREUVE EXIGEE DE LA MISSION.
+     * Une URL signee VALIDE pour un devis de la filiale A, appelee avec le
+     * jeton d'un utilisateur de la filiale B, doit etre refusee. AVANT LE
+     * CORRECTIF, cette meme sequence rendait 200 : 'auth:sanctum' n'etait
+     * pas pose sur la route, Auth::user() valait donc null, ce qui
+     * desactivait Modules\Core\Models\Scopes\FiltragePerimetreFiliale
+     * (RGL0-05) et laissait Devis::query()->find($id) rendre le devis de la
+     * filiale A a n'importe qui. La mesure de ce basculement (200 -> 404)
+     * est rapportee dans le rapport de livraison de la mission, pas dans ce
+     * commentaire : elle n'est pas rejouable par ce fichier seul, puisque
+     * la route est maintenant corrigee.
+     *
+     * 404 ET NON 403 : un 403 confirmerait a l'appelant hors perimetre que
+     * ce devis existe.
+     */
+    public function test_telechargement_refuse_pour_devis_dune_autre_filiale_meme_avec_url_signee_valide(): void
+    {
+        $devis = $this->devisEmis();
+        $devis->forceFill([
+            'statut' => 'accepte',
+            'date_acceptation' => now(),
+            'bon_accord_path' => 'bon-accord/'.$this->filiale->getKey().'/'.$devis->getKey().'/preuve.pdf',
+        ])->save();
+        Storage::disk('local')->put($devis->bon_accord_path, "%PDF-1.4\n1 0 obj<< >>\nendobj\ntrailer<< >>\n%%EOF");
+
+        // L'URL signee est generee ici DIRECTEMENT (comme le ferait
+        // DevisResource pour un appelant legitime de la filiale A) : elle
+        // est donc VALIDE, non expiree, et cible un devis qui porte bien un
+        // bon_accord_path. Les trois autres controles sont donc satisfaits
+        // par construction ; seul le quatrieme (cloisonnement par filiale)
+        // est sous test ici.
+        $url = URL::temporarySignedRoute(
+            'devis.bon-accord',
+            now()->addMinutes(15),
+            ['id' => $devis->getKey()],
+        );
+
+        $autreGroupe = Groupe::factory()->create();
+        $autreFiliale = Filiale::factory()->for($autreGroupe)->create();
+        $autreCommercial = Utilisateur::factory()->create(['filiale_id' => $autreFiliale->getKey()]);
+        $autreCommercial->assignRole('commercial');
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($autreCommercial))
+            ->get($url);
+
+        $reponse->assertStatus(404);
     }
 
     /**

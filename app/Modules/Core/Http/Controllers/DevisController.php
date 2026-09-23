@@ -128,21 +128,27 @@ class DevisController extends ControllerAbstrait
      * voir le contrat) — GET /api/v1/devis/{id}/bon-accord. Point de
      * livraison de l'URL signee rendue par Devis.bon_accord_url.
      *
-     * ACCES : middleware 'signed' SEUL, POSE SUR LA ROUTE (routes/api.php),
-     * SANS auth:sanctum ni contexte.filiale — c'est la raison d'etre de
-     * l'URL signee, permettre au navigateur d'y acceder sans en-tete
-     * Authorization. Illuminate\Routing\Middleware\ValidateSignature rend
-     * deja 403 pour une signature invalide ou expiree AVANT d'atteindre
-     * cette methode.
+     * ACCES : middleware 'auth:sanctum' PUIS 'signed', POSES SUR LA ROUTE
+     * (routes/api.php) — CORRECTIF SEC-L4-01. Jusque-la seul 'signed'
+     * protegeait cette route : Auth::user() valait alors null, ce qui
+     * DESACTIVE le Global Scope Modules\Core\Models\Scopes\
+     * FiltragePerimetreFiliale (RGL0-05) et laissait Devis::query()->find()
+     * rendre n'importe quel devis de n'importe quelle filiale a quiconque
+     * detenait l'URL. 'auth:sanctum' est desormais EXIGE EN PLUS de
+     * 'signed', jamais a sa place : la signature reste necessaire, le jeton
+     * ne fait que restaurer le Global Scope ci-dessous.
      *
      * LA POLICY EST DEJA VERIFIEE AU MOMENT DE LA GENERATION de l'URL, sous
      * Global Scope (DevisResource, appelee uniquement apres
      * $this->authorize(...) dans index/show/store/emettre/reponse
-     * ci-dessus) : cette methode ne revalide RIEN de plus, l'URL porte pour
-     * 15 minutes un droit deja verifie. Aucun Global Scope de filiale n'est
-     * applicable ici de toute facon : Auth::user() vaut null sur cette
-     * route non authentifiee (Modules\Core\Models\Scopes\
-     * FiltragePerimetreFiliale se desactive alors, RGL0-05).
+     * ci-dessus). CE QUE CETTE METHODE VERIFIE EN PLUS, MAINTENANT QUE
+     * l'utilisateur est authentifie : le Global Scope de
+     * FiltragePerimetreFiliale s'applique de nouveau a Devis::query()
+     * ci-dessous, sur le perimetre COMMERCIAL de l'appelant COURANT — pas
+     * necessairement celui qui a genere l'URL. Un devis hors de ce
+     * perimetre rend find($id) === null, donc 404 (jamais 403 : un 403
+     * confirmerait l'existence du devis a qui n'a pas le droit de le
+     * savoir).
      *
      * NE REND JAMAIS bon_accord_path : ni en-tete, ni corps d'erreur.
      */
@@ -171,26 +177,27 @@ class DevisController extends ControllerAbstrait
      *
      * MEME PATRON EXACT QUE bonAccord() CI-DESSUS, ligne pour ligne :
      *
-     * ACCES : middleware 'signed' SEUL, POSE SUR LA ROUTE (routes/api.php),
-     * SANS auth:sanctum ni contexte.filiale — c'est la raison d'etre de
-     * l'URL signee, permettre au navigateur d'y acceder sans en-tete
-     * Authorization. Illuminate\Routing\Middleware\ValidateSignature rend
-     * deja 403 pour une signature invalide ou expiree AVANT d'atteindre
-     * cette methode : DEUX des quatre controles imposes par le contrat
-     * (signature valide, non expiree) sont donc deja actes en arrivant ici.
+     * ACCES : middleware 'auth:sanctum' PUIS 'signed', POSES SUR LA ROUTE
+     * (routes/api.php) — CORRECTIF SEC-L4-01, meme defaut et meme correctif
+     * qu'a bonAccord() ci-dessus : seul 'signed' protegeait cette route,
+     * Auth::user() valait null, le Global Scope etait desactive (RGL0-05) et
+     * find($id) rendait n'importe quel devis a quiconque detenait l'URL.
+     * Illuminate\Routing\Middleware\ValidateSignature rend deja 403 pour une
+     * signature invalide ou expiree AVANT d'atteindre cette methode : DEUX
+     * des quatre controles imposes par le contrat (signature valide, non
+     * expiree) sont donc actes en arrivant ici.
      *
      * LES DEUX AUTRES — devis portant effectivement un pdf_path, ET devis
      * appartenant aux filiales autorisees (Global Scope) — SONT LES QUATRE,
      * PAS TROIS, imposes par x-livraison-pdf.controles. Le troisieme est
-     * verifie ci-dessous (abort_if). Le quatrieme est deja acte AVANT cette
-     * methode, AU MOMENT DE LA GENERATION de l'URL, sous Global Scope
-     * (DevisResource / DevisResumeResource, appelees uniquement apres
-     * $this->authorize(...) dans les controleurs qui les instancient) :
-     * cette methode ne revalide RIEN de plus, l'URL porte pour 15 minutes un
-     * droit deja verifie. Aucun Global Scope de filiale n'est applicable ICI
-     * de toute facon : Auth::user() vaut null sur cette route non
-     * authentifiee (FiltragePerimetreFiliale se desactive alors, RGL0-05) —
-     * revalider ici serait donc un no-op, pas un renfort.
+     * verifie ci-dessous (abort_if). Le quatrieme est desormais VERIFIE ICI,
+     * A NOUVEAU, MAINTENANT QUE 'auth:sanctum' RESTAURE Auth::user() : le
+     * Global Scope de FiltragePerimetreFiliale s'applique a Devis::query()
+     * ci-dessous sur le perimetre COMMERCIAL de l'appelant COURANT — pas
+     * necessairement celui qui a genere l'URL a l'origine. Un devis hors de
+     * ce perimetre rend find($id) === null, donc 404 (jamais 403 : un 403
+     * confirmerait l'existence du devis a qui n'a pas le droit de le
+     * savoir).
      *
      * NE REND JAMAIS pdf_path : ni en-tete, ni corps d'erreur. Le nom du
      * fichier telecharge est RECONSTRUIT COTE SERVEUR a partir du numero du
