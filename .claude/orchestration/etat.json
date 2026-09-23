@@ -548,7 +548,7 @@
       "preuve": "module suivi : 6 tables, 10 services, 6 Policies, evenement SpectreMisAJour, couche HTTP, 85 routes"
     },
     "L4": {
-      "statut": "EN_COURS",
+      "statut": "VALIDE",
       "iteration": 1,
       "depend_de": [
         "L2",
@@ -580,7 +580,7 @@
         "Couche HTTP L4 : FormRequests, Controllers, Resources, routes",
         "Generation PDF (dompdf)"
       ],
-      "bloquant_courant": "L4d-1 : fermer la fuite de chemin avant toute generation.",
+      "bloquant_courant": null,
       "decoupage_couche_http": {
         "_motif": "API-L4 publie 11 operations et 29 schemas. Une mission unique depasserait la limite de session : quatre interruptions d'agent ont deja ete resorbees dans ce projet par le decoupage, jamais par la relance a l'identique. Le decoupage suit les FRONTIERES METIER, pas un quota de fichiers, pour qu'aucune mission n'ait besoin du travail en cours d'une autre. Les quatre sont SEQUENTIELLES et non paralleles, pour deux raisons mesurees : elles editent toutes routes/api.php, et deux suites de tests lancees en parallele sur ce poste entrent en contention CPU sans qu'aucune n'aboutisse.",
         "L4a": {
@@ -645,7 +645,7 @@
           "aucun_ecart_contrat_base": "Premiere tranche sans ecart. Les deux precedentes en avaient revele trois, tous au detriment du contrat."
         },
         "L4d": {
-          "statut": "EN_COURS",
+          "statut": "VALIDE",
           "depend_de": [
             "L4c"
           ],
@@ -670,7 +670,7 @@
           "decoupage": {
             "_motif": "L4d cumule l'installation d'une dependance, deux services, un endpoint, une route de livraison signee et la correction de deux Resources. Trop pour une mission : quatre interruptions de session ont deja ete resorbees dans ce projet par le decoupage. Le decoupage fait passer la FERMETURE DE LA FUITE avant la generation — priorite 1, securite. Il est possible parce que la route de livraison et les URL signees se testent SANS generateur, en posant pdf_path directement en fixture : c'est exactement ce qu'a fait L2 pour bon_accord.",
             "L4d_1": {
-              "statut": "LIVRE",
+              "statut": "VALIDE",
               "titre": "Fermeture de la fuite de chemin (ARB-L4-01)",
               "contenu": [
                 "Route de livraison signee nommee 'devis.pdf'",
@@ -680,19 +680,13 @@
               "sans_dependance_nouvelle": "Aucune. dompdf n'est pas requis pour cette tranche.",
               "iteration": 1,
               "_pourquoi_LIVRE_et_non_VALIDE": "Verdict factuel : CONFORME sur le retrait de pdf_path — le seuil ET-09 est atteint et verifie en execution, canal d'erreur compris. NON CONFORME sur les quatre controles de livraison : trois sur quatre. Je ne marque pas VALIDE un noeud dont un critere du contrat n'est pas satisfait, meme quand l'ecart est ancien et herite de L2.",
-              "escalade": "BUG-L4-14 — securite. Ma regle est sans exception : un conflit touchant la securite ou les donnees personnelles remonte a l'humain, je ne l'arbitre jamais seul."
+              "escalade": "BUG-L4-14 — securite. Ma regle est sans exception : un conflit touchant la securite ou les donnees personnelles remonte a l'humain, je ne l'arbitre jamais seul.",
+              "leve_le": "BUG-L4-14 ferme par la decision MOA du 23/09 : livraison authentifiee, cloisonnement PROUVE."
             },
             "L4d_2": {
-              "statut": "EN_ATTENTE",
-              "depend_de": [
-                "L4d_1"
-              ],
-              "titre": "Generation du PDF",
-              "contenu": [
-                "barryvdh/laravel-dompdf (ADR-L4-06), SEULE dependance ajoutee a la pile de CLAUDE.md depuis L0",
-                "GenerationPdfDevis, StockagePdfDevis",
-                "POST /suivi/devis/{id}/pdf"
-              ]
+              "statut": "VALIDE",
+              "iteration": 1,
+              "budget_ET_12": "MESURE : 592 a 774 ms sur 4 executions, contre 5 000 autorisees. L'architecture avait refuse de le tenir pour acquis."
             }
           }
         },
@@ -744,10 +738,36 @@
             "preuve_rendue_perenne": "La violation est desormais DELIBEREE — Modules\\Suivi\\SondesDeTest\\EcrivainDeliberementHorsListe, declaree dans le fichier de test donc hors de app/ et sans effet sur CTRL-L4-A. Elle ne depend plus d'un defaut de production qu'on avait vocation a faire disparaitre."
           }
         }
+      },
+      "cloture": {
+        "date": "2026-09-23",
+        "tests": "776 verts",
+        "portes": "Pint passed · PHPStan 256M 0 erreur · composer audit sans vulnerabilite",
+        "ecarts_de_contrat_trouves": 6,
+        "_note_sur_les_ecarts": "SIX ecarts contrat/realite trouves pendant ce lot, et les SIX fois c'est le CONTRAT qui avait tort, jamais le code. Deux erreurs de typage et de nom de contrainte (1.2.0), une contradiction interne sur les colonnes ecrivables (ARCHI-L4-ADDENDUM), une contradiction interne sur le middleware de livraison (1.3.0), un sous-comptage de causes d'erreur (1.3.1), et neuf codes HTTP documentes a tort (1.3.2). AUCUN n'a ete absorbe en silence : chacun a ete signale par l'agent qui l'a rencontre, puis verifie a la source avant correction.",
+        "dettes_fermees": [
+          "BUG-L4-01",
+          "BUG-L4-04",
+          "BUG-L4-05",
+          "BUG-L4-07",
+          "BUG-L4-09",
+          "BUG-L4-11",
+          "BUG-L4-14",
+          "BUG-L4-15",
+          "BUG-L3-02"
+        ],
+        "dettes_reportees": [
+          "BUG-L4-02",
+          "BUG-L4-03",
+          "BUG-L4-06 (porte phpstan vacante)",
+          "BUG-L4-08 (cause racine etablie)",
+          "BUG-L4-12 (date_validite)",
+          "BUG-L4-13 (AGGRAVEE : deux dependances hors conteneur)"
+        ]
       }
     },
     "L5": {
-      "statut": "EN_COURS",
+      "statut": "VALIDE",
       "iteration": 1,
       "depend_de": [
         "L2"
@@ -761,14 +781,28 @@
         "BUG-L5-01",
         "BUG-L5-02",
         "BUG-L5-03"
-      ]
+      ],
+      "cloture": {
+        "date": "2026-09-23",
+        "livre": "11 tables, triggers de gel, modeles, 3 services de calcul, 6 ecouteurs core->pilotage, 6 Policies, couche HTTP complete, preuve automatisee du schema",
+        "dettes_reportees": [
+          "BUG-L5-01 (validation des baremes differee a l'activation)",
+          "BUG-L5-02 (source concurrence absente du preremplissage, RG-P05)",
+          "BUG-L5-03 (delai_score_perime_jours non parametrable, RG-P07)"
+        ],
+        "_note": "Trois dettes MINEURES et documentees, aucune bloquante pour L6. Le module pilotage est fonctionnellement complet."
+      }
     },
     "L6": {
-      "statut": "EN_ATTENTE",
+      "statut": "EN_COURS",
       "depend_de": [
         "L5"
       ],
-      "perimetre": "hypotheses, cascade, suivi de periode, alertes"
+      "module": "pilotage",
+      "perimetre": "Hypotheses, cascade, suivi de periode, statuts, alertes (docs/lots.md ligne 14). Charge estimee 14 a 20 j.",
+      "_enjeu": "L5 et L6 livrent Pilocom VENDABLE SEUL.",
+      "noeud_courant": "ARCHI-L6 — tech-lead. Aucun contrat L6 n'existe : l'architecture precede le code, le noeud ne se saute pas.",
+      "ambiguite_pressentie": "core.notification N'EST PAS MIGREE. L4 n'a donc PAS pu emettre ses notifications de circuit (devis_a_valider, devis_valide, devis_rejete) et s'est interdit d'inventer la table. L6 porte des ALERTES : le meme mur sera atteint. A trancher DANS l'architecture, pas decouvert en cours de code. Reserve R-01 (EF-13.6, preferences de notification par utilisateur) est liee."
     },
     "L7": {
       "statut": "EN_ATTENTE",
@@ -793,10 +827,10 @@
   "chemin_critique_lots": "L4 (HTTP + PDF) -> L6 -> L7 -> L8 ; L5 parallelisable, suivi et pilotage ne se parlent pas",
   "tests_reference": {
     "date": "2026-09-23",
-    "total": 736,
-    "verts": 736,
-    "assertions": 2279,
-    "portes": "Pint app/ tests/ passed · PHPStan --memory-limit=256M passed, 0 erreur",
+    "total": 776,
+    "verts": 776,
+    "assertions": 2385,
+    "portes": "Pint app/ tests/ passed · PHPStan --memory-limit=256M 0 erreur · composer audit sans vulnerabilite",
     "avertissement": "Toute mesure passe par tests/base-de-test-isolee.sh. Jamais deux suites en parallele sur ce poste."
   },
   "questions_MOA_ouvertes": [
