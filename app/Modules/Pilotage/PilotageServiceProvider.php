@@ -11,6 +11,7 @@ use Modules\Core\Events\DevisAccepte;
 use Modules\Core\Events\DevisEmis;
 use Modules\Core\Events\PisteQualifiee;
 use Modules\Core\Events\SpectreMisAJour;
+use Modules\Pilotage\Console\Commands\CalculerSuiviPeriode;
 use Modules\Pilotage\Listeners\EnregistrerCaSigne;
 use Modules\Pilotage\Listeners\EvaluerRdvQualifie;
 use Modules\Pilotage\Listeners\MajCritereSpectre;
@@ -21,12 +22,14 @@ use Modules\Pilotage\Models\BaremeEntree;
 use Modules\Pilotage\Models\EntreePipeline;
 use Modules\Pilotage\Models\Evaluation;
 use Modules\Pilotage\Models\GrilleScoring;
+use Modules\Pilotage\Models\JeuHypotheses;
 use Modules\Pilotage\Models\LigneOffre;
 use Modules\Pilotage\Models\ProbabiliteHistorique;
 use Modules\Pilotage\Policies\BaremeEntreePolicy;
 use Modules\Pilotage\Policies\EntreePipelinePolicy;
 use Modules\Pilotage\Policies\EvaluationPolicy;
 use Modules\Pilotage\Policies\GrilleScoringPolicy;
+use Modules\Pilotage\Policies\JeuHypothesesPolicy;
 use Modules\Pilotage\Policies\LigneOffrePolicy;
 use Modules\Pilotage\Policies\ProbabiliteHistoriquePolicy;
 
@@ -60,10 +63,31 @@ class PilotageServiceProvider extends ServiceProvider
         $this->enregistrerEcouteurs();
 
         $this->enregistrerPolicies();
+
+        $this->enregistrerCommandes();
     }
 
     /**
-     * ARCHI-L5 § ADR-L5-07 — les six Policies commerciales de L5.
+     * ADR-L6-07 — app/Modules/Pilotage/Console/Commands n'est pas le
+     * repertoire par defaut app/Console/Commands que Laravel decouvre tout
+     * seul (BUG-L6-04, deux repertoires nouveaux signales dans
+     * ARCHI-L6 § conventions.deux_repertoires_nouveaux_dans_l_arborescence) :
+     * l'enregistrement explicite est donc necessaire.
+     */
+    private function enregistrerCommandes(): void
+    {
+        if ($this->app->runningInConsole()) {
+            $this->commands([
+                CalculerSuiviPeriode::class,
+            ]);
+        }
+    }
+
+    /**
+     * ARCHI-L5 § ADR-L5-07 — les six Policies commerciales de L5, plus
+     * ADR-L6-09 : JeuHypothesesPolicy, UNIQUE Policy de L6 (cascade et suivi
+     * de periode autorises PAR DELEGATION au jeu parent, mission HTTP
+     * separee).
      */
     private function enregistrerPolicies(): void
     {
@@ -73,6 +97,7 @@ class PilotageServiceProvider extends ServiceProvider
         Gate::policy(EntreePipeline::class, EntreePipelinePolicy::class);
         Gate::policy(Evaluation::class, EvaluationPolicy::class);
         Gate::policy(ProbabiliteHistorique::class, ProbabiliteHistoriquePolicy::class);
+        Gate::policy(JeuHypotheses::class, JeuHypothesesPolicy::class);
     }
 
     /**

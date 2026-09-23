@@ -1,0 +1,262 @@
+<?php
+
+namespace Modules\Pilotage\Services;
+
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Modules\Core\Exceptions\ConflitDonnees;
+use Modules\Core\Exceptions\DonneeInvalideMetier;
+use Modules\Core\Models\Utilisateur;
+use Modules\Pilotage\Models\HypotheseLigne;
+use Modules\Pilotage\Models\JeuHypotheses;
+use Modules\Pilotage\Models\LigneOffre;
+use Modules\Pilotage\Models\RepartitionCommercial;
+use Modules\Pilotage\Models\RepartitionMensuelle;
+
+/**
+ * EF-P6.1 a EF-P6.4, ADR-L6-04 — SEUL POINT D'ECRITURE de
+ * pilotage.jeu_hypotheses, hypothese_ligne, repartition_mensuelle et
+ * repartition_commercial. Un jeu d'hypotheses est un AGREGAT : l'en-tete et
+ * ses trois tables filles s'ecrivent D'UN SEUL BLOC, DANS UNE TRANSACTION.
+ * TROIS CONTROLES DE SOMME (en DIX-MILLIEMES ENTIERS, jamais en flottants)
+ * et QUATRE CONTROLES DE COMPLETUDE A CHAQUE ECRITURE — pas seulement a
+ * l'activation (reponse a BUG-L5-01).
+ *
+ * SEUL FICHIER, avec Pilotage\Services\EnregistrementCascade, autorise a
+ * supprimer des lignes dans app/Modules/Pilotage/ (seuils_qualite.
+ * fichiers_de_pilotage_autorises_a_supprimer = 2) — et seulement lorsque le
+ * jeu parent est en 'brouillon', ce que le trigger trg_*_gel de la famille 2
+ * (ADR-L6-05) verifie EN BASE independamment de ce service.
+ */
+final class AgregatJeuHypotheses
+{
+    /**
+     * @param  array<string, mixed>  $entete
+     * @param  list<array{ligne_offre_id: int, part: string, ticket_moyen: int}>  $lignes
+     * @param  list<array{mois: string, poids: string}>  $repartitionMensuelle
+     * @param  list<array{utilisateur_id: int, part: string}>  $repartitionCommercial
+     */
+    public function creer(array $entete, array $lignes, array $repartitionMensuelle, array $repartitionCommercial): JeuHypotheses
+    {
+        return DB::transaction(function () use ($entete, $lignes, $repartitionMensuelle, $repartitionCommercial): JeuHypotheses {
+            $jeu = JeuHypotheses::query()->create($entete);
+
+            $this->remplacerLignesFilles($jeu, $lignes, $repartitionMensuelle, $repartitionCommercial);
+
+            return $jeu->fresh(['lignes', 'repartitionMensuelle', 'repartitionCommercial']);
+        });
+    }
+
+    /**
+     * ADR-L6-04 — un jeu ACTIF ne redevient JAMAIS brouillon : seul un jeu
+     * en 'brouillon' peut etre modifie ici. Le trigger trg_jeu_hypotheses_gel
+     * (famille 1, ADR-L6-05) est le FILET ; ce controle applicatif est
+     * l'INTERFACE, qui rend un message lisible.
+     *
+     * @param  array<string, mixed>  $entete
+     * @param  list<array{ligne_offre_id: int, part: string, ticket_moyen: int}>  $lignes
+     * @param  list<array{mois: string, poids: string}>  $repartitionMensuelle
+     * @param  list<array{utilisateur_id: int, part: string}>  $repartitionCommercial
+     */
+    public function modifier(JeuHypotheses $jeu, array $entete, array $lignes, array $repartitionMensuelle, array $repartitionCommercial): JeuHypotheses
+    {
+        if ($jeu->statut !== 'brouillon') {
+            throw new ConflitDonnees(
+                'jeu_fige',
+                "Le jeu d'hypotheses {$jeu->id} n'est plus modifiable (statut '{$jeu->statut}', EF-P6.6)."
+            );
+        }
+
+        return DB::transaction(function () use ($jeu, $entete, $lignes, $repartitionMensuelle, $repartitionCommercial): JeuHypotheses {
+            $jeu->update($entete);
+
+            $this->remplacerLignesFilles($jeu, $lignes, $repartitionMensuelle, $repartitionCommercial);
+
+            return $jeu->fresh(['lignes', 'repartitionMensuelle', 'repartitionCommercial']);
+        });
+    }
+
+    /**
+     * @param  list<array{ligne_offre_id: int, part: string, ticket_moyen: int}>  $lignes
+     * @param  list<array{mois: string, poids: string}>  $repartitionMensuelle
+     * @param  list<array{utilisateur_id: int, part: string}>  $repartitionCommercial
+     */
+    private function remplacerLignesFilles(JeuHypotheses $jeu, array $lignes, array $repartitionMensuelle, array $repartitionCommercial): void
+    {
+        // QUATRE CONTROLES DE COMPLETUDE, avant toute ecriture.
+        $this->validerLignesOffreActives($jeu, $lignes);
+        $this->validerCouvertureMensuelle($jeu, $repartitionMensuelle);
+        $this->validerCommerciauxDeLaFiliale($jeu, $repartitionCommercial);
+
+        // TROIS CONTROLES DE SOMME, en DIX-MILLIEMES ENTIERS.
+        $this->validerSommeDixMilliemes($lignes, 'part', 'somme_parts_lignes_invalide', 'des parts des lignes');
+        $this->validerSommeDixMilliemes($repartitionMensuelle, 'poids', 'somme_poids_mensuels_invalide', 'des poids mensuels');
+
+        if ($repartitionCommercial !== []) {
+            $this->validerSommeDixMilliemes($repartitionCommercial, 'part', 'somme_parts_commerciaux_invalide', 'des parts des commerciaux');
+        }
+
+        // REMPLACEMENT INTEGRAL — derogation NOMMEE et BORNEE a ce service,
+        // au statut 'brouillon' (garanti ci-dessus et par le trigger),
+        // ADR-L6-04.
+        HypotheseLigne::query()->where('jeu_id', $jeu->getKey())->delete();
+        RepartitionMensuelle::query()->where('jeu_id', $jeu->getKey())->delete();
+        RepartitionCommercial::query()->where('jeu_id', $jeu->getKey())->delete();
+
+        foreach ($lignes as $ligne) {
+            HypotheseLigne::query()->create([
+                'filiale_id' => $jeu->filiale_id,
+                'jeu_id' => $jeu->getKey(),
+                'ligne_offre_id' => $ligne['ligne_offre_id'],
+                'part' => $ligne['part'],
+                'ticket_moyen' => $ligne['ticket_moyen'],
+            ]);
+        }
+
+        foreach ($repartitionMensuelle as $mois) {
+            RepartitionMensuelle::query()->create([
+                'filiale_id' => $jeu->filiale_id,
+                'jeu_id' => $jeu->getKey(),
+                'mois' => $mois['mois'],
+                'poids' => $mois['poids'],
+            ]);
+        }
+
+        foreach ($repartitionCommercial as $commercial) {
+            RepartitionCommercial::query()->create([
+                'filiale_id' => $jeu->filiale_id,
+                'jeu_id' => $jeu->getKey(),
+                'utilisateur_id' => $commercial['utilisateur_id'],
+                'part' => $commercial['part'],
+            ]);
+        }
+    }
+
+    /**
+     * Chaque ligne d'offre visee doit etre ACTIVE et appartenir a la MEME
+     * filiale que le jeu (regle d'ecriture non portee par une FK).
+     *
+     * @param  list<array{ligne_offre_id: int, part: string, ticket_moyen: int}>  $lignes
+     */
+    private function validerLignesOffreActives(JeuHypotheses $jeu, array $lignes): void
+    {
+        $ligneOffreIds = array_column($lignes, 'ligne_offre_id');
+
+        $ligneOffres = LigneOffre::query()->whereIn('id', $ligneOffreIds)->get()->keyBy('id');
+
+        foreach ($ligneOffreIds as $ligneOffreId) {
+            $ligneOffre = $ligneOffres->get($ligneOffreId);
+
+            $estValide = $ligneOffre !== null
+                && $ligneOffre->actif === true
+                && $ligneOffre->filiale_id === $jeu->filiale_id;
+
+            if (! $estValide) {
+                throw new DonneeInvalideMetier(
+                    'ligne_offre_inactive',
+                    "La ligne d'offre {$ligneOffreId} n'est pas active ou n'appartient pas a la filiale du jeu."
+                );
+            }
+        }
+    }
+
+    /**
+     * REGLE D'ECRITURE, testee : la table porte EXACTEMENT un mois par mois
+     * calendaire de [date_debut, date_fin], sans trou ni debordement.
+     *
+     * @param  list<array{mois: string, poids: string}>  $repartitionMensuelle
+     */
+    private function validerCouvertureMensuelle(JeuHypotheses $jeu, array $repartitionMensuelle): void
+    {
+        $moisAttendus = $this->moisCalendairesDeLaPeriode($jeu->date_debut, $jeu->date_fin);
+
+        $moisFournis = array_map(
+            static fn (array $mois): string => Carbon::parse($mois['mois'])->startOfMonth()->toDateString(),
+            $repartitionMensuelle,
+        );
+
+        sort($moisAttendus);
+        sort($moisFournis);
+
+        if ($moisAttendus !== $moisFournis) {
+            throw new DonneeInvalideMetier(
+                'mois_manquants',
+                'La repartition mensuelle ne couvre pas exactement chaque mois calendaire de la periode '.
+                "[{$jeu->date_debut->toDateString()}, {$jeu->date_fin->toDateString()}], sans trou ni debordement."
+            );
+        }
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function moisCalendairesDeLaPeriode(Carbon $dateDebut, Carbon $dateFin): array
+    {
+        $mois = [];
+        $curseur = $dateDebut->copy()->startOfMonth();
+        $dernierMois = $dateFin->copy()->startOfMonth();
+
+        while ($curseur->lessThanOrEqualTo($dernierMois)) {
+            $mois[] = $curseur->toDateString();
+            $curseur->addMonth();
+        }
+
+        return $mois;
+    }
+
+    /**
+     * REGLE D'ECRITURE, testee : l'utilisateur vise appartient a la filiale
+     * du jeu et porte le role 'commercial' ou 'responsable_commercial'.
+     * EF-P6.4 est Should : une liste VIDE est acceptee sans controle.
+     *
+     * @param  list<array{utilisateur_id: int, part: string}>  $repartitionCommercial
+     */
+    private function validerCommerciauxDeLaFiliale(JeuHypotheses $jeu, array $repartitionCommercial): void
+    {
+        if ($repartitionCommercial === []) {
+            return;
+        }
+
+        $utilisateurIds = array_column($repartitionCommercial, 'utilisateur_id');
+        $utilisateurs = Utilisateur::query()->whereIn('id', $utilisateurIds)->get()->keyBy('id');
+
+        foreach ($utilisateurIds as $utilisateurId) {
+            $utilisateur = $utilisateurs->get($utilisateurId);
+
+            $estValide = $utilisateur !== null
+                && $utilisateur->filiale_id === $jeu->filiale_id
+                && $utilisateur->hasAnyRole(['commercial', 'responsable_commercial']);
+
+            if (! $estValide) {
+                throw new DonneeInvalideMetier(
+                    'commercial_hors_filiale',
+                    "L'utilisateur {$utilisateurId} n'appartient pas a la filiale du jeu ou ne porte pas un role commercial."
+                );
+            }
+        }
+    }
+
+    /**
+     * TROIS CONTROLES DE SOMME (ADR-L6-04), EN DIX-MILLIEMES ENTIERS,
+     * JAMAIS EN FLOTTANTS. L'ecart, exprime en dix-milliemes, est NOMME dans
+     * le message (docs/calculs.md, meme geste que 'somme_maxima_invalide'
+     * en L5).
+     *
+     * @param  list<array<string, mixed>>  $elements
+     */
+    private function validerSommeDixMilliemes(array $elements, string $champ, string $code, string $libelle): void
+    {
+        $somme = 0;
+
+        foreach ($elements as $element) {
+            $somme += CalculCascade::enDixMilliemes((string) $element[$champ]);
+        }
+
+        if ($somme !== 10000) {
+            throw new DonneeInvalideMetier(
+                $code,
+                "La somme {$libelle} vaut {$somme} dix-milliemes, 10000 attendu (ecart de ".($somme - 10000).')'
+            );
+        }
+    }
+}

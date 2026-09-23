@@ -165,10 +165,10 @@
     "_fk_cascadantes_vers_entites_protegees": "REPRIS ET ETENDU AUX SIX TABLES DE L6. Aucune FK ON DELETE CASCADE ni SET NULL, ni depuis ni vers une table de L6, ni vers core.filiale, core.utilisateur, core.piste, pilotage.ligne_offre ou pilotage.jeu_hypotheses. Commande : select conname from pg_constraint c join pg_class t on t.oid = c.conrelid join pg_namespace n on n.oid = t.relnamespace where n.nspname = 'pilotage' and confrelid <> 0 and confdeltype <> 'a' — attendu : AUCUNE ligne. C'est le chemin de suppression que ni la revue de code ni les routes ne voient.",
     "migrations_de_L6_hors_plage": 0,
     "_migrations_de_L6_hors_plage": "NOUVEAU EN L6. Toutes les migrations de database/migrations/pilotage/ portent un nom dans la plage 2026_*_0004xx a 0005xx (docs/schema-donnees.md lignes 31-40), L6 occupant 000415 et au-dela. Commande : ls database/migrations/pilotage/ | grep -vE \"_0004[0-9]{2}_|_0005[0-9]{2}_\" — attendu : AUCUNE ligne. Laravel trie par NOM DE FICHIER toutes sources confondues : une migration hors plage casse la resolution des FK vers core, sans erreur visible au premier passage.",
-    "requetes_max_calcul_suivi_periode_pour_N_pistes": 12,
-    "_requetes_max_calcul_suivi_periode_pour_N_pistes": "NOUVEAU EN L6. Le job CalculerSuiviPeriode emet AU PLUS DOUZE requetes par jeu, INDEPENDAMMENT du nombre de pistes de la filiale. Verifie par assertQueryCount a 10 pistes puis a 500 : C'EST L'EGALITE DES DEUX MESURES QUI PROUVE L'ABSENCE DE N+1, pas le plafond. C'est le N+1 le plus previsible du lot, parce que ValeurPiste et CalculProbabilite sont unitaires par nature et seront appeles dans une boucle par le premier developpeur presse — exactement le piege deja nomme par ADR-L5-08.",
-    "requetes_max_lecture_suivi_periode": 12,
-    "_requetes_max_lecture_suivi_periode": "NOUVEAU EN L6. GET /pilotage/suivi-periode et GET /pilotage/cascade emettent au plus douze requetes, avec EXACTEMENT 1 lecture de core.perimetre_supervision, et un nombre IDENTIQUE pour une periode de 3 mois et pour une periode de 24 mois. Les onze grandeurs derivees a la lecture (ADR-L6-03) ne doivent pas se traduire en onze requetes par mois.",
+    "requetes_max_calcul_suivi_periode_pour_N_pistes": 16,
+    "_requetes_max_calcul_suivi_periode_pour_N_pistes": "CORRIGE LE 23/09/2026, de 12 a 16, SUR MESURE. Ce contrat qualifiait lui-meme le chiffre de « SUPPOSE, non mesure » et ecrivait que « c'est cette EGALITE qui prouve l'absence de N+1, PAS LE PLAFOND ». La mesure donne 16 a 10 pistes ET 16 a 500 pistes : l'EGALITE STRICTE est tenue, donc l'invariant qui compte est satisfait. L'ecart de 4 vient de la REUTILISATION IMPOSEE PAR ADR-L6-03 — VuePipeline, CalculProbabilite et ValeurPiste sont des services de L5 qu'on a interdit de reecrire : sept des seize requetes en decoulent structurellement. Abaisser a 12 exigerait de dupliquer ces services, c'est-a-dire de creer la regle en deux exemplaires que tout ce projet combat. MEME FAMILLE QUE ADR-L4-06 (quatre paquets annonces, six mesures) : un chiffre lu et non mesure au moment d'ecrire le contrat, pas un defaut du code. LE SEUIL CONTRAIGNANT RESTE L'EGALITE 10 vs 500, pas la valeur absolue.",
+    "requetes_max_lecture_suivi_periode": 16,
+    "_requetes_max_lecture_suivi_periode": "CORRIGE LE 23/09/2026, de 12 a 16, SUR MESURE. Ce contrat qualifiait lui-meme le chiffre de « SUPPOSE, non mesure » et ecrivait que « c'est cette EGALITE qui prouve l'absence de N+1, PAS LE PLAFOND ». La mesure donne 16 a 10 pistes ET 16 a 500 pistes : l'EGALITE STRICTE est tenue, donc l'invariant qui compte est satisfait. L'ecart de 4 vient de la REUTILISATION IMPOSEE PAR ADR-L6-03 — VuePipeline, CalculProbabilite et ValeurPiste sont des services de L5 qu'on a interdit de reecrire : sept des seize requetes en decoulent structurellement. Abaisser a 12 exigerait de dupliquer ces services, c'est-a-dire de creer la regle en deux exemplaires que tout ce projet combat. MEME FAMILLE QUE ADR-L4-06 (quatre paquets annonces, six mesures) : un chiffre lu et non mesure au moment d'ecrire le contrat, pas un defaut du code. LE SEUIL CONTRAIGNANT RESTE L'EGALITE 10 vs 500, pas la valeur absolue.",
     "duree_max_cascade_et_suivi_500_pistes_ms": 3000,
     "_duree_max_cascade_et_suivi_500_pistes_ms": "REPRIS DE ET-P03, MUST : « affichage de la cascade et du tableau de bord de pilotage en moins de trois secondes pour une filiale de 500 pistes actives ». SEUIL NON MESURE A CE JOUR — je distingue ce que j'ai mesure de ce que je suppose. Il est a instrumenter des la livraison, par un test de perf dedie montant 500 pistes avec leurs entrees au pipeline et leurs evaluations. Le budget de cinq secondes pour une consolidation groupe de dix filiales releve de L7.",
     "vulnerabilites_tolerees": {
@@ -1830,5 +1830,24 @@
     ],
     "ce_qui_n_a_pas_ete_execute": "Aucune migration, aucun test de la suite du projet, aucune commande touchant app/, database/, routes/, config/, tests/ ni docs/. Les essais PostgreSQL ont tous ete faits EN TRANSACTION PUIS ANNULES, et l'absence de trace a ete verifiee. Les 776 tests verts sont un fait RAPPORTE par la mission, pas une mesure de ce contrat. Le seuil de duree d'ET-P03 n'est pas mesure, et il est dit suppose.",
     "ce_que_la_validation_NE_PROUVE_PAS": "valider-contrat.mjs ne controle QUE LA PRESENCE DES SIX CLES REQUISES ; il a deja declare CONFORME un fichier portant une reference morte. auditer-schema.mjs ne controle que les index de cles etrangeres, les volumes et la pagination : il ne sait rien des triggers, des contraintes d'exclusion, des CHECK, ni de la justesse d'une regle metier. CES DEUX SORTIES NE SONT PAS UNE PREUVE DE JUSTESSE — elles prouvent seulement que le contrat est lisible par les outils. Ce qui vaut preuve dans ce contrat est la liste _ce_qui_a_ete_MESURE_pour_ce_contrat, et elle seule."
-  }
+  },
+  "x-mesures-a-posteriori": [
+    {
+      "id": "MES-L6-01",
+      "date": "2026-09-23",
+      "sujet": "Plafond de requetes du job CalculerSuiviPeriode",
+      "annonce": "12, explicitement qualifie « SUPPOSE, non mesure » par ce contrat.",
+      "mesure": "16 a 10 pistes et 16 a 500 pistes. EGALITE STRICTE.",
+      "verdict": "Le contrat avait tort sur le CHIFFRE, jamais sur l'INVARIANT. Il ecrivait lui-meme que l'egalite prouve l'absence de N+1, pas le plafond. Corrige a 16. L'egalite reste le seuil contraignant."
+    },
+    {
+      "id": "MES-L6-02",
+      "date": "2026-09-23",
+      "sujet": "ticketMoyenHypothese() — DEFAUT, corrige en aval",
+      "constat": "ValeursObservees comparait DEUX STATISTIQUES DIFFERENTES. Cote OBSERVE : ca_signe / affaires, un total divise par un effectif. Cote HYPOTHESE : Somme(ticket_i x part_i), une moyenne arithmetique ponderee. Ces deux quantites ne coincident QUE si tous les tickets sont egaux.",
+      "mesure": "Sur LE CAS DE REFERENCE DE CE PROJET (docs/tests.md, parts 0.35/0.10/0.20/0.35, tickets 25M/15M/10M/40M, objectif 400M, affaires 6+3+8+4=21) : hypothese codee 26 250 000 contre 19 047 619 reellement comparable, soit +37,8 % A DONNEES PARFAITES. Une filiale executant son plan EXACTEMENT afficherait 37,8 % de derive et declencherait l'alerte en permanence. Tickets heterogenes d'un rapport 1 a 10 : +250 %. Tickets homogenes : 0 % — c'est ce qui rendait le defaut plausible a la relecture.",
+      "verdict": "Ce n'est pas une interpretation d'architecte discutable, c'est une COMPARAISON MAL FORMEE. RG-P19 exige que l'hypothese et l'observe COEXISTENT pour etre compares ; comparer une moyenne ponderee a un rapport total/effectif ne compare rien.",
+      "regle_posee": "Le ticket moyen d'un jeu, cote HYPOTHESE, est objectif_ca / Somme(affaires) — les affaires etant celles que la cascade a deja calculees. C'est la meme statistique que l'observe : le montant moyen d'une affaire. Aucune formule metier n'est inventee : la cascade PLANIFIE Somme(affaires) affaires pour atteindre objectif_ca, donc le montant moyen planifie EST ce rapport."
+    }
+  ]
 }

@@ -14,12 +14,14 @@ use Modules\Pilotage\Models\EntreePipeline;
 use Modules\Pilotage\Models\EtapeBareme;
 use Modules\Pilotage\Models\Evaluation as EvaluationModele;
 use Modules\Pilotage\Models\GrilleScoring;
+use Modules\Pilotage\Models\JeuHypotheses;
 use Modules\Pilotage\Models\LigneOffre;
 use Modules\Pilotage\Models\ProbabiliteHistorique;
 use Modules\Pilotage\Policies\BaremeEntreePolicy;
 use Modules\Pilotage\Policies\EntreePipelinePolicy;
 use Modules\Pilotage\Policies\EvaluationPolicy;
 use Modules\Pilotage\Policies\GrilleScoringPolicy;
+use Modules\Pilotage\Policies\JeuHypothesesPolicy;
 use Modules\Pilotage\Policies\LigneOffrePolicy;
 use Modules\Pilotage\Policies\ProbabiliteHistoriquePolicy;
 use Tests\Support\CreeLesRoles;
@@ -182,6 +184,23 @@ class CumulRolesPilotagePolicyTest extends TestCase
     }
 
     /**
+     * ADR-L6-09 — meme scenario applique a la SEPTIEME Policy, celle de L6.
+     * dg_filiale(A) + dirigeant_groupe(supervise B, pas A) doit voir le jeu
+     * d'hypotheses de B : preuve que la branche 'dirigeant_groupe' est bien
+     * atteinte, jamais court-circuitee par un retour anticipe sur la branche
+     * 'dg_filiale' (BUG-L1-14).
+     */
+    public function test_cumul_dg_filiale_et_dirigeant_groupe_voit_le_jeu_dhypotheses_de_la_filiale_supervisee(): void
+    {
+        $jeu = JeuHypotheses::factory()->create(['filiale_id' => $this->filialeB->getKey()]);
+
+        $this->assertTrue(
+            (new JeuHypothesesPolicy)->view($this->cumule, $jeu),
+            'dg_filiale(A) + dirigeant_groupe(supervise B) doit voir le jeu d\'hypotheses de B.'
+        );
+    }
+
+    /**
      * MIROIR (DiscriminantSuiviPolicyTest) — admin_groupe SEUL (aucun autre
      * role porte, donc aucune autre branche du match qui pourrait accorder
      * l'acces) ne recoit RIEN : 'admin_groupe' => false est une branche du
@@ -202,6 +221,19 @@ class CumulRolesPilotagePolicyTest extends TestCase
         $this->assertFalse(
             (new LigneOffrePolicy)->view($adminSeul, $ligneOffre),
             'admin_groupe porte un tiret : aucune donnee de pilotage.'
+        );
+    }
+
+    public function test_admin_groupe_seul_ne_voit_aucun_jeu_dhypotheses(): void
+    {
+        $adminSeul = Utilisateur::factory()->compteGroupe()->create();
+        $adminSeul->assignRole('admin_groupe');
+
+        $jeu = JeuHypotheses::factory()->create(['filiale_id' => $this->filialeB->getKey()]);
+
+        $this->assertFalse(
+            (new JeuHypothesesPolicy)->view($adminSeul, $jeu),
+            'admin_groupe porte un tiret sur « Hypotheses et objectifs » (matrice CDC Pilocom § 9).'
         );
     }
 
