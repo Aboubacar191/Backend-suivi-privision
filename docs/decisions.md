@@ -35,6 +35,39 @@ système de permissions, peut autoriser cette modification.
 **Tout agent lisant `CLAUDE.md` doit donc savoir que la mention « Laravel 11 » y est
 périmée et que la pile réelle est Laravel 13.17.**
 
+## Décision MOA du 23/09/2026 — authentifier la livraison des fichiers (`BUG-L4-14`)
+
+**Question posée.** Les deux routes de livraison de fichiers — `devis.pdf` (L4) et
+`devis.bon-accord` (L2) — ne portaient que le middleware `signed`. Sans `auth:sanctum`,
+`Auth::user()` vaut `null`, et le Global Scope `FiltragePerimetreFiliale` **retourne sans
+appliquer de filtre** : comportement voulu pour la console, mais qui sur une route HTTP signifie
+qu'aucun cloisonnement par filiale n'est appliqué. La confidentialité reposait entièrement sur le
+secret de l'URL pendant 900 secondes.
+
+**La cause racine est une contradiction du contrat lui-même.** `x-livraison-pdf` déclarait
+`middleware: "signed — AUCUN jeton Sanctum"` **et** `controles: "… ET devis appartenant aux
+filiales autorisées (Global Scope). Les quatre, pas trois."` Ces deux clauses ne peuvent pas être
+vraies ensemble : le second contrôle est rendu impossible par le premier. Troisième contradiction
+interne relevée sur ce lot, après `BUG-L4-07` et les deux erreurs de `API-L4` corrigées en 1.2.0.
+
+**Décision : option 2 — authentifier la livraison.** `auth:sanctum` est ajouté **en plus** de
+`signed`, sur les **deux** routes. La signature reste exigée : une URL non signée ne devient pas
+accessible parce qu'on est authentifié.
+
+**Contrepartie acceptée.** Le client ne peut plus ouvrir le fichier par un lien nu dans un onglet ;
+il le récupère par un appel authentifié (`fetch` + blob). C'est précisément ce que le modèle
+`signed` seul cherchait à éviter — la contrepartie est assumée en connaissance de cause.
+
+**`devis.bon-accord` est corrigée aussi, bien qu'elle ait été livrée et validée en L2.** Une
+validation passée sur un patron dont on vient de démontrer le défaut ne vaut plus preuve : elle
+établit seulement que la validation de L2 était insuffisante sur ce point. Laisser la faille
+ouverte au motif qu'elle est ancienne reviendrait à traiter l'ancienneté comme une garantie.
+
+**Ce qui la referme.** Un test qui monte une URL signée **valide** pour un devis de la filiale A,
+l'appelle avec le jeton d'un utilisateur de la filiale B, et vérifie le refus — sur les deux
+routes, avec **404 et non 403** : un 403 confirmerait l'existence du devis à qui n'a pas le droit
+de savoir qu'il existe. Le cloisonnement est **prouvé**, pas déclaré.
+
 ## Dettes assumées
 
 | Dette | Motif | À réexaminer |

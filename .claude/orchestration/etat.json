@@ -800,10 +800,16 @@
     "avertissement": "Toute mesure passe par tests/base-de-test-isolee.sh. Jamais deux suites en parallele sur ce poste."
   },
   "questions_MOA_ouvertes": [
-    "BUG-L4-14 — SECURITE, DECISION HUMAINE REQUISE. Les routes de livraison signees (devis.pdf, et devis.bon-accord depuis L2) n'appliquent que 3 des 4 controles exiges par le contrat : le controle de filiale est absent, car la route n'est pas authentifiee et le Global Scope ne filtre donc pas. La confidentialite repose entierement sur le secret de l'URL pendant 900 s. Arbitrage : accepter le modele pre-signe et corriger le contrat qui promet quatre controles, OU authentifier la livraison au prix de l'ouverture en onglet sans jeton. JE NE TRANCHE PAS.",
-    "AMB-L4-12 — TVA appliquee APRES remise globale : sous reserve d'expert-comptable. A FERMER AVANT MISE EN PRODUCTION.",
+    "BUG-L4-11 — REQUALIFIE LE 23/09/2026 : ce n'est PAS une question metier, c'est un DEFAUT. Suivi\\Services\\VersionDevis ecrit statut='remplace' sans passer par Core\\Services\\TransitionStatutDevis, qui interdit accepte|refuse|expire -> remplace. A corriger comme les autres defauts de contrat du lot.",
     "AMB-L4-10 / BUG-L4-11 — PEUT-ON VERSIONNER UN DEVIS ACCEPTE, REFUSE OU EXPIRE ? Core\\Services\\TransitionStatutDevis dit NON, Suivi\\Services\\VersionDevis dit OUI et ecrit statut='remplace' sans consulter le gardien. Un devis deja ACCEPTE par un client peut donc etre marque « remplace ». Aucun test n'exerce la divergence : les deux fichiers ne montent que des sources 'valide'. Cout de cloture : une ligne, dans un sens ou dans l'autre. A FERMER AVANT MISE EN PRODUCTION.",
     "AMB-L4-11 / BUG-L4-12 — date_validite n'est pas copiee par la creation de version. Omission d'enumeration, pas un choix. Exclue de la mission de deplacement en cours a dessein.",
     "R-01 — EF-13.6 preferences de notification par utilisateur : aucune table, aucune inventee. A trancher avant L7."
-  ]
+  ],
+  "_correction_de_mon_propre_registre": {
+    "date": "2026-09-23",
+    "objet": "J'ai designe pendant plusieurs tours la reserve TVA par « AMB-L4-12 ». CET IDENTIFIANT N'EXISTE PAS.",
+    "identifiant_reel": "AMB-L4-02",
+    "statut_reel": "TRANCHEE le 17/09/2026 et inscrite dans docs/decisions.md : TVA calculee sur la base APRES remise globale, pratique fiscale standard, la TVA portant sur le montant reellement facture. Reserve d'expert-comptable a lever avant mise en production — le cout d'une correction tardive passe d'une ligne de calcul a des documents rectificatifs.",
+    "ma_faute": "Je la reportais comme « question ouverte » alors qu'elle etait decidee. Une decision presentee comme pendante appelle un arbitrage deja rendu et fait perdre du temps a celui qui le relit."
+  }
 }
