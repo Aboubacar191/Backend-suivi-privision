@@ -4,6 +4,7 @@ namespace Modules\Pilotage\Http\Controllers;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Modules\Core\Contracts\ResolveurParametreFiliale;
 use Modules\Core\Http\Controllers\ControllerAbstrait;
 use Modules\Core\Models\Piste;
 use Modules\Pilotage\Http\Controllers\Concerns\DeriveValeurPisteEtSource;
@@ -39,6 +40,7 @@ class ProbabiliteController extends ControllerAbstrait
     public function __construct(
         private readonly CalculProbabilite $calculProbabilite,
         private readonly ValeurPiste $valeurPiste,
+        private readonly ResolveurParametreFiliale $parametres,
     ) {}
 
     public function show(Request $request, int $id): JsonResponse
@@ -102,8 +104,8 @@ class ProbabiliteController extends ControllerAbstrait
             'valeur_piste' => $valeurPiste,
             'source_valeur' => $sourceValeur,
             'ca_pondere' => $caPondere,
-            'score_perime' => $this->scoreEstPerime($derniereEvaluation?->date),
-            'delai_score_perime_jours' => $this->delaiScorePerimeJours(),
+            'score_perime' => $this->scoreEstPerime($this->parametres, $piste->filiale_id, $derniereEvaluation?->date),
+            'delai_score_perime_jours' => $this->delaiScorePerimeJours($this->parametres, $piste->filiale_id),
         ];
     }
 

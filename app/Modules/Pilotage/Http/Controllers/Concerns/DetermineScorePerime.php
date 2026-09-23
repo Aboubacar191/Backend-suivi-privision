@@ -3,31 +3,32 @@
 namespace Modules\Pilotage\Http\Controllers\Concerns;
 
 use Illuminate\Support\Carbon;
+use Modules\Core\Contracts\ResolveurParametreFiliale;
 
 /**
  * RG-P07, EF-P4.6 — « derniere evaluation plus ancienne que
- * delai_score_perime_jours (defaut 30), OU jamais evaluee ». DEFINITION
- * UNIQUE, partagee par toutes les sorties qui portent score_perime
- * (evaluations d'une piste, ligne de pipeline, detail de probabilite) —
- * meme discipline que Suivi\Http\Resources\ActionResource::enRetard().
+ * delai_score_perime_jours (parametre de la filiale), OU jamais evaluee ».
+ * DEFINITION UNIQUE, partagee par toutes les sorties qui portent
+ * score_perime (evaluations d'une piste, ligne de pipeline, detail de
+ * probabilite) — meme discipline que Suivi\Http\Resources\ActionResource::
+ * enRetard().
  *
- * ECART SIGNALE AU RAPPORT DE LIVRAISON : Modules\Core\Contracts\
- * ResolveurParametreFiliale (deja livre, hors perimetre de cette mission)
- * N'EXPOSE AUCUNE methode delaiScorePerimeJours(int $filialeId) — a la
- * difference de dureeComptabilisationMois() qui existe deja pour RG-P13.
- * ON NE SUPPOSE PAS UN REGLAGE PAR FILIALE : la valeur par defaut ecrite
- * dans le contrat (30 jours) est retenue en CONSTANTE ici, faute de
- * fournisseur. Un lot qui ajoutera ce parametre au contrat de core n'aura
- * qu'a remplacer cette constante par un appel au contrat.
+ * ADR-L6-08, CLOT BUG-L5-03 : Modules\Core\Contracts\ResolveurParametreFiliale
+ * expose desormais delaiScorePerimeJours(int $filialeId), lue REELLEMENT en
+ * base par Modules\Core\Services\ParametresFilialeEnBase (repli sur le
+ * defaut compose pour les filiales sans reglage explicite). LU DANS LE
+ * PARAMETRE DE LA FILIALE, jamais code en dur — meme discipline que
+ * dureeComptabilisationMois() pour RG-P13. Le contrat, deja injecte par le
+ * controleur consommateur, est PASSE EN PARAMETRE a chaque methode : un
+ * trait n'a pas de constructeur qui lui soit propre (meme patron que
+ * Concerns\DeriveValeurPisteEtSource::valeurEtSourcePourPiste).
  */
 trait DetermineScorePerime
 {
-    private const DELAI_SCORE_PERIME_JOURS_PAR_DEFAUT = 30;
-
     /**
      * @param  Carbon|string|null  $derniereDate
      */
-    protected function scoreEstPerime(mixed $derniereDate, int $delaiJours = self::DELAI_SCORE_PERIME_JOURS_PAR_DEFAUT): bool
+    protected function scoreEstPerime(ResolveurParametreFiliale $parametres, int $filialeId, mixed $derniereDate): bool
     {
         if ($derniereDate === null) {
             return true;
@@ -35,11 +36,11 @@ trait DetermineScorePerime
 
         $date = $derniereDate instanceof Carbon ? $derniereDate : Carbon::parse((string) $derniereDate);
 
-        return $date->lt(now()->subDays($delaiJours));
+        return $date->lt(now()->subDays($this->delaiScorePerimeJours($parametres, $filialeId)));
     }
 
-    protected function delaiScorePerimeJours(): int
+    protected function delaiScorePerimeJours(ResolveurParametreFiliale $parametres, int $filialeId): int
     {
-        return self::DELAI_SCORE_PERIME_JOURS_PAR_DEFAUT;
+        return $parametres->delaiScorePerimeJours($filialeId);
     }
 }

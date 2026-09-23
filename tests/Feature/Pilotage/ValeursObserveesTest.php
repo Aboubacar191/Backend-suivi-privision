@@ -9,6 +9,7 @@ use Modules\Pilotage\Models\HypotheseLigne;
 use Modules\Pilotage\Models\JeuHypotheses;
 use Modules\Pilotage\Models\LigneOffre;
 use Modules\Pilotage\Models\SuiviPeriode;
+use Modules\Pilotage\Services\EnregistrementCascade;
 use Modules\Pilotage\Services\ValeursObservees;
 use Tests\TestCase;
 
@@ -55,6 +56,44 @@ class ValeursObserveesTest extends TestCase
             'part' => '1.0000',
             'ticket_moyen' => 10_000_000,
         ]);
+
+        return $jeu;
+    }
+
+    /**
+     * BUG-L6-07 — cree un jeu, ses lignes d'hypothese, et PERSISTE la
+     * cascade via le seul ecrivain autorise (EnregistrementCascade) : c'est
+     * Sigma(affaires) issu de CETTE persistance que ticketMoyenHypothese()
+     * doit lire, jamais un recalcul a la main.
+     *
+     * @param  list<array{part: string, ticket_moyen: int}>  $lignes
+     */
+    private function creerJeuAvecCascade(int $objectifCa, string $tauxClosing, string $tauxPisteOffre, string $rdv, array $lignes): JeuHypotheses
+    {
+        $jeu = JeuHypotheses::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'objectif_ca' => $objectifCa,
+            'taux_closing' => $tauxClosing,
+            'taux_piste_offre' => $tauxPisteOffre,
+            'rdv_moyens_par_offre' => $rdv,
+        ]);
+
+        foreach ($lignes as $index => $ligne) {
+            $ligneOffre = LigneOffre::query()->create([
+                'filiale_id' => $this->filiale->getKey(),
+                'libelle' => 'Ligne '.$index.' '.$jeu->getKey(),
+            ]);
+
+            HypotheseLigne::query()->create([
+                'filiale_id' => $this->filiale->getKey(),
+                'jeu_id' => $jeu->getKey(),
+                'ligne_offre_id' => $ligneOffre->getKey(),
+                'part' => $ligne['part'],
+                'ticket_moyen' => $ligne['ticket_moyen'],
+            ]);
+        }
+
+        app(EnregistrementCascade::class)->enregistrer($jeu);
 
         return $jeu;
     }
@@ -166,5 +205,73 @@ class ValeursObserveesTest extends TestCase
         $resultat = $this->service->pourJeu($jeu);
 
         $this->assertSame(10_000_000, $resultat['ticket_moyen']['observe']);
+    }
+
+    /**
+     * BUG-L6-07 — cas de reference docs/tests.md § 1 (objectif 400 000 000,
+     * closing 0,25, rdv 3, piste->offre 0,50 ; parts 35/10/20/35, tickets
+     * 25M/15M/10M/40M -> Sigma affaires = 6+3+8+4 = 21). Le ticket moyen
+     * HYPOTHESE doit etre LA MEME STATISTIQUE que l'observe
+     * (total/effectif) : objectif_ca / Sigma(affaires) = 19 047 619, et NON
+     * la moyenne ponderee par part (26 250 000) que rendait l'ancien code.
+     */
+    public function test_le_ticket_moyen_hypothese_est_objectif_ca_sur_somme_des_affaires_de_la_cascade(): void
+    {
+        $jeu = $this->creerJeuAvecCascade(
+            objectifCa: 400_000_000,
+            tauxClosing: '0.2500',
+            tauxPisteOffre: '0.5000',
+            rdv: '3.0',
+            lignes: [
+                ['part' => '0.3500', 'ticket_moyen' => 25_000_000],
+                ['part' => '0.1000', 'ticket_moyen' => 15_000_000],
+                ['part' => '0.2000', 'ticket_moyen' => 10_000_000],
+                ['part' => '0.3500', 'ticket_moyen' => 40_000_000],
+            ],
+        );
+
+        $resultat = $this->service->pourJeu($jeu);
+
+        $this->assertSame(19_047_619, $resultat['ticket_moyen']['hypothese']);
+        $this->assertNotSame(26_250_000, $resultat['ticket_moyen']['hypothese']);
+    }
+
+    /**
+     * BUG-L6-07 — DOCUMENTE POURQUOI LE DEFAUT ETAIT INVISIBLE : a tickets
+     * HOMOGENES, la moyenne ponderee par part et le rapport
+     * objectif_ca / Sigma(affaires) coincident (les deux valent le ticket
+     * commun), donc l'ecart structurel ne se voit pas sur un jeu de donnees
+     * a tickets egaux.
+     */
+    public function test_a_tickets_homogenes_le_ticket_moyen_hypothese_vaut_le_ticket_commun(): void
+    {
+        $jeu = $this->creerJeuAvecCascade(
+            objectifCa: 40_000_000,
+            tauxClosing: '0.2500',
+            tauxPisteOffre: '0.5000',
+            rdv: '3.0',
+            lignes: [
+                ['part' => '0.5000', 'ticket_moyen' => 10_000_000],
+                ['part' => '0.5000', 'ticket_moyen' => 10_000_000],
+            ],
+        );
+
+        $resultat = $this->service->pourJeu($jeu);
+
+        $this->assertSame(10_000_000, $resultat['ticket_moyen']['hypothese']);
+    }
+
+    /**
+     * BUG-L6-07 — REGLE DU NULL : tant que la cascade n'a pas ete calculee
+     * pour le jeu (aucune ligne pilotage.cascade_calculee), Sigma(affaires)
+     * n'est pas disponible : null, jamais 0.
+     */
+    public function test_le_ticket_moyen_hypothese_est_null_sans_cascade_calculee(): void
+    {
+        $jeu = $this->creerJeu();
+
+        $resultat = $this->service->pourJeu($jeu);
+
+        $this->assertNull($resultat['ticket_moyen']['hypothese']);
     }
 }

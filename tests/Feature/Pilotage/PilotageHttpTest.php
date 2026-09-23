@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Auth;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Groupe;
 use Modules\Core\Models\ModuleFiliale;
+use Modules\Core\Models\ParametreFiliale;
 use Modules\Core\Models\PerimetreSupervision;
 use Modules\Core\Models\Piste;
 use Modules\Core\Models\Tiers;
@@ -14,6 +15,7 @@ use Modules\Core\Models\Utilisateur;
 use Modules\Pilotage\Models\BaremeEntree;
 use Modules\Pilotage\Models\CritereScoring;
 use Modules\Pilotage\Models\EtapeBareme;
+use Modules\Pilotage\Models\Evaluation;
 use Modules\Pilotage\Models\GrilleScoring;
 use Modules\Pilotage\Models\LigneOffre;
 use Modules\Pilotage\Models\OptionCritere;
@@ -649,5 +651,57 @@ class PilotageHttpTest extends TestCase
         $reponse = $this->requeteAvec($commercial)->deleteJson("/api/v1/pilotage/pistes/{$piste->getKey()}/evaluations");
 
         $this->assertContains($reponse->status(), [404, 405]);
+    }
+
+    // -----------------------------------------------------------------
+    // BUG-L5-03, RG-P07, EF-P4.6 — delai_score_perime_jours est LU DANS LE
+    // PARAMETRE DE LA FILIALE (ResolveurParametreFiliale), plus dans une
+    // constante figee a 30 : la PREUVE porte sur la SORTIE D'API, pas
+    // seulement sur le service — c'est precisement ce que le defaut
+    // laissait passer (le service lisait juste, le controleur l'ignorait).
+    // -----------------------------------------------------------------
+
+    public function test_le_delai_de_score_perime_pose_en_base_est_reflete_par_lapi_de_probabilite(): void
+    {
+        // Valeur NON STANDARD (5, tres loin du defaut documente 30).
+        ParametreFiliale::query()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'cle' => 'delai_score_perime_jours',
+            'valeur' => '5',
+            'type' => 'entier',
+            'module' => 'pilotage',
+        ]);
+
+        $auteur = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $grille = GrilleScoring::query()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'auteur_id' => $auteur->getKey(),
+            'version' => 1,
+            'score_min' => 0,
+            'statut' => 'actif',
+            'date_effet' => now()->toDateString(),
+        ]);
+
+        $commercial = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $commercial->assignRole('commercial');
+        $piste = $this->creerPisteEnCours($this->filialeA, $commercial);
+
+        // Evaluation vieille de DIX jours : PERIMEE avec le reglage de 5
+        // jours pose ci-dessus, mais FRAICHE avec le defaut code en dur de
+        // 30 jours — c'est ce qui distingue les deux implementations.
+        Evaluation::query()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'piste_id' => $piste->getKey(),
+            'grille_id' => $grille->getKey(),
+            'auteur_id' => $commercial->getKey(),
+            'date' => now()->subDays(10),
+            'score' => 50,
+        ]);
+
+        $reponse = $this->requeteAvec($commercial)->getJson("/api/v1/pilotage/pistes/{$piste->getKey()}/probabilite");
+
+        $reponse->assertOk();
+        $reponse->assertJsonPath('delai_score_perime_jours', 5);
+        $reponse->assertJsonPath('score_perime', true);
     }
 }

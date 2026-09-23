@@ -3,6 +3,7 @@
 namespace Modules\Pilotage\Services;
 
 use Modules\Core\Contracts\ResolveurParametreFiliale;
+use Modules\Pilotage\Models\CascadeCalculee;
 use Modules\Pilotage\Models\JeuHypotheses;
 use Modules\Pilotage\Models\SuiviPeriode;
 
@@ -31,7 +32,7 @@ final class ValeursObservees
 
     /**
      * @return array{
-     *     ticket_moyen: array{hypothese: int, observe: int|null, ecart_pct: string|null, seuil_franchi: bool},
+     *     ticket_moyen: array{hypothese: int|null, observe: int|null, ecart_pct: string|null, seuil_franchi: bool},
      *     taux_closing: array{hypothese: string, observe: string|null, ecart_pct: string|null, seuil_franchi: bool},
      *     rdv_moyens_par_offre: array{hypothese: string, observe: string|null, ecart_pct: string|null, seuil_franchi: bool},
      *     taux_piste_offre: array{hypothese: string, observe: string|null, ecart_pct: string|null, seuil_franchi: bool}
@@ -93,31 +94,47 @@ final class ValeursObservees
     }
 
     /**
-     * INTERPRETATION D'ARCHITECTE, TRACEE (a defaut d'une formule nommee au
-     * corpus pour un « ticket moyen du jeu ») : moyenne des tickets moyens
-     * des lignes d'offre, PONDEREE par leur part, en DIX-MILLIEMES ENTIERS.
+     * BUG-L6-07, RG-P19 — le ticket moyen HYPOTHESE doit etre LA MEME
+     * STATISTIQUE que le ticket moyen OBSERVE (comparerMontant : un total
+     * divise par un effectif, ca_signe / affaires), sans quoi RG-P19 ne
+     * compare rien. Le montant moyen PLANIFIE par le jeu est donc
+     * objectif_ca / Sigma(affaires), Sigma(affaires) etant CELUI QUE LA
+     * CASCADE A DEJA CALCULE (pilotage.cascade_calculee, ligne de TOTAL a
+     * ligne_offre_id NULL — Pilotage\Services\EnregistrementCascade). On ne
+     * le recalcule jamais a la main ici : une moyenne PONDEREE par part
+     * (Sigma ticket_i x part_i) est une statistique DIFFERENTE, qui ne
+     * coincide avec objectif_ca / Sigma(affaires) qu'a tickets homogenes —
+     * c'est precisement ce qui rendait le defaut invisible a la relecture.
+     *
+     * REGLE DU NULL : si la cascade n'a pas encore ete calculee pour ce jeu,
+     * ou si son total d'affaires vaut 0, la valeur n'est PAS DISPONIBLE :
+     * null, jamais 0 (meme doctrine que comparerMontant() pour
+     * observeDenominateur === 0).
      */
-    private function ticketMoyenHypothese(JeuHypotheses $jeu): int
+    private function ticketMoyenHypothese(JeuHypotheses $jeu): ?int
     {
-        $sommePonderee = 0;
+        $sommeAffaires = CascadeCalculee::query()
+            ->where('jeu_id', $jeu->getKey())
+            ->whereNull('ligne_offre_id')
+            ->value('affaires');
 
-        foreach ($jeu->lignes as $ligne) {
-            $sommePonderee += $ligne->ticket_moyen * CalculCascade::enDixMilliemes($ligne->part);
+        if ($sommeAffaires === null || $sommeAffaires === 0) {
+            return null;
         }
 
-        return intdiv($sommePonderee, 10000);
+        return CalculCascade::demiSup($jeu->objectif_ca, $sommeAffaires);
     }
 
     /**
-     * @return array{hypothese: int, observe: int|null, ecart_pct: string|null, seuil_franchi: bool}
+     * @return array{hypothese: int|null, observe: int|null, ecart_pct: string|null, seuil_franchi: bool}
      */
-    private function comparerMontant(int $hypothese, int $observeNumerateur, int $observeDenominateur, int $seuilE4): array
+    private function comparerMontant(?int $hypothese, int $observeNumerateur, int $observeDenominateur, int $seuilE4): array
     {
-        if ($observeDenominateur === 0) {
-            return ['hypothese' => $hypothese, 'observe' => null, 'ecart_pct' => null, 'seuil_franchi' => false];
-        }
+        $observe = $observeDenominateur === 0 ? null : CalculCascade::demiSup($observeNumerateur, $observeDenominateur);
 
-        $observe = CalculCascade::demiSup($observeNumerateur, $observeDenominateur);
+        if ($hypothese === null || $observe === null) {
+            return ['hypothese' => $hypothese, 'observe' => $observe, 'ecart_pct' => null, 'seuil_franchi' => false];
+        }
 
         return $this->assemblerEcart($hypothese, $observe, $seuilE4);
     }

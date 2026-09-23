@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Modules\Core\Contracts\ResolveurParametreFiliale;
 use Modules\Core\Http\Controllers\ControllerAbstrait;
 use Modules\Core\Models\Devis;
 use Modules\Core\Models\Piste;
@@ -36,7 +37,10 @@ class PipelineController extends ControllerAbstrait
     /** @var list<string> */
     private const TRIS_VALIDES = ['date_entree', 'valeur_piste', 'score', 'ligne_offre', 'etape', 'concurrence'];
 
-    public function __construct(private readonly VuePipeline $vuePipeline) {}
+    public function __construct(
+        private readonly VuePipeline $vuePipeline,
+        private readonly ResolveurParametreFiliale $parametres,
+    ) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -172,7 +176,7 @@ class PipelineController extends ControllerAbstrait
         }
 
         $evaluation = $dernieresEvaluations->get($piste->getKey());
-        $scorePerime = $this->scoreEstPerime($evaluation?->date);
+        $scorePerime = $this->scoreEstPerime($this->parametres, $piste->filiale_id, $evaluation?->date);
 
         if (isset($donnees['score_perime']) && $donnees['score_perime'] !== $scorePerime) {
             return null;

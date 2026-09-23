@@ -4,6 +4,7 @@ namespace Modules\Pilotage\Http\Controllers;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Modules\Core\Contracts\ResolveurParametreFiliale;
 use Modules\Core\Http\Controllers\ControllerAbstrait;
 use Modules\Core\Models\Piste;
 use Modules\Pilotage\Http\Controllers\Concerns\DeriveValeurPisteEtSource;
@@ -42,6 +43,7 @@ class EvaluationController extends ControllerAbstrait
         private readonly PreremplissageCritere $preremplissage,
         private readonly CalculProbabilite $calculProbabilite,
         private readonly ValeurPiste $valeurPiste,
+        private readonly ResolveurParametreFiliale $parametres,
     ) {}
 
     public function index(Request $request, int $id): JsonResponse
@@ -73,7 +75,7 @@ class EvaluationController extends ControllerAbstrait
                 'total_pages' => $page->lastPage(),
             ],
             'grille_active' => $this->grilleActive($piste),
-            'score_perime' => $this->scoreEstPerime($derniereDate),
+            'score_perime' => $this->scoreEstPerime($this->parametres, $piste->filiale_id, $derniereDate),
         ]);
     }
 
