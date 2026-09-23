@@ -1,0 +1,366 @@
+{
+  "id": "ARCHI-L4-ADDENDUM",
+  "cible": "L4 — module suivi : arbitrage de la contradiction BUG-L4-07 (ce que suivi a le droit d'ecrire dans core.devis, et la creation d'une version de devis RG-14)",
+  "date": "2026-09-23",
+  "auteur": "tech-lead",
+  "iteration": 1,
+  "amende": "ARCHI-L4 (non modifie par ce fichier — la repercussion est faite par l'agent appelant)",
+
+  "_exigences_non_fonctionnelles_lues": "Regle 1 de CLAUDE.md (aucune dependance directe suivi <-> pilotage, core proprietaire du dictionnaire — docs/architecture.md lignes 5-7). Regle 3 (autorisation serveur). Regle 4 et RG-22 (aucune suppression physique d'un devis : une ligne de core.devis creee a tort ne se supprime pas, elle reste). RG-14 (versionnement par copie de valeurs), RG-33 (un devis valide ou emis n'est plus modifiable), RG-30 (prix et TVA copies). ET-06 (controle d'acces serveur). docs/architecture.md ligne 75 : « Les deux [suivi et pilotage] ecrivent dans LES MEMES TABLES core » — ecrire dans core n'est donc pas une faute d'architecture en soi ; ce qui se decide ici est QUI tient la plume. ADR-L1-12 (une regle de securite en deux exemplaires dont un seul s'execute est un defaut majeur, meme quand rien ne casse). ADR-L2-05 point 4 (carte COMPLETE des transitions de core.devis.statut, ecrite en entier des L2 pour ne pas etre reecrite en deux exemplaires). ADR-L4-02 (core.compteur_devis : SEULE exception nommee a l'interdit d'ecriture de suivi dans core, et le patron qu'elle etablit : une exception se nomme, se borne a UN fichier, et se verifie par une commande).",
+
+  "_ce_que_cette_decision_engage": "Elle fixe, pour tout le projet et pas seulement pour L4, QUI a le droit de CREER une ligne dans une table de core : le module proprietaire de la table, jamais le module consommateur — et elle rend cette regle mesurable par deux commandes. Elle engage aussi le fait qu'une ligne de core.devis ne peut pas etre supprimee (RG-22) : une ligne creee par un ecrivain qui ignore les invariants de core est une erreur definitive, pas une erreur corrigeable.",
+
+  "_portee": "Cet addendum NE ROUVRE PAS ARCHI-L4 et ne le modifie pas : il l'AMENDE sur TROIS points nommes et fait autorite sur eux. (1) conventions.ce_que_suivi_n_a_pas_le_droit_d_ecrire point (3) — la liste fermee des huit colonnes : CONSERVEE MOT POUR MOT, et rendue realisable par ADR-L4-09 qui deplace l'ecriture au lieu d'ouvrir la liste. (2) conventions.services_imposes, entree « Suivi\\Services\\VersionDevis » : PRECISEE — le service garde son nom, sa route et son orchestration, il cesse d'ecrire lui-meme dans core.devis. (3) seuils_qualite : DEUX seuils ajoutes, ecritures_de_suivi_sur_core_devis_hors_liste_fermee et points_d_insertion_de_core_devis, tous deux chiffres et verifiables par une commande. Partout ailleurs, ARCHI-L4 reste le contrat de reference. ARCHI-L0, L1, L1-ADDENDUM, L2, L3, L5 et API-L1 a API-L5 ne sont ni rouverts ni modifies — et le choix retenu est precisement celui qui n'en rouvre AUCUN.",
+
+  "_ce_qui_n_est_pas_traite_ici": [
+    "AUCUN code n'est ecrit par cet addendum : ni app/, ni tests/, ni routes/, ni database/, ni docs/. Il dit ce que dev-backend doit implementer.",
+    "AMB-L4-10 (versionner un devis 'accepte', 'refuse' ou 'expire' est-il legitime ?) : DECOUVERTE pendant cet arbitrage, MESUREE, NON TRANCHEE ici — c'est une regle metier. Voir ambiguites_signalees. Le comportement livre n'est modifie NI DANS UN SENS NI DANS L'AUTRE par cette mission.",
+    "AMB-L4-11 (date_validite d'une nouvelle version) : meme regime.",
+    "La numerotation, le PDF, le circuit de validation, le calcul des totaux : inchanges, aucun de leurs ADR n'est rouvert."
+  ],
+
+  "stack": {
+    "_inchangee": "Cet addendum n'ajoute AUCUNE dependance, AUCUNE table, AUCUNE colonne, AUCUNE migration, AUCUNE route. Le defaut arbitre est une regle de domicile de code, pas un manque d'outil : aucune brique nouvelle ne le resoudrait, et une brique ajoutee serait une brique a auditer, a mettre a jour et a retirer un jour.",
+    "langage": "PHP 8.3 (contrainte composer.json ^8.3) — repris d'ARCHI-L4",
+    "framework": "laravel/framework ^13.17",
+    "bdd": "PostgreSQL 16, schemas core, suivi, pilotage",
+    "tests": "pestphp/pest ^4.7.8 — le controle dynamique CTRL-L4-B s'ecrit avec ce qui est deja la (evenement Eloquent 'saving' + tests/TestCase.php), sans package d'architecture supplementaire",
+    "analyse_statique": "larastan/larastan ^3.12, niveau 6",
+    "style": "laravel/pint 1.32.1",
+    "_element_de_pile_reellement_utilise_par_cet_addendum": "L'evenement Eloquent 'saving' et Model::getDirty(). C'est le seul mecanisme du projet qui voit les COLONNES REELLEMENT ECRITES, quelle que soit la syntaxe employee (create, update, save, fill, setAttribute, affectation de propriete). Un grep ne voit que la syntaxe ; getDirty() voit l'effet."
+  },
+
+  "standards": {
+    "_prolonge": "Les standards d'ARCHI-L0, L1, L1-ADDENDUM, L2, L3 et L4 restent en vigueur sans exception. Ce qui suit les complete sur un seul sujet : l'ecriture d'un module dans une table d'un autre module.",
+
+    "qui_ecrit_dans_une_table_de_core": {
+      "regle": "LA CREATION D'UNE LIGNE DANS UNE TABLE DU SCHEMA core APPARTIENT AU MODULE core, TOUJOURS. Un module consommateur (suivi, pilotage) peut METTRE A JOUR les colonnes que le contrat du lot lui ouvre nommement — c'est ce que fait la liste fermee d'ARCHI-L4 —, il n'INSERE jamais lui-meme. L'INSERT porte des invariants que seul le proprietaire de la table connait : colonnes NOT NULL, valeurs par defaut a expliciter (BUG-L1-03), coherences inter-colonnes (contact_destinataire_id doit appartenir au tiers de la piste), et toute colonne ajoutee par un lot futur.",
+      "pourquoi_l_INSERT_et_pas_l_UPDATE": "Un UPDATE porte sur un ensemble de colonnes NOMME et FERME : on peut l'enumerer, donc le verifier. Un INSERT porte sur TOUTES les colonnes de la table, y compris celles qui n'existent pas encore : on ne peut pas l'enumerer a l'avance, donc on ne peut pas le borner. C'est pour cela que la frontiere passe entre les deux, et non ailleurs.",
+      "colonnes_d_audit": "PRECISION NECESSAIRE ET MESUREE : updated_by et updated_at ACCOMPAGNENT une ecriture autorisee, elles n'en CONSTITUENT pas une. Elles ne figurent pas dans la liste fermee d'ARCHI-L4 alors que app/Modules/Suivi/Services/VersionDevis.php ligne 84 les ecrit aujourd'hui sur core.devis — sans cette precision, le controle CTRL-L4-B signalerait une violation la ou la convention de CLAUDE.md (« chaque table metier : created_by, updated_by ») impose au contraire de les renseigner. created_by, lui, N'EST PAS une colonne d'audit accompagnante : il designe l'auteur metier, il se pose a la creation, donc dans core.",
+      "consequence_sur_la_liste_fermee": "La liste fermee des huit colonnes de core.devis (total_ht, total_tva, total_ttc, total_recurrent_mensuel_ht, remise_globale, numero, statut, pdf_path) EST CONSERVEE TELLE QUELLE, sans amendement, sans exception ajoutee. Elle devient VRAIE A LA LETTRE parce que le seul chemin qui la violait cesse d'exister. Elle se lit desormais : « sur core.devis, suivi MET A JOUR ces huit colonnes, plus updated_by/updated_at qui les accompagnent, et n'en cree aucune ligne »."
+    },
+
+    "une_regle_un_exemplaire": "RAPPEL OPPOSABLE, issu d'ADR-L1-12 et confirme par deux divergences MESUREES pendant cet arbitrage (voir ADR-L4-09 contexte) : une regle portant sur un objet de core s'ecrit UNE FOIS, dans core. La carte des transitions de core.devis.statut vit dans Modules\\Core\\Services\\TransitionStatutDevis et nulle part ailleurs ; la liste des colonnes d'un en-tete de devis vit dans le service de core qui l'insere et nulle part ailleurs. Un module qui reecrit l'une des deux fabrique un second exemplaire qui divergera au premier correctif — c'est deja arrive ici, et personne ne l'aurait vu.",
+
+    "forme_de_l_appel_inter_module": "suivi appelle un service de core par INJECTION DE CONSTRUCTEUR, jamais par facade ni par resolution dynamique : Larastan niveau 6 rend alors toute rupture de signature visible en analyse statique et non a l'execution. L'appel se fait DANS la transaction ouverte par le service appelant de suivi — le service de core n'ouvre pas sa propre transaction sur ce chemin, pour que la copie des lignes et la creation de l'en-tete soient atomiques ensemble (une transaction imbriquee Laravel poserait un SAVEPOINT, ce qui marcherait, mais deux transactions pour un seul fait metier sont une invitation a en oublier une).",
+
+    "nommage_interdit": "AUCUNE classe de core ne portera le nom court VersionDevis. Modules\\Suivi\\Services\\VersionDevis existe, il est nomme par API-L4 comme l'appele du controleur, et il reste. Deux classes homonymes dans la meme chaine d'appel obligent a un alias d'import a chaque fichier (le controleur en pose deja un : « use ... VersionDevis as VersionDevisService »), et un alias est exactement ce qui fait lire la mauvaise classe en revue."
+  },
+
+  "seuils_qualite": {
+    "_repris": "Les seuils d'ARCHI-L4 restent en vigueur A L'IDENTIQUE, y compris ecritures_de_suivi_dans_core_hors_liste_fermee = 0, occurrences_de_flottant_sur_un_montant = 0, emissions_d_un_numero_hors_NumerotationDevis = 0, occurrences_de_pdf_path_dans_une_sortie = 0, references_croisees_suivi_pilotage = 0. Ils ne sont pas recopies un par un : cet addendum n'en change aucun. DEUX seuils sont AJOUTES ci-dessous, et ils comblent le trou nomme par BUG-L4-07 : « aucun seuil de seuils_qualite ne mesure ce cas ».",
+    "couverture_couche_metier": 85,
+    "couverture_services_de_calcul": 100,
+    "couverture_globale_plancher": 60,
+    "complexite_cyclomatique_max": 10,
+    "longueur_fonction_max": 50,
+    "profondeur_imbrication_max": 3,
+    "niveau_analyse_statique": 6,
+    "style_bloquant": true,
+
+    "points_d_insertion_de_core_devis": 1,
+    "_points_d_insertion_de_core_devis": "NOUVEAU SEUIL, ET C'EST UN SEUIL EXACT, PAS UN MAXIMUM MOU : il doit valoir UN, ni zero ni deux. CTRL-L4-A, commande exacte (git bash, depuis la racine du depot) :\n\n  grep -rnE \"(^|[^A-Za-z_])Devis::(query\\(\\)->)?create\\(|(^|[^A-Za-z_])new Devis\\(\" app/ --include=*.php\n\nATTENDU APRES CORRECTION : EXACTEMENT UNE ligne, et elle est dans app/Modules/Core/Services/ServiceDevis.php.\nMESURE LE 23/09/2026, AVANT CORRECTION : DEUX lignes — app/Modules/Core/Services/ServiceDevis.php:88 et app/Modules/Suivi/Services/VersionDevis.php:39. C'est la violation, elle est reelle, elle est localisee.\nCE QU'IL FAUT OBSERVER POUR CONCLURE A UNE VIOLATION : (a) toute ligne rendue hors de app/Modules/Core/Services/ServiceDevis.php — un second ecrivain est apparu ; (b) ZERO ligne rendue — le point d'insertion unique a ete renomme ou reecrit autrement, et le controle est devenu aveugle : c'est une violation du controle, pas une reussite. Le seuil est exact pour cette raison precise.\nPOURQUOI L'ANCRE (^|[^A-Za-z_]) : sans elle, la commande capture ValidationDevis::query()->create( et rend trois lignes au lieu de deux — verifie le 23/09/2026. Une commande de controle qui rend des faux positifs est desactivee par le premier developpeur qu'elle derange.",
+
+    "ecritures_de_suivi_sur_core_devis_hors_liste_fermee": 0,
+    "_ecritures_de_suivi_sur_core_devis_hors_liste_fermee": "NOUVEAU SEUIL. C'est le controle qui manquait, et il est DYNAMIQUE parce qu'aucun grep ne peut lire l'effet d'un fill() ou d'un setAttribute(). CTRL-L4-B, a implementer par dev-backend :\n\n  Une garde enregistree UNE SEULE FOIS pour toute la suite, dans tests/TestCase.php::setUp() (point d'entree unique verifie le 23/09/2026 : la classe est vide et Pest s'y lie par tests/Pest.php).\n  Modules\\Core\\Models\\Devis::saving(function ($devis) { ... }) :\n    1. Determiner le MODULE D'ORIGINE : premiere frame de debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS) dont la classe commence par 'Modules\\\\'. C'est la frame la plus proche de l'ecriture, donc le service qui tient la plume — et non celui qui l'a demande. Un appel de suivi vers un service de core est ainsi correctement attribue a CORE, ce qui est exactement la regle qu'on mesure.\n    2. Si ce module n'est pas 'Modules\\\\Suivi\\\\', ne rien verifier.\n    3. Sinon, exiger que array_keys($devis->getDirty()) soit inclus dans : total_ht, total_tva, total_ttc, total_recurrent_mensuel_ht, remise_globale, numero, statut, pdf_path, updated_by, updated_at.\n    4. Toute clef hors de cet ensemble fait ECHOUER le test en cours avec un message nommant la colonne, le fichier et la ligne d'origine.\n\nSEUIL : ZERO violation sur l'execution complete de `php artisan test`.\nCE QU'IL FAUT OBSERVER POUR CONCLURE A UNE VIOLATION : un test qui echoue en nommant une colonne — par exemple 'piste_id ecrite par Modules\\\\Suivi\\\\Services\\\\VersionDevis'. Aujourd'hui, avant correction, CE CONTROLE ECHOUERAIT sur VersionDevis.php lignes 39-57 (piste_id, contact_destinataire_id, externe, devise, mode_remise, duree_engagement_mois, version, parent_id, filiale_id, created_by) : c'est la preuve que le controle mesure bien le defaut qu'il vise, et dev-backend DOIT le verifier dans cet ordre — ecrire le controle, le voir ECHOUER sur le code actuel, puis corriger. Un controle qu'on n'a jamais vu echouer est un controle dont on ignore s'il regarde quelque chose (lecon de BUG-L1-15 : deux gardes de l'addendum L1 ne pouvaient pas echouer sur le defaut qu'elles visaient).\nPORTEE HONNETE : cette garde ne voit que les chemins EXERCES par la suite. Avec couverture_couche_metier a 85 %, elle en voit l'essentiel, pas la totalite. C'est pourquoi elle est DOUBLEE par CTRL-L4-A, qui, lui, lit la totalite du code sans l'executer. Les deux couvrent des vecteurs differents : CTRL-L4-A voit le code jamais execute, CTRL-L4-B voit l'ecriture cachee derriere une indirection. Aucun ne remplace l'autre (meme raisonnement qu'ADR-L4-05 : trigger ET garde de service).",
+
+    "vulnerabilites_tolerees": {
+      "critique": 0,
+      "haute": 0,
+      "moyenne": "a arbitrer et a consigner dans dette_assumee avec sa date",
+      "_commande": "composer audit --abandoned=report + node ~/.claude/equipe/outils/scanner-secrets.mjs ."
+    },
+
+    "_commandes_de_verification": [
+      "grep -rnE \"(^|[^A-Za-z_])Devis::(query\\(\\)->)?create\\(|(^|[^A-Za-z_])new Devis\\(\" app/ --include=*.php    (CTRL-L4-A — attendu : EXACTEMENT 1 ligne, dans app/Modules/Core/Services/ServiceDevis.php ; mesure le 23/09/2026 : 2 lignes)",
+      "php artisan test                                                                                                (CTRL-L4-B inclus — attendu : 0 violation de la garde, et AUCUN test existant supprime ni ignore)",
+      "php artisan test --filter=VersionDevis                                                                           (attendu : les 2 fichiers existants restent verts, comportement identique)",
+      "./vendor/bin/pint --test",
+      "./vendor/bin/phpstan analyse --level=6",
+      "./vendor/bin/phpmd app text phpmd.xml",
+      "grep -rn \"Modules\\\\\\\\Pilotage\" app/Modules/Suivi/                                                              (attendu : aucune ligne — inchange)",
+      "composer audit --abandoned=report"
+    ]
+  },
+
+  "_note_audit_schema": "AUCUNE table, AUCUNE colonne, AUCUN index, AUCUNE contrainte, AUCUNE migration n'est creee ni modifiee par cet addendum. core.devis est recitee ci-dessous parce que cet addendum change QUI l'ecrit, jamais CE QU'ELLE EST : ARCHI-L2 fait foi sur sa structure et ARCHI-L4 sur ce que suivi y met a jour. Le modele complet n'est pas recopie, pour ne pas creer deux descriptions concurrentes d'une meme table (meme choix qu'ARCHI-L1-ADDENDUM, qui sort en code 0 avec des avertissements de cibles absentes). SORTIE REELLE DES DEUX OUTILS SUR CE FICHIER, LE 23/09/2026, RAPPORTEE ET NON RESUMEE : valider-contrat.mjs ARCHI -> « CONFORME », code 0 ; auditer-schema.mjs -> « 5 anomalie(s) : 0 bloquante(s), 5 avertissement(s) », code 0, les cinq etant « aucune entite du modele ne correspond a core.filiale / core.piste / core.contact / core.utilisateur (x2) » — ces quatre tables sont decrites par ARCHI-L1 et ARCHI-L2, que cet addendum ne recopie pas. RESERVE : « CONFORME » ne signifie que « les clefs attendues sont presentes ». Ce validateur a deja declare conforme un fichier portant un $ref mort ; il ne prouve rien sur la justesse de ce qui est decide ici.",
+
+  "modele_donnees": [
+    {
+      "entite": "core.devis",
+      "_statut": "EXISTE — livree en L2 (migrations 2026_09_16_000049 et 2026_09_17_000051). AUCUNE modification : ni colonne, ni index, ni contrainte, ni trigger, ni migration (regle 5 de CLAUDE.md). Recitee parce que cet addendum change la SEMANTIQUE DE SON ECRITURE, pas sa structure.",
+      "_ce_que_l_addendum_change": "La table cesse d'avoir DEUX ecrivains d'INSERT. Elle en a UN : Modules\\Core\\Services\\ServiceDevis. suivi continue de METTRE A JOUR les huit colonnes de la liste fermee d'ARCHI-L4 (plus updated_by / updated_at), et n'y insere plus aucune ligne.",
+      "_fait_mesure_qui_porte_la_decision": "piste_id est NOT NULL : database/migrations/core/2026_09_16_000049_create_core_devis_table.php ligne 35, `$table->foreignId('piste_id')->constrained('core.piste');` — sans ->nullable(). Creer une ligne de core.devis SANS ecrire piste_id est donc impossible en base, et non pas seulement deconseille. C'est ce fait qui rend la contradiction reelle plutot que theorique.",
+      "volume_attendu": "moyen",
+      "attributs": [
+        "id", "numero", "version", "statut", "total_ht", "total_tva", "total_ttc",
+        "total_recurrent_mensuel_ht", "remise_globale", "duree_engagement_mois",
+        "devise", "mode_remise", "externe", "date_emission", "date_validite",
+        "date_acceptation", "pdf_path", "bon_accord_path", "created_at", "updated_at"
+      ],
+      "cles_etrangeres": [
+        { "colonne": "filiale_id", "reference": "core.filiale" },
+        { "colonne": "piste_id", "reference": "core.piste" },
+        { "colonne": "parent_id", "reference": "core.devis" },
+        { "colonne": "contact_destinataire_id", "reference": "core.contact" },
+        { "colonne": "created_by", "reference": "core.utilisateur" },
+        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      ],
+      "index": [
+        "filiale_id", "piste_id", "parent_id", "contact_destinataire_id",
+        "created_by", "updated_by", "statut", "numero"
+      ],
+      "unicite": [],
+      "contraintes": [
+        "INCHANGEES — ARCHI-L2 fait foi. Rappel des deux qui portent cet arbitrage : (a) piste_id NOT NULL (migration 000049 ligne 35) ; (b) index unique partiel (filiale_id, numero) WHERE numero IS NOT NULL, second filet de RG-32.",
+        "CE QUE suivi MET A JOUR, ET RIEN D'AUTRE (ARCHI-L4 conventions point 3, CONSERVE MOT POUR MOT) : total_ht, total_tva, total_ttc, total_recurrent_mensuel_ht, remise_globale, numero, statut, pdf_path. Plus updated_by et updated_at, qui accompagnent l'ecriture et ne la constituent pas (standards.qui_ecrit_dans_une_table_de_core.colonnes_d_audit).",
+        "CE QUE suivi N'INSERE PLUS : rien. Aucune ligne de core.devis n'est creee depuis app/Modules/Suivi/ apres ADR-L4-09. Verifie par CTRL-L4-A et CTRL-L4-B.",
+        "RG-22 EST LA RAISON POUR LAQUELLE CE POINT N'EST PAS COSMETIQUE : une ligne de core.devis ne se supprime jamais. Une ligne creee par un ecrivain qui ignore un invariant de core reste en base pour toujours, avec sa valeur fausse ou manquante, sur un objet contractuel."
+      ]
+    }
+  ],
+
+  "conventions": {
+    "_prolonge": "Les conventions d'ARCHI-L0, L1, L1-ADDENDUM, L2, L3 et L4 restent en vigueur sans exception : logique metier dans les Services, entree par FormRequest, sortie par Resource, francais au singulier, tracabilite des regles en commentaire, ordre transaction -> commit -> publication d'evenement.",
+
+    "services_imposes_amendes": [
+      "Modules\\Core\\Services\\ServiceDevis — DEVIENT LE SEUL POINT D'INSERTION DE core.devis DANS TOUT LE PROJET. Gagne UNE methode publique, creerVersion(Devis $source, Utilisateur $auteur): Devis, et UNE methode privee partagee qui porte l'unique appel a Devis::query()->create([...]). Les deux methodes publiques existantes (creer, emettre) sont CONSERVEES ET NON REECRITES : creer() delegue desormais son INSERT a la methode privee, sans changer aucune de ses verifications ni aucun de ses defauts explicites (BUG-L1-03).",
+      "Modules\\Suivi\\Services\\VersionDevis — CONSERVE. Meme nom, meme espace de noms, meme signature publique creer(Devis $source, Utilisateur $auteur): Devis, meme route, meme controleur, meme Policy. API-L4 le nomme comme l'appele du controleur : il n'est PAS touche. Ce service garde : la garde garantirVersionnable() (RG-14/RG-33 et ses deux codes d'erreur), l'ouverture de LA transaction, la COPIE DES LIGNES (suivi.ligne_devis est une table de suivi : elle reste ecrite par suivi). Il PERD ses lignes 39-57 : l'INSERT de l'en-tete, qu'il delegue a Modules\\Core\\Services\\ServiceDevis::creerVersion(), injecte par constructeur."
+    ],
+
+    "ce_que_creerVersion_fait_exactement": "IMPOSE, et rien de plus : (1) INSERE la nouvelle ligne core.devis — statut 'brouillon', version = source.version + 1, parent_id = source.id, numero NULL, pdf_path NULL, date_emission NULL, date_acceptation NULL, created_by = updated_by = auteur, et COPIE PAR VALEURS des colonnes metier de l'en-tete depuis la source ; (2) BASCULE la source au statut 'remplace' et horodate son updated_by. Les DEUX ecritures portent sur core.devis, donc les deux appartiennent a core : les separer laisserait a suivi la moitie d'un fait metier. (3) NE FAIT RIEN D'AUTRE : aucune lecture du catalogue, aucun calcul de total, aucune allocation de numero, aucune generation de PDF, aucun evenement. La copie des lignes reste chez suivi.",
+    "ordre_impose_dans_la_transaction": "1. garantirVersionnable (suivi) — 2. creerVersion (core) — 3. copie des lignes sur le NOUVEAU devis (suivi) — 4. COMMIT. La bascule de la source en 'remplace' a l'etape 2 est SANS DANGER pour l'etape 3 et il faut le dire, sinon quelqu'un inversera : le trigger d'immutabilite d'ADR-L4-05 porte sur les ECRITURES de suivi.ligne_devis et regarde le statut du devis PARENT DE LA LIGNE ECRITE. Or l'etape 3 n'ecrit que des lignes du NOUVEAU devis, qui est 'brouillon' ; elle ne fait que LIRE les lignes de la source, et un SELECT n'est pas couvert par le trigger. Verifiable : les deux tests existants de versionnement restent verts sans modification.",
+
+    "ce_que_dev_backend_ne_doit_surtout_pas_faire": [
+      "NE PAS deplacer Modules\\Suivi\\Services\\VersionDevis dans core : API-L4 le nomme comme l'appele du controleur, et le deplacer obligerait a rouvrir un contrat d'API pour un gain nul.",
+      "NE PAS creer une classe Modules\\Core\\Services\\VersionDevis : deux classes homonymes dans la meme chaine d'appel (standards.nommage_interdit).",
+      "NE PAS profiter de ce deplacement pour corriger la divergence AMB-L4-10 (transitions 'accepte'/'refuse'/'expire' -> 'remplace') : elle est signalee, elle n'est pas tranchee, et la trancher au clavier serait exactement la faute que cet addendum reproche au contrat qu'il amende.",
+      "NE PAS faire appeler TransitionStatutDevis::verifier() par creerVersion() tant qu'AMB-L4-10 n'est pas close : cela REFUSERAIT le versionnement d'un devis 'accepte', comportement que ni les tests ni API-L4 ne demandent aujourd'hui. Le comportement livre ne change pas dans cette mission.",
+      "NE PAS ajouter date_validite a la copie : elle n'est pas copiee aujourd'hui, personne n'a decide qu'elle devait l'etre (AMB-L4-11). Deplacer du code n'est pas l'occasion d'en changer le sens.",
+      "NE PAS supprimer ni assouplir un test existant de VersionDevis. Le deplacement est a comportement CONSTANT : si un test tombe, c'est le deplacement qui est faux, pas le test."
+    ],
+
+    "strategie_tests": {
+      "principe": "LE DEPLACEMENT EST A COMPORTEMENT CONSTANT. Les 357 lignes de tests existantes (tests/Feature/Suivi/VersionDevisHttpTest.php, 210 lignes ; tests/Feature/Suivi/Services/VersionDevisTest.php, 147 lignes — comptees le 23/09/2026) restent EN PLACE, INCHANGEES, et VERTES. C'est le critere d'acceptation principal : un deplacement qui exige de reecrire ses tests n'est pas un deplacement.",
+      "test_nouveau_1": "tests/Feature/Core/Services/ServiceDevisCreerVersionTest.php — creerVersion() appelee DIRECTEMENT, sans passer par suivi : elle cree bien une ligne 'brouillon' version+1 parent_id=source, sans numero, sans pdf_path, et bascule la source en 'remplace'. C'est ce test qui prouve que la capacite existe dans core INDEPENDAMMENT du module suivi — le point qui sert le mode « Pilocom seul » (docs/architecture.md ligne 75, EF-P1.5/P1.6, AMB-L2-05).",
+      "test_nouveau_2": "Le controle CTRL-L4-B lui-meme (seuils_qualite). A ecrire AVANT la correction, a VOIR ECHOUER sur le code actuel, puis a voir passer apres. Un controle jamais vu rouge ne prouve rien (BUG-L1-15).",
+      "test_nouveau_3": "Un test d'architecture qui execute CTRL-L4-A depuis Pest — parcours des fichiers de app/, comptage des points d'insertion de core.devis, assertion : exactement 1, et dans ServiceDevis.php. Ecrit comme test et pas seulement comme commande de revue, pour qu'il tourne dans `php artisan test` et dans la chaine d'integration sans que l'ingenieur-devops ait a cabler un grep de plus.",
+      "ce_qui_n_est_pas_demande": "Aucun test de charge, aucun test de concurrence : ce deplacement ne change ni le nombre de requetes, ni leur ordre, ni la duree de la transaction."
+    }
+  },
+
+  "adr": [
+    {
+      "id": "ADR-L4-09",
+      "objet": "BUG-L4-07 : la liste fermee des colonnes de core.devis ecrites par suivi interdit trois colonnes que la creation d'une version (RG-14) rend obligatoires — deplacer l'ecriture, ou ouvrir la liste",
+      "contexte": "J'AI ECRIT LES DEUX BRANCHES DE CETTE CONTRADICTION, ET AUCUNE N'EST UNE ERREUR D'IMPLEMENTATION. Branche A, ARCHI-L4 conventions.ce_que_suivi_n_a_pas_le_droit_d_ecrire point (3) : « SUR core.devis, L4 N'ECRIT QUE CES COLONNES, ET LA LISTE EST FERMEE (...) Toute autre colonne — piste_id, date_emission, date_acceptation, contact_destinataire_id, externe, bon_accord_path — appartient aux services de core et n'est jamais touchee par suivi. » Branche B, ADR-L4-05 decision, derniere section : « POST /suivi/devis/{id}/version cree un NOUVEAU devis, statut 'brouillon', version = version + 1, parent_id = id du devis source, COPIE INTEGRALE DES LIGNES. » Creer une ligne de core.devis exige piste_id, que la migration 000049 ligne 35 declare NOT NULL. Les deux branches ne peuvent pas etre vraies ensemble.\n\nETAT DU CODE, LU LE 23/09/2026 : app/Modules/Suivi/Services/VersionDevis.php lignes 39-57 ecrit piste_id, contact_destinataire_id, externe — les trois colonnes nommement interdites — plus devise, mode_remise, duree_engagement_mois, version, parent_id, filiale_id, created_by. Ligne 84, il ecrit aussi updated_by sur la source, colonne elle aussi absente de la liste fermee. Le developpeur a SIGNALE (BUG-L4-07) au lieu d'absorber, avec cette lecture : la liste viserait les ecritures ponctuelles sur une ligne existante, pas l'INSERT d'une ligne nouvelle. Cette lecture est plausible ; elle n'est ecrite nulle part.\n\nQUATRE FAITS MESURES PENDANT CET ARBITRAGE, ET ILS PESENT PLUS QUE LA QUESTION DE PRINCIPE. Ils etablissent que le second ecrivain a DEJA diverge du premier, en silence, sans qu'aucun test ne le voie.\n(1) DEUX POINTS D'INSERTION DE core.devis EXISTENT. Commande ancree, executee le 23/09/2026 : deux lignes, app/Modules/Core/Services/ServiceDevis.php:88 et app/Modules/Suivi/Services/VersionDevis.php:39.\n(2) LES DEUX N'APPLIQUENT PAS LES MEMES INVARIANTS. ServiceDevis::creer() verifie que le contact destinataire appartient bien au tiers de la piste (code 'contact_hors_tiers', lignes 143-163) et interdit la saisie des totaux quand le module suivi est actif (ADR-L2-05, lignes 121-138). Le chemin de versionnement n'applique ni l'un ni l'autre. Aujourd'hui sans consequence, puisqu'il recopie des valeurs deja validees ; demain, toute nouvelle regle posee dans core ne s'appliquera pas aux versions, et rien ne le signalera.\n(3) UNE COLONNE EST DEJA PERDUE EN SILENCE : date_validite. Elle existe (schema ligne 322), elle est saisissable a la creation (EcritureDevisRequest ligne 37), elle est exposee (DevisResource ligne 54) — et la copie par valeurs de VersionDevis ne la copie pas. Personne n'a decide cela : c'est la consequence d'un second ecrivain qui enumere les colonnes de core de memoire. Le meme oubli s'est deja produit dans l'autre sens : bon_accord_path a ete AJOUTEE a core.devis par une migration de L2 (000051) posterieure au premier INSERT.\n(4) UNE REGLE DE core EST DEJA REECRITE EN DEUX EXEMPLAIRES DIVERGENTS. Modules\\Core\\Services\\TransitionStatutDevis porte la carte COMPLETE des transitions de statut, ecrite en entier des L2 dans le but explicite « d'eviter qu'elle soit reecrite en deux exemplaires » (son propre en-tete cite ADR-L1-12). Elle autorise 'valide' -> 'remplace' et 'emis' -> 'remplace', et rien d'autre : 'accepte' => [], 'refuse' => [], 'expire' => []. Or Suivi\\Services\\VersionDevis::garantirVersionnable() reecrit cette regle a la main, ne refuse que 'remplace', 'brouillon' et 'en_validation', et laisse donc passer 'accepte', 'refuse' et 'expire' — puis ecrit statut = 'remplace' ligne 83, sans jamais consulter la carte. MESURE PAR LECTURE, NON EXERCE PAR LES TESTS : les deux fichiers de test de versionnement ne montent que des sources au statut 'valide'. C'est exactement le scenario d'ADR-L1-12 — une regle en deux exemplaires dont un seul est consulte —, et il s'est reproduit en trois lots.\n\nLA QUESTION N'EST DONC PLUS « la liste fermee est-elle trop stricte ». Elle est : « core.devis doit-elle avoir un ou deux ecrivains d'INSERT ». RG-22 lui donne son poids : une ligne de core.devis ne se supprime jamais.",
+      "option_a": {
+        "nom": "DEMENAGER EN BLOC — la creation d'une version devient un service de core (Modules\\Core\\Services\\VersionDevis ou equivalent), que le controleur de suivi appelle. La liste fermee est respectee a la lettre, sans amendement",
+        "avantages": [
+          "La liste fermee redevient vraie sans qu'une seule de ses lignes soit touchee : c'est le seul resultat qui n'ajoute aucune exception a un contrat qui en a deja une (core.compteur_devis, ADR-L4-02)",
+          "Un seul module ecrit core.devis : les quatre faits mesures ci-dessus cessent d'etre possibles",
+          "La capacite de versionner existe en mode « Pilocom seul », ou le module suivi n'est pas installe (docs/architecture.md ligne 75 : les deux modules ecrivent dans les memes tables core)",
+          "Cout en code REEL ET BORNE : dix-neuf lignes d'INSERT a deplacer, des tests deja verts qui restent verts"
+        ],
+        "inconvenients": [
+          "ELLE ROUVRE UN AUTRE CONTRAT : API-L4 designe nommement « Modules\\Suivi\\Services\\VersionDevis » comme l'appele du controleur. Deplacer le service ENTIER oblige a amender API-L4 — un second contrat rouvert pour un gain nul, alors que le probleme ne porte que sur l'INSERT de l'en-tete",
+          "ELLE DEPLACE AUSSI CE QUI N'A RIEN A FAIRE DANS core : la copie des lignes ecrit suivi.ligne_devis, table de suivi. Un service de core qui ecrit une table de suivi est l'exacte symetrie du defaut qu'on corrige, et il serait pire : core ne doit RIEN connaitre de suivi (docs/architecture.md, regle 1)",
+          "Deux classes homonymes VersionDevis dans la meme chaine d'appel, donc un alias d'import a chaque fichier — le controleur en pose deja un",
+          "Le test de service existant (147 lignes) change d'adresse et de sujet : on rouvre des assertions vertes sans necessite"
+        ]
+      },
+      "option_b": {
+        "nom": "AMENDER — ARCHI-L4 distingue explicitement l'ecriture ponctuelle sur une ligne existante (liste fermee) de l'INSERT d'une ligne nouvelle (exception nommee et bornee, sur le patron d'ADR-L4-02)",
+        "avantages": [
+          "COUT DE REALISATION NUL : aucun fichier de app/ ni de tests/ ne bouge, le code livre et vert reste tel quel",
+          "Elle entérine une lecture defendable : un INSERT n'est pas une modification, et la liste parlait bien de modification",
+          "Le patron existe deja dans le contrat : ADR-L4-02 a nomme et borne une exception (core.compteur_devis, un seul fichier y accede). La forme est connue de l'equipe",
+          "Aucun risque de regression, puisqu'il n'y a pas de changement"
+        ],
+        "inconvenients": [
+          "ELLE LAISSE DEUX ECRIVAINS D'INSERT SUR UNE TABLE DONT LES LIGNES NE SE SUPPRIMENT JAMAIS (RG-22), ALORS QUE LES DEUX ONT DEJA DIVERGE : date_validite perdue, deux invariants de core non appliques, carte des transitions reecrite et divergente. Ce ne sont pas des risques supposes, ce sont quatre mesures du 23/09/2026",
+          "ELLE N'EST PAS MESURABLE, ET C'EST REDHIBITOIRE. L'exception porterait sur la NATURE de l'instruction (INSERT contre UPDATE), pas sur un ensemble de colonnes. Aucun grep ne distingue l'une de l'autre ; meme la garde dynamique sur getDirty() ne le peut pas proprement, puisqu'un INSERT rend « sales » toutes les colonnes renseignees. Le seul controle possible serait « suivi n'ecrit hors liste que lorsque exists=false », c'est-a-dire une regle dont la violation ressemble a sa conformite. ARCHI-L4 pose lui-meme qu'un seuil qu'aucune commande ne verifie n'est pas un seuil",
+          "L'EXCEPTION N'EST PAS BORNABLE COMME CELLE D'ADR-L4-02. Celle-la portait sur UNE table, UN fichier, UN protocole de six etapes ecrit dans le contrat. Celle-ci porterait sur TOUTES les colonnes de core.devis, y compris celles qui n'existent pas encore : on ne borne pas un ensemble ouvert",
+          "Elle CONTREDIT un standard deja pose par le meme contrat qu'elle amende : une regle portant sur un objet de core s'ecrit une fois, dans core (ADR-L1-12). Un contrat qui enseigne l'inverse sera recopie de bonne foi par les lots L5 a L8 — c'est exactement ce que le meme projet a deja paye avec « admin_groupe absorbe les autres » (ADR-L1-11)",
+          "Elle ne corrige aucun des quatre faits mesures : elle les declare conformes"
+        ]
+      },
+      "option_c": {
+        "nom": "DEPLACER LA SEULE ECRITURE SUR core.devis, PAS LE SERVICE — Modules\\Core\\Services\\ServiceDevis gagne creerVersion() ; Modules\\Suivi\\Services\\VersionDevis garde son nom, sa route, sa garde, sa transaction et la copie des lignes, et delegue l'en-tete",
+        "avantages": [
+          "TOUS LES AVANTAGES DE L'OPTION A, SANS SES QUATRE INCONVENIENTS : la liste fermee redevient vraie a la lettre, sans amendement, sans exception nouvelle, et aucun autre contrat n'est rouvert — API-L4 continue de dire vrai puisque le controleur appelle toujours Modules\\Suivi\\Services\\VersionDevis",
+          "CHAQUE TABLE RESTE ECRITE PAR SON PROPRIETAIRE : core.devis par core, suivi.ligne_devis par suivi. Aucun service de core n'apprend l'existence de suivi",
+          "UN SEUL POINT D'INSERTION DANS TOUT LE PROJET, donc un controle EXACT et non approximatif : la commande rend UNE ligne, dans UN fichier nomme. Le seuil est un entier, pas une intention. C'est le seul des trois choix qui produise un controle simple, et ce n'est pas un hasard : une regle simple est une regle mesurable",
+          "COUT MESURE ET BORNE : dix-neuf lignes deplacees (VersionDevis.php 39-57), une methode publique et une methode privee ajoutees a un service de core deja existant, une dependance injectee. Zero route, zero migration, zero Resource, zero Policy, zero contrat rouvert, zero test existant reecrit",
+          "La capacite de creer une version existe desormais dans core seul, ce qui sert le mode « Pilocom seul » (EF-P1.5/P1.6, AMB-L2-05) sans qu'on ait eu a le viser",
+          "Elle place l'INSERT a l'endroit exact ou les invariants de core sont deja ecrits : le jour ou core ajoute une colonne ou une regle, les deux chemins de creation en heritent ensemble"
+        ],
+        "inconvenients": [
+          "ServiceDevis GROSSIT, et c'est un service deja nomme d'apres une ENTITE, forme que ARCHI-L4 conventions._regle_des_services deconseille explicitement (« un service par operation metier ou par transition d'etat, jamais un service par entite »). Je prefere une entorse assumee a cette regle de forme a un second point d'insertion : l'invariant « un seul ecrivain » se mesure, la granularite des services ne se mesure pas",
+          "LE FAIT METIER EST DESORMAIS A CHEVAL SUR DEUX MODULES : lire le versionnement complet demande d'ouvrir deux fichiers. Le cout est reel pour un nouvel arrivant, et il n'est pas rattrape par un test — seulement par le commentaire de tracabilite impose en tete des deux methodes",
+          "L'ATOMICITE DEPEND D'UNE CONVENTION, PAS D'UN TYPE : creerVersion() doit etre appelee DANS la transaction ouverte par suivi. Rien dans la signature ne l'impose ; un appel hors transaction laisserait une source 'remplace' sans version en face. Le filet est le test de service existant, qui verifie les deux etats ensemble",
+          "Elle ne corrige aucune des deux divergences metier qu'elle a permis de decouvrir (AMB-L4-10 transitions, AMB-L4-11 date_validite) : elle les rend visibles et les laisse ouvertes"
+        ]
+      },
+      "grille_de_notation": {
+        "_axes": "Adequation / Competence de l'equipe / Cout de sortie / Maturite — note de 1 a 5, 5 est le meilleur",
+        "_axes_supplementaires_demandes_par_la_mission": "VALEUR (ce que l'option apporte a l'exigence, 5 = maximum) et COUT (5 = le moins cher a realiser, 1 = le plus cher). Les deux echelles sont dites ici pour qu'aucune note ne se lise a l'envers.",
+        "option_a": {
+          "adequation": 3,
+          "competence": 4,
+          "cout_de_sortie": 3,
+          "maturite": 4,
+          "valeur": 4,
+          "cout": 2,
+          "_lecture": "Adequation 3 : elle resout le probleme pose ET en cree deux autres (un contrat d'API a rouvrir, un service de core qui ecrirait une table de suivi). Cout 2 : 4 fichiers de code, 1 fichier de test deplace, 1 contrat gele a amender."
+        },
+        "option_b": {
+          "adequation": 2,
+          "competence": 5,
+          "cout_de_sortie": 2,
+          "maturite": 2,
+          "valeur": 2,
+          "cout": 5,
+          "_lecture": "Cout 5 : rien a faire, et c'est son seul argument. Adequation 2 : elle repond a la question posee (« a-t-on le droit ? ») et pas au besoin reel (« combien d'ecrivains pour une table dont les lignes ne se suppriment jamais ? »). Cout de sortie 2 : une exception ecrite dans un contrat se recopie de lot en lot et ne se retire plus. Maturite 2 : la regle qu'elle pose n'est verifiable par aucune commande, donc elle ne survivra pas a trois lots."
+        },
+        "option_c": {
+          "adequation": 5,
+          "competence": 5,
+          "cout_de_sortie": 4,
+          "maturite": 5,
+          "valeur": 5,
+          "cout": 4,
+          "_lecture": "Adequation 5 : elle repond au besoin PRECIS — un seul ecrivain d'INSERT — sans toucher a ce qui fonctionne. Competence 5 : injection de constructeur et methode privee partagee, aucun mecanisme nouveau pour l'equipe. Cout de sortie 4 : revenir en arriere consiste a recopier dix-neuf lignes. Cout 4 : 2 fichiers de code modifies, 3 fichiers de test ajoutes, 1 fichier de test bootstrap touche, aucun contrat rouvert."
+        },
+        "arbitrage_a_score_proche": "Les scores ne sont pas proches : C domine A sur tous les axes et ne cede a B que sur le cout de realisation. Meme a scores egaux, l'ordre de priorite du projet trancherait dans le meme sens — voir regle_de_departage_appliquee."
+      },
+      "regle_de_departage_appliquee": "ORDRE DU PROJET : 1. securite · 2. fiabilite · 3. performance · 4. delai · 5. esthetique. Il est parcouru dans l'ordre, et il s'arrete au premier axe qui separe.\n1. SECURITE — il separe deja, faiblement mais reellement, et je dis ce qui est mesure et ce qui est suppose. MESURE : le chemin de versionnement n'applique pas le controle 'contact_hors_tiers' de core (ServiceDevis lignes 143-163), qui verifie qu'un devis n'est pas adresse au contact d'un autre tiers. Sur le chemin actuel c'est sans effet, puisque la valeur recopiee a deja ete validee a la creation du devis racine. SUPPOSE, et je ne le presente pas comme mesure : toute regle d'autorisation ou de coherence posee demain dans core ne s'appliquera pas aux versions. L'axe penche vers A et C, sans les departager entre elles.\n2. FIABILITE — IL TRANCHE, ET C'EST LUI QUI DECIDE. Quatre divergences deja survenues entre les deux ecrivains, dont deux sans aucun test pour les voir (date_validite perdue ; 'accepte'/'refuse'/'expire' -> 'remplace' autorise par suivi et interdit par la carte de core). Sur une table dont RG-22 interdit la suppression des lignes, une divergence d'ecriture est definitive. L'option B declare conforme un etat qui a deja produit quatre divergences : elle est ecartee ici. Entre A et C, la fiabilite departage encore : A fait ecrire une table de suivi par un service de core, ce qui cree une dependance inverse que la regle 1 de CLAUDE.md interdit.\n3. a 5. — NON ATTEINTS, et c'est important : le delai (qui favoriserait B, cout nul) et l'esthetique des services (qui favoriserait A, une classe dediee plutot qu'une methode de plus) NE SONT PAS CONSULTES, parce que la fiabilite a deja tranche. Les invoquer serait remonter l'ordre de priorite a l'envers pour obtenir le resultat le moins couteux.\nUNE REGLE TRANSVERSE CONFIRME LE MEME SENS : un standard non verifiable par une commande n'est pas un standard. L'option B produit une regle qu'aucune commande ne sait verifier ; l'option C produit un seuil entier, exact, et deja mesure a 2 alors qu'il doit valoir 1.",
+      "decision": "OPTION C.\n\nCE QUE dev-backend DOIT IMPLEMENTER, point par point, et RIEN DE PLUS :\n\n(1) app/Modules/Core/Services/ServiceDevis.php — AJOUTER une methode privee qui porte l'UNIQUE appel Devis::query()->create([...]) du projet, et y faire passer l'INSERT existant de creer() SANS toucher a ses verifications (verifierTotauxAutorises, verifierContactAppartientAuTiersDeLaPiste), SANS toucher a ses defauts explicites (BUG-L1-03 : totaux a 0, devise 'XOF', remise_globale '0', externe false) et SANS toucher a sa traduction de l'index unique du numero.\n\n(2) app/Modules/Core/Services/ServiceDevis.php — AJOUTER la methode publique creerVersion(Devis $source, Utilisateur $auteur): Devis. Elle insere la nouvelle ligne par la methode privee du point (1) — statut 'brouillon', version = source.version + 1, parent_id = source.getKey(), numero NULL, pdf_path NULL, date_emission NULL, date_acceptation NULL, created_by et updated_by = auteur, et copie par valeurs des colonnes metier de l'en-tete depuis la source, A L'IDENTIQUE DE CE QUE LE CODE ACTUEL COPIE, ni plus ni moins (filiale_id, piste_id, contact_destinataire_id, les quatre totaux, duree_engagement_mois, devise, remise_globale, mode_remise, externe). Puis elle bascule la source en 'remplace' et pose son updated_by. Elle N'OUVRE PAS de transaction : elle est appelee dans celle de l'appelant. Elle cite RG-14, RG-33 et ADR-L4-09 en commentaire, comme toute methode qui implemente une regle.\n\n(3) app/Modules/Suivi/Services/VersionDevis.php — SUPPRIMER les lignes 39-57 (l'INSERT) et les lignes 83-85 (la bascule de la source), les REMPLACER par un appel unique a ServiceDevis::creerVersion(), injecte par constructeur. CONSERVER sans y toucher : garantirVersionnable() et ses deux codes d'erreur, l'ouverture de la transaction, la copie des lignes, la signature publique, le nom de la classe, l'en-tete de documentation — qui gagne une ligne disant que l'en-tete est desormais ecrit par core (ADR-L4-09) et pourquoi.\n\n(4) tests/TestCase.php — ENREGISTRER la garde CTRL-L4-B dans setUp(), une seule fois pour toute la suite.\n\n(5) LES TROIS TESTS de conventions.strategie_tests, dans cet ordre : d'abord CTRL-L4-B ecrit et VU ECHOUER sur le code actuel, ensuite la correction (1) a (3), enfin le test de core et le test d'architecture CTRL-L4-A.\n\n(6) VERIFIER, et rapporter la sortie reelle : CTRL-L4-A rend EXACTEMENT UNE ligne ; `php artisan test --filter=VersionDevis` reste vert sans qu'aucun de ses fichiers ait ete modifie ; `php artisan test` ne perd aucun test.\n\nCE QUE LA DECISION NE FAIT PAS, ET JE LE DIS PLUTOT QUE DE LE LAISSER DECOUVRIR : elle ne corrige ni AMB-L4-10 (la carte des transitions et la garde de suivi divergent sur 'accepte', 'refuse', 'expire') ni AMB-L4-11 (date_validite non copiee). Les deux sont des questions METIER, elles sont ecrites, datees et escaladees. Le comportement livre reste identique au bit pres.",
+      "justification_besoin": "TROIS EXIGENCES NOMMEES, AUCUNE N'EST UNE PREFERENCE DE STYLE.\n(a) REGLE 1 DE CLAUDE.md ET docs/architecture.md LIGNES 5-7 : « core est le proprietaire du dictionnaire de donnees ; suivi et pilotage le referencent, jamais l'inverse ». Un module consommateur qui compose lui-meme une ligne d'une table de core cesse de la referencer : il la definit. La ligne 75 du meme document (« les deux ecrivent dans les memes tables core ») dit qu'ecrire dans core est normal ; elle ne dit pas que chacun y ecrit a sa facon.\n(b) RG-22 ET REGLE 4 DE CLAUDE.md : une ligne de core.devis ne se supprime jamais. C'est cette exigence qui interdit de traiter la question comme cosmetique : une ligne creee sans date_validite, sans le controle de coherence du contact, ou par une transition que la carte de core interdit, reste en base pour toujours, sur un document contractuel.\n(c) LA REGLE DE CE PROJET SELON LAQUELLE UN STANDARD NON VERIFIABLE PAR UNE COMMANDE N'EST PAS UN STANDARD — posee par ARCHI-L4 lui-meme, et invoquee par BUG-L4-07 comme circonstance aggravante. Elle disqualifie l'option B independamment de tout le reste : la distinction INSERT / UPDATE n'est pas verifiable par une commande, alors que « un seul point d'insertion » l'est, exactement, et est deja mesure a deux.\nENFIN, LE PRECEDENT INTERNE : ADR-L1-12 a deja tranche, dans ce projet, qu'une regle de securite ecrite en deux exemplaires dont un seul s'execute est un defaut majeur meme quand rien ne casse. Le fait mesure numero 4 est le meme defaut, sur core.devis.statut, trois lots plus tard.",
+      "consequences_acceptees": "(1) Modules\\Core\\Services\\ServiceDevis devient un service plus gros et reste nomme d'apres une entite, contre la regle de granularite d'ARCHI-L4. Entorse assumee et datee : l'invariant « un seul point d'insertion » se mesure par une commande, la granularite ne se mesure pas. Si ServiceDevis depasse un jour les seuils de complexite ou de longueur, c'est le decoupage qui cedera, jamais l'unicite du point d'insertion.\n(2) LE VERSIONNEMENT EST A CHEVAL SUR DEUX MODULES : deux fichiers a ouvrir pour le lire en entier. Rattrape uniquement par le commentaire de tracabilite en tete des deux methodes, qui se renvoient l'une a l'autre nommement. Ce n'est pas rattrape par un test, et je ne pretends pas le contraire.\n(3) L'ATOMICITE REPOSE SUR UNE CONVENTION D'APPEL : creerVersion() doit etre appelee dans la transaction de l'appelant. Rien dans sa signature ne l'impose. Un appel hors transaction laisserait une source 'remplace' sans version en face — etat que RG-22 rend definitif. Le filet est le test de service existant, qui verifie les deux etats dans la meme assertion.\n(4) LA GARDE CTRL-L4-B NE VOIT QUE LES CHEMINS EXERCES par la suite de tests, et elle utilise debug_backtrace, mecanisme peu elegant et confine a l'environnement de test. Doublee par CTRL-L4-A pour le vecteur qu'elle ne voit pas. Consignee en dette.\n(5) LES DEUX DIVERGENCES METIER DECOUVERTES RESTENT OUVERTES : versionner un devis 'accepte' (AMB-L4-10) et date_validite (AMB-L4-11). Elles sont ecrites, datees, escaladees, et INTERDITES de correction au clavier dans la mission d'execution.\n(6) SI LA MOA TRANCHE UN JOUR QUE suivi DOIT POUVOIR CREER UN DEVIS DE BOUT EN BOUT (et non plus seulement une version), cette decision ne l'en empeche pas : elle impose seulement que l'INSERT passe par core. Le cout serait alors une methode publique de plus sur ServiceDevis, pas une reprise."
+    }
+  ],
+
+  "contraintes_perf": {
+    "_principe": "CE DEPLACEMENT NE CHANGE NI LE NOMBRE DE REQUETES, NI LEUR NATURE, NI LEUR ORDRE, NI LA DUREE DE LA TRANSACTION. Le meme INSERT et le meme UPDATE sont emis, depuis une autre classe. Je le DEDUIS de la lecture du code ; je ne l'ai pas MESURE, et je ne le declare donc pas tenu.",
+    "budget_route_version": "POST /suivi/devis/{id}/version reste dans le budget general de 500 ms d'ARCHI-L4 (la seule derogation reste le PDF a 5 000 ms, ET-12). Inchange.",
+    "requetes_sur_la_route_de_versionnement": "IDENTIQUE AVANT ET APRES, et c'est le critere : dev-backend compte les requetes de la route avant la correction et apres, et rapporte les deux nombres. Un ecart, quel qu'il soit, signale que le deplacement a ajoute une lecture — typiquement un refresh() ou un load() pose par reflexe apres l'appel inter-service.",
+    "cout_de_l_injection": "Nul a l'execution : le conteneur resout ServiceDevis une fois par requete. ServiceDevis depend deja de ActivationModule et EmissionDevis, tous deux sans etat.",
+    "ce_qui_n_est_pas_mesure": "Rien de nouveau n'est a mesurer. Les dettes de mesure d'ARCHI-L4 (temps d'attente sous 50 validations concurrentes, cout du trigger par ligne ecrite) restent ouvertes et ne sont ni aggravees ni reduites par cette decision."
+  },
+
+  "dette_assumee": [
+    {
+      "objet": "CTRL-L4-B ne voit que les chemins exerces par la suite de tests",
+      "raison": "Une garde sur l'evenement Eloquent 'saving' est le seul mecanisme qui lise les COLONNES REELLEMENT ECRITES quelle que soit la syntaxe. Son prix est de ne rien voir d'un code jamais execute. Avec couverture_couche_metier a 85 %, elle en voit l'essentiel, pas la totalite.",
+      "consequence": "Doublee par CTRL-L4-A, qui lit tout le code sans l'executer, mais ne voit que la syntaxe d'insertion. Les deux couvrent des vecteurs differents et aucun ne remplace l'autre. Cette redondance suit le patron justifie vecteur par vecteur d'ADR-L4-05, et ne doit pas servir de precedent a une redondance systematique.",
+      "date": "2026-09-23",
+      "revoir_si": "Une ecriture de suivi hors liste est decouverte alors que les deux controles sont verts, ou si un outil d'analyse statique du projet devient capable de resoudre les appels Eloquent."
+    },
+    {
+      "objet": "debug_backtrace dans la garde de test",
+      "raison": "Determiner le module qui tient la plume demande de remonter la pile : aucune information de l'evenement Eloquent ne porte l'appelant. Mecanisme peu elegant et non typable.",
+      "consequence": "Confine a l'environnement de test (tests/TestCase.php), jamais charge en production, invisible a Larastan. Si la garde devait un jour tourner en production, ce choix serait a reprendre — elle n'a pas a y tourner.",
+      "date": "2026-09-23",
+      "revoir_si": "La garde ralentit la suite de maniere mesurable, ou si quelqu'un propose de l'activer hors des tests."
+    },
+    {
+      "objet": "Modules\\Core\\Services\\ServiceDevis reste un service nomme d'apres une entite, et il grossit",
+      "raison": "L'unicite du point d'insertion de core.devis vaut davantage que la granularite des services, parce qu'elle se mesure par une commande et que l'autre ne se mesure pas.",
+      "consequence": "Entorse assumee a ARCHI-L4 conventions._regle_des_services. Si ServiceDevis depasse les seuils de complexite cyclomatique (10) ou de longueur de fonction (50), c'est le DECOUPAGE INTERNE qui cede — methodes privees nommees d'apres la regle qu'elles portent —, jamais l'unicite du point d'insertion.",
+      "date": "2026-09-23",
+      "revoir_si": "ServiceDevis depasse un seuil de phpmd, ou si un troisieme cas de creation de devis apparait (par exemple une creation depuis pilotage en mode autonome) : ce serait le moment d'en faire un service d'operation a part entiere, avec toujours UN seul appel a create()."
+    },
+    {
+      "objet": "Le fait metier « creer une version » est desormais ecrit dans deux fichiers de deux modules",
+      "raison": "Chaque table reste ecrite par son proprietaire : core.devis par core, suivi.ligne_devis par suivi. C'est la contrepartie directe de cette propriete.",
+      "consequence": "Un nouvel arrivant doit ouvrir deux fichiers. Rattrape par le commentaire de tracabilite obligatoire en tete des deux methodes, qui se citent nommement l'une l'autre — et par rien d'autre.",
+      "date": "2026-09-23",
+      "revoir_si": "Un troisieme fichier entre dans le chemin : ce serait le signe qu'il faut un service d'orchestration nomme, et non trois participants implicites."
+    },
+    {
+      "objet": "AMB-L4-10 constatee et NON corrigee : Suivi\\Services\\VersionDevis autorise 'accepte', 'refuse' et 'expire' -> 'remplace', que la carte de Core\\Services\\TransitionStatutDevis interdit",
+      "raison": "C'est une regle METIER (quels devis figes peuvent encore etre versionnes), et la trancher au clavier pendant un deplacement de code serait exactement la faute que cet addendum reproche.",
+      "consequence": "Une regle de core existe en deux exemplaires divergents, dont un seul est consulte sur ce chemin — le defaut d'ADR-L1-12, reproduit. Il reste ouvert jusqu'a l'arbitrage. Il n'est exerce par aucun test : la divergence est donc invisible a la suite, et le restera.",
+      "date": "2026-09-23",
+      "revoir_si": "L'arbitrage metier tranche. Cout de chaque cloture : UNE ligne. Soit la carte de core gagne 'accepte'|'refuse'|'expire' => ['remplace'] (si la lecture d'API-L4 et de l'en-tete de VersionDevis fait foi), soit garantirVersionnable() se reduit a un appel a TransitionStatutDevis (si la carte fait foi). Dans les deux cas, la regle finit ecrite UNE fois, dans core."
+    },
+    {
+      "objet": "AMB-L4-11 constatee et NON corrigee : date_validite n'est pas copiee sur une nouvelle version",
+      "raison": "Aucun document ne dit ce que devient la date de validite d'une version. Le comportement actuel (perdue, donc NULL) n'a pas ete decide : il resulte d'une enumeration de colonnes faite de memoire.",
+      "consequence": "Une version de devis sort sans date de validite. Consequence commerciale non evaluee. Le deplacement decide ici ne change pas ce comportement — il le rend seulement visible au seul endroit ou il devra etre corrige.",
+      "date": "2026-09-23",
+      "revoir_si": "La MOA repond. Trois clotures sont possibles : recopier la date de la source, la laisser nulle, ou la recalculer a partir d'un delai de filiale — la troisieme demanderait un parametre, donc un arbitrage plus lourd."
+    }
+  ],
+
+  "ambiguites_signalees": [
+    {
+      "id": "AMB-L4-10",
+      "question": "Un devis au statut 'accepte', 'refuse' ou 'expire' peut-il donner lieu a une nouvelle version ?",
+      "ce_qui_est_mesure": "Modules\\Core\\Services\\TransitionStatutDevis (carte complete ecrite en L2) : 'valide' => ['emis','remplace'], 'emis' => ['accepte','refuse','expire','remplace'], et 'accepte' => [], 'refuse' => [], 'expire' => []. Donc NON. Modules\\Suivi\\Services\\VersionDevis::garantirVersionnable() ne refuse que 'remplace', 'brouillon' et 'en_validation' : donc OUI, et son en-tete l'ecrit (« SEULE SORTIE d'un devis FIGE (valide/emis/accepte/refuse/expire) »). Les deux tests de versionnement ne montent que des sources 'valide' : la divergence n'est exercee par aucun test.",
+      "pourquoi_je_ne_tranche_pas": "Ce n'est pas une question d'architecture : c'est une regle de gestion (RG-14/RG-33) dont le texte integral vit dans docs/cahiers/. Trancher reviendrait soit a refuser une operation qu'API-L4 documente, soit a elargir une carte de transitions posee par ADR-L2-05.",
+      "a_poser_a": "chef-de-projet / MOA. Consequence a leur presenter : si un devis accepte peut etre versionne, alors une affaire signee peut etre remplacee par une autre version — c'est une question de conformite contractuelle, pas de code."
+    },
+    {
+      "id": "AMB-L4-11",
+      "question": "Que devient date_validite sur une nouvelle version : recopiee, remise a nulle, ou recalculee ?",
+      "ce_qui_est_mesure": "La colonne existe (docs/schema-donnees.md ligne 322), elle est saisissable (EcritureDevisRequest ligne 37) et exposee (DevisResource ligne 54). La copie par valeurs de VersionDevis ne la mentionne pas : une version sort donc avec date_validite NULL.",
+      "pourquoi_je_ne_tranche_pas": "Aucun document ne le dit, et le comportement actuel n'a pas ete choisi : il a ete omis. Le corriger dans un sens ou dans l'autre serait decider une regle commerciale.",
+      "a_poser_a": "chef-de-projet / MOA."
+    }
+  ],
+
+  "fichiers_a_modifier": {
+    "_avertissement": "LISTE EXHAUSTIVE ET ORDONNEE, pour que la mission d'execution n'ait rien a redecouvrir. Tout fichier absent de cette liste est HORS PERIMETRE de la correction : s'il doit bouger, c'est que la decision est mal comprise ou que l'addendum est incomplet — dans les deux cas, on revient au tech-lead avant d'ecrire.",
+    "code_modifie": [
+      {
+        "chemin": "app/Modules/Core/Services/ServiceDevis.php",
+        "nature": "AJOUT",
+        "detail": "Une methode privee portant l'UNIQUE Devis::query()->create([...]) du projet (l'appel existant de creer(), ligne 88, y est deplace sans changement). Une methode publique creerVersion(Devis $source, Utilisateur $auteur): Devis. N'OUVRE AUCUNE TRANSACTION. Aucune modification de creer(), emettre(), verifierTotauxAutorises(), verifierContactAppartientAuTiersDeLaPiste() ni estViolationIndexNumeroUnique() au-dela du deplacement de l'appel a create()."
+      },
+      {
+        "chemin": "app/Modules/Suivi/Services/VersionDevis.php",
+        "nature": "RETRAIT + DELEGATION",
+        "detail": "Retirer les lignes 39-57 (INSERT de l'en-tete) et 83-85 (bascule de la source en 'remplace' + updated_by). Les remplacer par un appel a ServiceDevis::creerVersion(), injecte par constructeur. CONSERVER integralement : le nom de la classe, l'espace de noms, la signature creer(Devis, Utilisateur): Devis, garantirVersionnable() et ses deux ConflitDonnees, DB::transaction(), la boucle de copie des lignes (lignes 59-81). Completer l'en-tete de documentation : l'en-tete du devis est ecrit par core (ADR-L4-09), les lignes restent ecrites par suivi."
+      },
+      {
+        "chemin": "tests/TestCase.php",
+        "nature": "AJOUT",
+        "detail": "setUp() enregistre la garde CTRL-L4-B (Devis::saving) pour toute la suite. Unique point d'entree : la classe est vide aujourd'hui et Pest s'y lie par tests/Pest.php."
+      }
+    ],
+    "tests_ajoutes": [
+      {
+        "chemin": "tests/Feature/Core/Services/ServiceDevisCreerVersionTest.php",
+        "detail": "creerVersion() appelee directement, sans suivi : nouvelle ligne 'brouillon' version+1 parent_id=source, numero NULL, pdf_path NULL ; source basculee en 'remplace'. Prouve que la capacite vit dans core seul (mode « Pilocom seul »)."
+      },
+      {
+        "chemin": "tests/Feature/Architecture/EcrituresDeSuiviSurCoreDevisTest.php",
+        "detail": "CTRL-L4-A execute depuis Pest : exactement UN point d'insertion de core.devis dans app/, et il est dans app/Modules/Core/Services/ServiceDevis.php. Zero ligne est aussi un echec. Nom de fichier indicatif ; l'emplacement tests/Feature/Architecture/ l'est aussi, a aligner sur ce que le depot fait deja pour IsolationSuiviPilotageTest."
+      }
+    ],
+    "tests_inchanges_et_qui_doivent_rester_verts": [
+      "tests/Feature/Suivi/VersionDevisHttpTest.php (210 lignes, comptees le 23/09/2026) — AUCUNE modification autorisee.",
+      "tests/Feature/Suivi/Services/VersionDevisTest.php (147 lignes) — AUCUNE modification autorisee. Ce fichier teste Modules\\Suivi\\Services\\VersionDevis, qui garde son nom et sa signature : si une seule de ses assertions doit changer, le deplacement n'est pas a comportement constant et il est faux."
+    ],
+    "fichiers_explicitement_hors_perimetre": [
+      "routes/api.php — la route POST /suivi/devis/{id}/version ne bouge pas.",
+      "app/Modules/Suivi/Http/Controllers/VersionDevisController.php — il appelle toujours Modules\\Suivi\\Services\\VersionDevis. Aucun changement, pas meme d'import.",
+      "app/Modules/Suivi/Http/Requests/VersionDevisRequest.php, app/Modules/Suivi/Http/Resources/DevisResumeResource.php — aucun changement.",
+      "database/migrations/** — aucune migration, aucune colonne, aucun index, aucun trigger (regle 5 de CLAUDE.md).",
+      ".claude/orchestration/contrats/API-L4.json — NON ROUVERT : c'est un resultat de la decision, pas un oubli.",
+      ".claude/orchestration/contrats/ARCHI-L4.json — non modifie par le tech-lead ; la repercussion des trois points de _portee revient a l'agent appelant.",
+      "docs/** et CLAUDE.md — non modifies par cette mission. BUG-L4-07 est a passer de « escalade » a « tranche par ARCHI-L4-ADDENDUM / ADR-L4-09 » par qui en a le mandat, et AMB-L4-10 / AMB-L4-11 sont a inscrire comme questions MOA ouvertes."
+    ]
+  },
+
+  "criteres_d_acceptation_de_la_mission_d_execution": [
+    "CTRL-L4-A rend EXACTEMENT UNE ligne, dans app/Modules/Core/Services/ServiceDevis.php. Mesure avant correction : 2 lignes. La sortie reelle des deux executions est rapportee.",
+    "CTRL-L4-B a ete VU ECHOUER sur le code actuel avant la correction, et passe apres. Les deux sorties sont rapportees.",
+    "`php artisan test --filter=VersionDevis` est vert SANS qu'aucun des deux fichiers de test existants ait ete modifie.",
+    "`php artisan test` ne perd aucun test et n'en ignore aucun.",
+    "pint --test, phpstan niveau 6 et phpmd passent.",
+    "Aucun fichier hors de fichiers_a_modifier n'a ete touche."
+  ]
+}

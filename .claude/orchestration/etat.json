@@ -580,11 +580,11 @@
         "Couche HTTP L4 : FormRequests, Controllers, Resources, routes",
         "Generation PDF (dompdf)"
       ],
-      "bloquant_courant": "BACKEND-L4-PORTES — dev-backend, iteration 1/3 : test intermittent SchemaPilotageTest (BUG-L4-04) et portes qualite (BUG-L4-05).",
+      "bloquant_courant": "ARCHI-L4-ARBITRAGE — tech-lead, iteration 1/3 : trancher BUG-L4-07.",
       "decoupage_couche_http": {
         "_motif": "API-L4 publie 11 operations et 29 schemas. Une mission unique depasserait la limite de session : quatre interruptions d'agent ont deja ete resorbees dans ce projet par le decoupage, jamais par la relance a l'identique. Le decoupage suit les FRONTIERES METIER, pas un quota de fichiers, pour qu'aucune mission n'ait besoin du travail en cours d'une autre. Les quatre sont SEQUENTIELLES et non paralleles, pour deux raisons mesurees : elles editent toutes routes/api.php, et deux suites de tests lancees en parallele sur ce poste entrent en contention CPU sans qu'aucune n'aboutisse.",
         "L4a": {
-          "statut": "PRET",
+          "statut": "VALIDE",
           "titre": "Catalogue",
           "operations": [
             "listerArticles",
@@ -595,10 +595,14 @@
           "appuis_existants": [
             "ArticlePolicy (commite)",
             "modele Article"
-          ]
+          ],
+          "iteration": 1,
+          "livre": "FormRequests, ArticleController, ArticleResource/ArticleDetailResource, CatalogueArticle, 4 routes, 28 tests HTTP",
+          "controle_de_livraison": "Verifie par moi, pas sur declaration : les 4 methodes du controleur appellent authorize() ; le groupe porte module:suivi AVANT contexte.filiale ; aucune route DELETE ; aucun round/floatval/cast float ; prix_revient absent de la projection de liste.",
+          "effet_de_bord": "A revele deux erreurs DU CONTRAT, corrigees a la source (API-L4 porte a 1.2.0) : categorie_solution_id type nullable alors que la colonne est NOT NULL, et le nom de la contrainte d'unicite inverse."
         },
         "L4b_http": {
-          "statut": "EN_ATTENTE",
+          "statut": "LIVRE",
           "depend_de": [
             "L4a"
           ],
@@ -613,7 +617,11 @@
             "ControleRemise (RG-31)",
             "LigneDevisPolicy"
           ],
-          "point_de_vigilance": "RG-33 immutabilite portee par un TRIGGER PostgreSQL : SQLSTATE 23000 doit devenir un 409 devis_non_modifiable, JAMAIS un 500."
+          "point_de_vigilance": "RG-33 immutabilite portee par un TRIGGER PostgreSQL : SQLSTATE 23000 doit devenir un 409 devis_non_modifiable, JAMAIS un 500.",
+          "iteration": 1,
+          "livre": "LigneDevis + VersionDevis (services), 2 controleurs, 4 Resources, 2 FormRequests, 3 routes, 48 tests",
+          "reserve": "BUG-L4-07 — contradiction d'ARCHI-L4 escaladee au tech-lead. Le commit ee76e06 sauvegarde un travail vert et DECLARE la reserve ; il ne la resout pas.",
+          "_pourquoi_LIVRE_et_non_VALIDE": "Un noeud ne passe VALIDE que si le contrat est conforme ET les criteres satisfaits. Ici le contrat se contredit : la conformite n'est pas etablissable tant que le tech-lead n'a pas tranche."
         },
         "L4c": {
           "statut": "EN_ATTENTE",
@@ -630,7 +638,8 @@
             "CircuitValidationDevis",
             "NumerotationDevis (prouve sous 50 processus concurrents)",
             "ValidationDevisPolicy"
-          ]
+          ],
+          "a_inclure_en_prime": "BUG-L4-09 : passer pint sur app/Modules/Suivi/Services/CircuitValidationDevis.php, seul fichier de tout app/ en echec de style. Commite par moi sans porte."
         },
         "L4d": {
           "statut": "EN_ATTENTE",
@@ -704,17 +713,16 @@
   },
   "chemin_critique_lots": "L4 (HTTP + PDF) -> L6 -> L7 -> L8 ; L5 parallelisable, suivi et pilotage ne se parlent pas",
   "tests_reference": {
-    "date": "2026-09-22",
-    "total": 627,
-    "verts": 622,
-    "rouges": 5,
-    "correction_de_reference": "La reference de 581 tests datait du 21/09 et etait PERIMEE : elle ne comptait pas les trois fichiers de tests L4b encore non commites. Le total reel est 627.",
-    "rouges_detail": "5 bascules provoquees par la correction de BUG-L4-01 dans PisteFactory. Analysees une par une, aucune ne revele de protection metier perdue : trois fixtures devenues des doublons, un comptage caduc, un setup qui presupposait une piste vierge d'affectation. Reparation dispatchee a ingenieur-qa (mission QA-L4-BASCULES), et NON a l'agent qui les a cassees : la question posee est « ce test prouve-t-il encore quelque chose », elle releve de l'audit independant.",
-    "cible": "627 tests, 627 verts",
-    "avertissement": "Toute mesure passe par tests/base-de-test-isolee.sh. Deux suites lancees en parallele sur ce poste entrent en contention CPU et aucune n'aboutit."
+    "date": "2026-09-23",
+    "total": 703,
+    "verts": 703,
+    "portes": "Pint : 1 echec sur tout app/ (BUG-L4-09, ma faute). PHPStan --memory-limit=256M passed, 0 erreur.",
+    "avertissement": "Toute mesure passe par tests/base-de-test-isolee.sh. Jamais deux suites en parallele sur ce poste."
   },
   "questions_MOA_ouvertes": [
-    "AMB-L4-12 — TVA appliquee apres remise globale : sous reserve d'expert-comptable, A FERMER AVANT MISE EN PRODUCTION.",
+    "AMB-L4-12 — TVA appliquee APRES remise globale : sous reserve d'expert-comptable. A FERMER AVANT MISE EN PRODUCTION.",
+    "AMB-L4-10 / BUG-L4-11 — PEUT-ON VERSIONNER UN DEVIS ACCEPTE, REFUSE OU EXPIRE ? Core\\Services\\TransitionStatutDevis dit NON, Suivi\\Services\\VersionDevis dit OUI et ecrit statut='remplace' sans consulter le gardien. Un devis deja ACCEPTE par un client peut donc etre marque « remplace ». Aucun test n'exerce la divergence : les deux fichiers ne montent que des sources 'valide'. Cout de cloture : une ligne, dans un sens ou dans l'autre. A FERMER AVANT MISE EN PRODUCTION.",
+    "AMB-L4-11 / BUG-L4-12 — date_validite n'est pas copiee par la creation de version. Omission d'enumeration, pas un choix. Exclue de la mission de deplacement en cours a dessein.",
     "R-01 — EF-13.6 preferences de notification par utilisateur : aucune table, aucune inventee. A trancher avant L7."
   ]
 }
