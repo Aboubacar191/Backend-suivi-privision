@@ -42,6 +42,7 @@ class NumerotationDevisTest extends TestCase
      * ne s'execute qu'a travers tests/base-de-test-isolee.sh, sur une base
      * jetable, jamais sur crm_pilocom (regle du projet).
      */
+    /** @var array<int, string> */
     protected $connectionsToTransact = [];
 
     private Filiale $filiale;

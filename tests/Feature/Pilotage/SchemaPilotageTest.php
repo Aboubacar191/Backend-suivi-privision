@@ -50,9 +50,15 @@ class SchemaPilotageTest extends TestCase
             $parSchema[$ligne->table_schema][] = $ligne->table_name;
         }
 
+        $attendues = self::ONZE_TABLES;
+        sort($attendues);
+
+        $obtenues = $parSchema['pilotage'] ?? [];
+        sort($obtenues);
+
         $this->assertSame(
-            self::ONZE_TABLES,
-            $parSchema['pilotage'] ?? [],
+            $attendues,
+            $obtenues,
             'Les onze tables attendues ne sont pas toutes dans pilotage.'
         );
 

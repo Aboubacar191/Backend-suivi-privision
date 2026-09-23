@@ -1,5 +1,11 @@
 <?php
 
+use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Foundation\Application;
+use Illuminate\Support\Facades\DB;
+use Modules\Core\Models\Devis;
+use Modules\Suivi\Services\NumerotationDevis;
+
 /**
  * ARCHI-L4 § ADR-L4-02 — script AUTONOME (hors app/, jamais charge par
  * l'application), utilise EXCLUSIVEMENT par
@@ -27,17 +33,22 @@
 
 require __DIR__.'/../../../vendor/autoload.php';
 
-/** @var \Illuminate\Foundation\Application $app */
+/** @var Application $app */
 $app = require __DIR__.'/../../../bootstrap/app.php';
-$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+$app->make(Kernel::class)->bootstrap();
+
+if (! isset($argv)) {
+    fwrite(STDERR, "ERREUR: \$argv indisponible (register_argc_argv desactive, ou script execute hors CLI).\n");
+    exit(1);
+}
 
 $devisId = (int) ($argv[1] ?? 0);
 $echouer = in_array('--echouer', $argv, true);
 
 try {
-    $sortie = Illuminate\Support\Facades\DB::transaction(function () use ($devisId, $echouer): string {
-        $devis = Modules\Core\Models\Devis::query()->findOrFail($devisId);
-        $numero = (new Modules\Suivi\Services\NumerotationDevis)->attribuer($devis);
+    $sortie = DB::transaction(function () use ($devisId, $echouer): string {
+        $devis = Devis::query()->findOrFail($devisId);
+        $numero = (new NumerotationDevis)->attribuer($devis);
 
         if ($echouer) {
             throw new RuntimeException('Echec simule APRES allocation (preuve du ROLLBACK sans trou).');

@@ -80,7 +80,7 @@ class PolicyMethodesL4Test extends TestCase
             $this->assertTrue($policy->viewAny($utilisateur));
         }
 
-        $this->assertFalse($policy->create($this->commercial), "Un commercial ne fixe pas les bornes qui controlent ses propres remises.");
+        $this->assertFalse($policy->create($this->commercial), 'Un commercial ne fixe pas les bornes qui controlent ses propres remises.');
         $this->assertTrue($policy->create($this->responsable));
         $this->assertTrue($policy->create($this->dgFiliale));
         $this->assertFalse($policy->create($this->dirigeantGroupe));
