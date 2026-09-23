@@ -264,7 +264,16 @@ class DevisBonAccordHttpTest extends TestCase
 
         // On modifie un caractere de la signature : la requete ne doit plus
         // passer ValidateSignature (403), quel que soit le reste de l'URL.
-        $urlAlteree = preg_replace('/signature=([0-9a-f])/i', 'signature=0', $url, 1);
+        // Le caractere de remplacement est choisi different du caractere
+        // d'origine (et non fixe a "0") pour garantir une alteration reelle,
+        // meme quand le premier caractere hexadecimal de la signature vaut
+        // deja "0" (BUG-L3-02).
+        $urlAlteree = preg_replace_callback(
+            '/signature=([0-9a-f])/i',
+            fn (array $correspondance): string => 'signature='.($correspondance[1] === '0' ? '1' : '0'),
+            $url,
+            1,
+        );
         $this->assertNotSame($url, $urlAlteree);
 
         $this->get($urlAlteree)->assertStatus(403);
