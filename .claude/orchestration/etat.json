@@ -236,7 +236,7 @@
     }
   ],
   "_lot_precedent": "L0 — CLOS et VALIDE, voir cloture_L0 en fin de fichier",
-  "mis_a_jour_le": "2026-09-22",
+  "mis_a_jour_le": "2026-09-23",
   "noeuds": {
     "S1": {
       "nom": "SPEC",
@@ -580,7 +580,83 @@
         "Couche HTTP L4 : FormRequests, Controllers, Resources, routes",
         "Generation PDF (dompdf)"
       ],
-      "bloquant_courant": "QA-L4-BASCULES — ingenieur-qa, iteration 1/3 : rétablir la preuve des 5 tests bascules."
+      "bloquant_courant": "BACKEND-L4-PORTES — dev-backend, iteration 1/3 : test intermittent SchemaPilotageTest (BUG-L4-04) et portes qualite (BUG-L4-05).",
+      "decoupage_couche_http": {
+        "_motif": "API-L4 publie 11 operations et 29 schemas. Une mission unique depasserait la limite de session : quatre interruptions d'agent ont deja ete resorbees dans ce projet par le decoupage, jamais par la relance a l'identique. Le decoupage suit les FRONTIERES METIER, pas un quota de fichiers, pour qu'aucune mission n'ait besoin du travail en cours d'une autre. Les quatre sont SEQUENTIELLES et non paralleles, pour deux raisons mesurees : elles editent toutes routes/api.php, et deux suites de tests lancees en parallele sur ce poste entrent en contention CPU sans qu'aucune n'aboutisse.",
+        "L4a": {
+          "statut": "PRET",
+          "titre": "Catalogue",
+          "operations": [
+            "listerArticles",
+            "creerArticle",
+            "modifierArticle",
+            "importerArticles"
+          ],
+          "appuis_existants": [
+            "ArticlePolicy (commite)",
+            "modele Article"
+          ]
+        },
+        "L4b_http": {
+          "statut": "EN_ATTENTE",
+          "depend_de": [
+            "L4a"
+          ],
+          "titre": "Lignes, totaux, versions",
+          "operations": [
+            "listerLignesDevis",
+            "remplacerLignesDevis",
+            "creerVersionDevis"
+          ],
+          "appuis_existants": [
+            "CalculDevis (RG-34)",
+            "ControleRemise (RG-31)",
+            "LigneDevisPolicy"
+          ],
+          "point_de_vigilance": "RG-33 immutabilite portee par un TRIGGER PostgreSQL : SQLSTATE 23000 doit devenir un 409 devis_non_modifiable, JAMAIS un 500."
+        },
+        "L4c": {
+          "statut": "EN_ATTENTE",
+          "depend_de": [
+            "L4b_http"
+          ],
+          "titre": "Circuit de validation",
+          "operations": [
+            "soumettreDevis",
+            "listerValidationsDevisEnAttente",
+            "deciderValidationDevis"
+          ],
+          "appuis_existants": [
+            "CircuitValidationDevis",
+            "NumerotationDevis (prouve sous 50 processus concurrents)",
+            "ValidationDevisPolicy"
+          ]
+        },
+        "L4d": {
+          "statut": "EN_ATTENTE",
+          "depend_de": [
+            "L4c"
+          ],
+          "titre": "PDF et fermeture de la fuite de chemin",
+          "operations": [
+            "genererPdfDevis"
+          ],
+          "porte_aussi": [
+            "Route de livraison signee nommee 'devis.pdf' (x-livraison-pdf)",
+            "Correction de app/Modules/Core/Http/Resources/DevisResource.php : retrait de pdf_path, publication de pdf_url et pdf_url_expire_at (ARB-L4-01)",
+            "Installation de barryvdh/laravel-dompdf (ADR-L4-06), SEULE dependance ajoutee a la pile de CLAUDE.md depuis L0"
+          ],
+          "_motif_du_groupage": "Les trois gestes sont indissociables : publier pdf_url exige que la route 'devis.pdf' existe, sinon URL::temporarySignedRoute leve une RouteNotFoundException a chaque serialisation d'un devis. VERIFIE le 22/09 : routes/api.php ne porte que 'devis.bon-accord'.",
+          "contraintes_non_negociables": [
+            "La generation est HORS de toute transaction (ADR-L4-02, ADR-L4-06). Seuil verifiable : generations_de_pdf_dans_une_transaction = 0. Une generation logee dans la transaction de numerotation transformerait un verrou de quelques millisecondes en verrou de plusieurs secondes POUR TOUTE LA FILIALE.",
+            "UN PDF NE SE REGENERE JAMAIS : si le document existe, rendre l'URL existante avec genere=false. Regenerer produirait deux verites contractuelles portant le MEME numero.",
+            "Le gabarit lit EXCLUSIVEMENT suivi.ligne_devis, jamais suivi.article (RG-30). Un PDF qui relirait le catalogue afficherait le prix du jour sur un document signe l'an dernier.",
+            "pdf_path ne sort ni d'un corps, ni d'un en-tete, ni d'un corps d'ERREUR (ET-09). Seuil : occurrences_de_pdf_path_dans_une_sortie = 0.",
+            "ext-gd est ABSENTE du poste (mesure le 17/09) : logo incorpore si disponible, OMIS sinon, omission journalisee. Declaree en 'suggest', jamais en 'require'.",
+            "Budget ET-12 : 5 000 ms pour 50 lignes, MESURE et non estime. SEULE derogation du projet au budget de 500 ms."
+          ]
+        }
+      }
     },
     "L5": {
       "statut": "EN_COURS",
