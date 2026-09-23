@@ -85,6 +85,41 @@ class ParametreFilialeTest extends TestCase
         $this->assertSame(['niveau_1' => 5_000_000, 'niveau_2' => 20_000_000], $seuils);
     }
 
+    /**
+     * MISSION BACKEND-L4b — EF-11.2 : contrairement aux deux seuils de
+     * RG-31, cette cle a un DEFAUT documente ('1', autorisees).
+     */
+    public function test_lignes_libres_autorisees_absente_rend_true_par_defaut(): void
+    {
+        $this->assertTrue((new ParametreFiliale)->lignesLibresAutorisees($this->filiale->getKey()));
+    }
+
+    public function test_lignes_libres_autorisees_configuree_a_zero_rend_false(): void
+    {
+        ParametreFilialeModele::query()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'cle' => 'lignes_libres_autorisees',
+            'valeur' => '0',
+            'type' => 'booleen',
+            'module' => 'suivi',
+        ]);
+
+        $this->assertFalse((new ParametreFiliale)->lignesLibresAutorisees($this->filiale->getKey()));
+    }
+
+    public function test_lignes_libres_autorisees_configuree_a_un_rend_true(): void
+    {
+        ParametreFilialeModele::query()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'cle' => 'lignes_libres_autorisees',
+            'valeur' => '1',
+            'type' => 'booleen',
+            'module' => 'suivi',
+        ]);
+
+        $this->assertTrue((new ParametreFiliale)->lignesLibresAutorisees($this->filiale->getKey()));
+    }
+
     private function creerSeuils(int $filialeId, int $niveau1, int $niveau2): void
     {
         ParametreFilialeModele::query()->create([

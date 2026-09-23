@@ -33,8 +33,10 @@ use Modules\Suivi\Http\Controllers\ArticleController;
 use Modules\Suivi\Http\Controllers\ChargePortefeuilleController;
 use Modules\Suivi\Http\Controllers\CouvertureController;
 use Modules\Suivi\Http\Controllers\DemandeAttributionController;
+use Modules\Suivi\Http\Controllers\LigneDevisController;
 use Modules\Suivi\Http\Controllers\SpectrePisteController;
 use Modules\Suivi\Http\Controllers\SpectreTiersController;
+use Modules\Suivi\Http\Controllers\VersionDevisController;
 
 /*
 |--------------------------------------------------------------------------
@@ -218,6 +220,18 @@ Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module:suivi', 'contexte
     Route::post('/articles', [ArticleController::class, 'store']);
     Route::post('/articles/import', [ArticleController::class, 'import']);
     Route::patch('/articles/{id}', [ArticleController::class, 'update'])->whereNumber('id');
+
+    // Lot L4b (mission BACKEND-L4b) — lignes de devis, totaux, versions.
+    // .claude/orchestration/contrats/API-L4.json fait foi. AUCUNE route
+    // DELETE (RG-22) : le PUT des lignes d'un BROUILLON supprime
+    // physiquement les lignes retirees en INTERNE au service (exception
+    // NOMMEE et BORNEE, pas une operation HTTP). RG-33 : un devis fige sort
+    // par POST .../version, jamais par une reecriture directe de ses
+    // lignes (409 devis_non_modifiable, garde de service ET trigger
+    // PostgreSQL).
+    Route::get('/devis/{id}/lignes', [LigneDevisController::class, 'index'])->whereNumber('id');
+    Route::put('/devis/{id}/lignes', [LigneDevisController::class, 'remplacer'])->whereNumber('id');
+    Route::post('/devis/{id}/version', [VersionDevisController::class, 'store'])->whereNumber('id');
 });
 
 /*

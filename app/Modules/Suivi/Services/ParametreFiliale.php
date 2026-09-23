@@ -23,6 +23,38 @@ class ParametreFiliale
 
     private const CLE_NIVEAU_2 = 'seuil_validation_devis_niveau_2';
 
+    private const CLE_LIGNES_LIBRES_AUTORISEES = 'lignes_libres_autorisees';
+
+    /**
+     * docs/schema-donnees.md ligne 160 : defaut documente '1' (autorisees).
+     * A LA DIFFERENCE DES DEUX SEUILS DE RG-31, CETTE CLE A UN DEFAUT : son
+     * absence ne bloque rien, elle se comporte comme si la filiale n'avait
+     * jamais restreint les lignes libres (ARCHI-L4 conventions.
+     * services_imposes — ParametreFiliale applique « les defauts documentes
+     * pour les onze cles qui en ont un »).
+     */
+    private const DEFAUT_LIGNES_LIBRES_AUTORISEES = true;
+
+    /**
+     * EF-11.2, RG-31 (declencheur « ligne_hors_catalogue ») — MISSION
+     * BACKEND-L4b : ajout ADDITIF, seuilsValidationDevis() n'est pas
+     * modifiee. Lu par Modules\Suivi\Services\LigneDevis::remplacer avant
+     * d'accepter une ligne SANS article_id.
+     */
+    public function lignesLibresAutorisees(int $filialeId): bool
+    {
+        $valeur = ParametreFilialeModele::query()
+            ->where('filiale_id', $filialeId)
+            ->where('cle', self::CLE_LIGNES_LIBRES_AUTORISEES)
+            ->value('valeur');
+
+        if ($valeur === null) {
+            return self::DEFAUT_LIGNES_LIBRES_AUTORISEES;
+        }
+
+        return $valeur === '1';
+    }
+
     /**
      * RG-31 — retourne les deux seuils, en FCFA entiers (regle 6 de
      * CLAUDE.md). Les valeurs de core.parametre_filiale sont contraintes en

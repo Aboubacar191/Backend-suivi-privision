@@ -115,4 +115,49 @@ class CalculDevisTest extends TestCase
         $this->assertSame(0, $totaux['total_ttc']);
         $this->assertSame(0, $totaux['total_recurrent_mensuel_ht']);
     }
+
+    // -----------------------------------------------------------------
+    // MISSION BACKEND-L4b — calculerVentilationTva() (API-L4
+    // components.schemas.VentilationTva), ajout ADDITIF a ce service fige.
+    // -----------------------------------------------------------------
+
+    public function test_ventilation_tva_reprend_lexemple_de_reference_archi_l4(): void
+    {
+        $ligne1Total = $this->service->calculerLigne('2.00', 1_500_000, '0.00');
+        $ligne2Total = $this->service->calculerLigne('3.00', 250_000, '10.00');
+        $ligne3Total = $this->service->calculerLigne('1.00', 1_000_000, '0.00');
+        $ligne4Total = $this->service->calculerLigne('1.00', 50_000, '0.00');
+
+        $lignes = [
+            ['total_ht' => $ligne1Total, 'taux_tva' => '18.00', 'recurrent' => false, 'periodicite' => null],
+            ['total_ht' => $ligne2Total, 'taux_tva' => '18.00', 'recurrent' => false, 'periodicite' => null],
+            ['total_ht' => $ligne3Total, 'taux_tva' => '0.00', 'recurrent' => false, 'periodicite' => null],
+            ['total_ht' => $ligne4Total, 'taux_tva' => '18.00', 'recurrent' => true, 'periodicite' => 'mensuel'],
+        ];
+
+        $ventilation = $this->service->calculerVentilationTva($lignes, '5.00');
+
+        // Triee par taux CROISSANT : 0.00 (exonere) avant 18.00. La somme
+        // des montant_tva egale le total_tva agrege (628 425).
+        $this->assertSame([
+            ['taux_tva' => '0.00', 'base_ht' => 950_000, 'montant_tva' => 0],
+            ['taux_tva' => '18.00', 'base_ht' => 3_491_250, 'montant_tva' => 628_425],
+        ], $ventilation);
+    }
+
+    public function test_ventilation_tva_ignore_les_lignes_recurrentes(): void
+    {
+        $ligne = $this->service->calculerLigne('1.00', 100_000, '0.00');
+
+        $ventilation = $this->service->calculerVentilationTva([
+            ['total_ht' => $ligne, 'taux_tva' => '18.00', 'recurrent' => true, 'periodicite' => 'mensuel'],
+        ], '0.00');
+
+        $this->assertSame([], $ventilation);
+    }
+
+    public function test_ventilation_tva_devis_sans_lignes_ponctuelles_rend_un_tableau_vide(): void
+    {
+        $this->assertSame([], $this->service->calculerVentilationTva([], '0.00'));
+    }
 }

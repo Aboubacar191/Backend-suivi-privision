@@ -150,6 +150,64 @@ class CalculDevis
     }
 
     /**
+     * RG-34, API-L4 components.schemas.VentilationTva — UNE ligne par TAUX
+     * DE TVA DISTINCT, sur la base APRES remise globale : EXPOSE le detail
+     * par taux que calculerTotaux() agrege en un seul total_tva, avec LA
+     * MEME ARITHMETIQUE (memes constantes ECHELLE_GLOBALE/ARRONDI_GLOBALE,
+     * meme appliquerRemiseGlobale()) — jamais une seconde formule qui
+     * pourrait diverger de celle du total. Triee par taux CROISSANT.
+     * '0.00' est une ligne LEGITIME (base exoneree, montant_tva 0) : elle
+     * n'est PAS filtree.
+     *
+     * Ajout MISSION BACKEND-L4b : CalculDevis::calculerTotaux() (fige,
+     * ADR-L4-01) n'est PAS modifiee — cette methode est additive et
+     * n'altere ni sa signature ni son comportement.
+     *
+     * @param  list<array{total_ht: int, taux_tva: string, recurrent: bool, periodicite: ?string}>  $lignes
+     * @return list<array{taux_tva: string, base_ht: int, montant_tva: int}>
+     */
+    public function calculerVentilationTva(array $lignes, string $remiseGlobale): array
+    {
+        $rg = $this->centiemes($remiseGlobale);
+
+        /** @var array<int, int> $baseParTaux */
+        $baseParTaux = [];
+
+        foreach ($lignes as $ligne) {
+            if ($ligne['recurrent']) {
+                continue;
+            }
+
+            $base = $this->appliquerRemiseGlobale($ligne['total_ht'], $rg);
+            $t = $this->centiemes($ligne['taux_tva']);
+            $baseParTaux[$t] = ($baseParTaux[$t] ?? 0) + $base;
+        }
+
+        ksort($baseParTaux);
+
+        $ventilation = [];
+        foreach ($baseParTaux as $t => $base) {
+            $ventilation[] = [
+                'taux_tva' => $this->formatTaux($t),
+                'base_ht' => $base,
+                'montant_tva' => intdiv(2 * $base * $t + self::ARRONDI_GLOBALE, self::ECHELLE_GLOBALE),
+            ];
+        }
+
+        return $ventilation;
+    }
+
+    /**
+     * Inverse de centiemes() : formate un entier CENTIEMES DE POUR-CENT en
+     * chaine decimale a deux decimales ('18.00'), sans division a virgule
+     * (division entiere + modulo uniquement, ADR-L4-01).
+     */
+    private function formatTaux(int $centiemes): string
+    {
+        return sprintf('%d.%02d', intdiv($centiemes, 100), $centiemes % 100);
+    }
+
+    /**
      * Convertit une chaine decimale a DEUX decimales ('18.00', '3.33', '0')
      * en entier CENTIEMES, SANS flottant (pas de floatval, pas de cast
      * (float)) : decoupage de chaine et conversion entiere uniquement.
