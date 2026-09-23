@@ -353,6 +353,18 @@
       "decision": "Installer predis/predis (client Redis en PHP pur, supporte officiellement par Laravel) et positionner REDIS_CLIENT=predis.",
       "justification": "L'extension native ext-redis n'est pas installee sur ce poste et son installation est une operation systeme hors du mandat d'un agent. predis ne deroge pas a la pile : il EST un client Redis, la pile exige Redis.",
       "arbitre_par": "chef-de-projet"
+    },
+    {
+      "id": "ARB-L4-01",
+      "date": "2026-09-22",
+      "objet": "Retrait de pdf_path des sorties d API, remplace par une URL signee",
+      "contexte": "Devis.pdf_path exposait un CHEMIN DE SYSTEME DE FICHIERS dans la sortie de l API (violation ET-09, OWASP A01/A05). Inoffensif tant qu il valait null, mais L4 ouvre la generation de PDF.",
+      "decision": "pdf_path retire du schema Devis. Publication de pdf_url (URL signee 900 s) et pdf_url_expire_at, sur le patron de bon_accord_url livre en L2. Point de livraison en extension x-livraison-pdf, hors de paths, car il vit dans core (ADR-L4-07) : l inscrire sous module:suivi le rendrait inaccessible en Pilocom seul.",
+      "motif_du_calendrier": "SEUL MOMENT OU LA CORRECTION EST GRATUITE. API-L2 documentait le champ comme toujours null : cout de rupture MESURE NUL. Apres la premiere generation de PDF, ce serait une rupture de compatibilite a negocier avec les clients.",
+      "contrats_mis_a_jour": "API-L2.json porte a 1.1.0, API-L4.json a 1.1.0, API-L3.json a 1.1.0 (meme omission de version corrigee).",
+      "action_restante": "app/Modules/Core/Http/Resources/DevisResource.php ligne 66 rend TOUJOURS pdf_path. Le contrat est corrige, le code ne l est pas : c est desormais la seule piece qui expose un chemin. A corriger des que app/ est libre.",
+      "signale_par": "tech-lead, prescrit sous ARB-L4-01 en produisant API-L4, execute sur mandat separe",
+      "sequencement_arbitre_le_22_09_2026": "VERIFIE SUR DISQUE : routes/api.php ne porte QUE la route nommee 'devis.bon-accord' (ligne 73). La route de livraison 'devis.pdf' N'EXISTE PAS. URL::temporarySignedRoute('devis.pdf', ...) leverait donc une RouteNotFoundException a chaque serialisation d'un devis. CONSEQUENCE : la correction de DevisResource NE SE DISPATCHE PAS SEULE. Elle est repliee dans la mission de la couche HTTP L4, qui cree cette route de livraison ; les trois gestes — retirer pdf_path, publier pdf_url et pdf_url_expire_at, creer la route signee — sont faits d'un seul tenant, en une seule edition. FENETRE D'EXPOSITION NULLE, et c'est ce qui autorise le report : core.devis.pdf_path vaut null tant qu'aucun PDF n'est genere, et la generation de PDF appartient a cette meme mission L4. Le champ ne peut donc pas devenir non nul avant d'avoir cesse d'etre publie."
     }
   ],
   "propagations": [
@@ -477,6 +489,34 @@
       "regle_posee": "Opposable a API-L3 et aux suivants : tout code d'erreur publie est adosse SOIT a une regle de FormRequest — 422 de forme, SANS champ 'code' — SOIT a un jet d'exception metier identifiable dans un Service — 409/403/422 AVEC code. Un code d'erreur dont on ne peut nommer ni le fichier ni la ligne qui le produit n'entre pas dans le contrat.",
       "cout_du_defaut": "Le client ecrit une branche de traitement d'erreur que rien n'exerce jamais : du code non teste sur le chemin le moins teste.",
       "arbitre_par": "tech-lead"
+    },
+    {
+      "id": "ARB-L4-02",
+      "date": "2026-09-22",
+      "objet": "Deux tests L4 rouges sur la branche 'responsable_commercial' : reparer les deux fixtures locaux, ou reparer PisteFactory a la source.",
+      "constat": "Piste::releveDeLequipe() derive l'equipe des affectations actives (semantique L2 validee). AffectationPiste::definirPorteur() ecrit EN PRODUCTION la ligne d'affectation role='porteur' ET la colonne piste.porteur_id. PisteFactory ne pose que porteur_id : elle fabrique une piste sans aucun intervenant actif, etat impossible en production.",
+      "parties": [
+        {
+          "option": "A — corriger les deux fixtures dans PolicyMethodesL4Test",
+          "valeur": 2,
+          "cout": 1,
+          "ratio": 2.0,
+          "motif_valeur": "Eteint le rouge, laisse le piege en place pour la couche HTTP L4, L6 et L7."
+        },
+        {
+          "option": "B — afterCreating sur PisteFactory reproduisant l'invariant de production",
+          "valeur": 5,
+          "cout": 2,
+          "ratio": 2.5,
+          "motif_valeur": "Eteint le rouge ET supprime une classe entiere de faux resultats : tout assertFalse obtenu par absence d'affectation affirmait une protection inexistante.",
+          "motif_cout": "Change le comportement de releveDeLequipe() et estCoCommercial() pour les ~581 tests ; risque de bascule, mais mesurable par la suite complete."
+        }
+      ],
+      "decision": "Option B, avec repli explicite sur A au-dela de 5 bascules.",
+      "regle_de_departage": "Priorite 2 (fiabilite) : un fixture qui produit un etat impossible en production fabrique des faux verts. Un faux vert est plus couteux qu'un rouge, parce qu'il ne se signale jamais.",
+      "garde_fou_impose": "Interdiction absolue d'ajuster une assertion pour faire passer un test. Toute bascule est listee nominativement et analysee, pas absorbee.",
+      "noeud": "L4",
+      "statut": "dispatche a dev-backend, iteration 1/3"
     }
   ],
   "routes_modifiees_recemment": [],

@@ -1,8 +1,8 @@
 {
   "projet": "Backend CRM Groupe + Pilocom",
-  "lot_en_cours": "L4 et L5 — architectures livrees, implementations a faire",
+  "lot_en_cours": "L4 — implementation en cours (services + Policies livres, couche HTTP et PDF a faire)",
   "branche": "feat/L1-core-auth-perimetres",
-  "portee_session": "L1 uniquement — interdiction d'enchainer sur L2 sans retour au coordinateur",
+  "portee_session": "Mode MOA du 16/09/2026 : L2 a L8 s'enchainent SANS cloture formelle. Un defaut trouve en route est consigne dans docs/dette-bugs.md, pas traite comme blocage. Remontee humaine UNIQUEMENT sur ambiguite MOA, securite/donnees personnelles, modification de perimetre, ou depassement annonce.",
   "graphe_L1": {
     "S1p": {
       "nom": "SPEC-L1",
@@ -236,7 +236,7 @@
     }
   ],
   "_lot_precedent": "L0 — CLOS et VALIDE, voir cloture_L0 en fin de fichier",
-  "mis_a_jour_le": "2026-09-14",
+  "mis_a_jour_le": "2026-09-22",
   "noeuds": {
     "S1": {
       "nom": "SPEC",
@@ -516,5 +516,129 @@
       "5. Implementation de L4 (catalogue, lignes de devis, validation, numerotation, PDF) et de L5 (baremes, entree pipeline, evaluations, probabilites)."
     ],
     "environnement": "Docker etait arrete au moment du constat. Relancer docker compose up -d avant toute verification de base."
-  }
+  },
+  "_noeuds_note": "'noeuds' decrit le graphe S1..S7 des lots L0/L1 et reste conserve comme historique. Le pilotage courant se lit dans 'graphe_lots' ci-dessous.",
+  "graphe_lots": {
+    "L0": {
+      "statut": "VALIDE",
+      "iteration": 3,
+      "preuve": "cloture_L0"
+    },
+    "L1": {
+      "statut": "VALIDE",
+      "iteration": 2,
+      "preuve": "14 criteres d'acceptation conformes, 160 tests verts"
+    },
+    "L2": {
+      "statut": "VALIDE",
+      "iteration": 1,
+      "contrats": [
+        "ARCHI-L2.json",
+        "API-L2.json",
+        "SPEC-L2.json"
+      ]
+    },
+    "L3": {
+      "statut": "VALIDE",
+      "iteration": 1,
+      "contrats": [
+        "ARCHI-L3.json",
+        "API-L3.json"
+      ],
+      "preuve": "module suivi : 6 tables, 10 services, 6 Policies, evenement SpectreMisAJour, couche HTTP, 85 routes"
+    },
+    "L4": {
+      "statut": "EN_COURS",
+      "iteration": 1,
+      "depend_de": [
+        "L2",
+        "L3"
+      ],
+      "contrats": [
+        "ARCHI-L4.json",
+        "API-L4.json"
+      ],
+      "livre_et_commite": [
+        "CalculDevis (RG-34)",
+        "NumerotationDevis (RG-32, prouve sous 50 processus PHP concurrents)",
+        "ControleRemise (RG-31)"
+      ],
+      "livre_non_commite": [
+        "CircuitValidationDevis",
+        "ArticlePolicy",
+        "LigneDevisPolicy",
+        "ModeleEditionPolicy",
+        "ValidationDevisPolicy",
+        "tests/Feature/Suivi/Policies/CumulRolesL4PolicyTest.php",
+        "tests/Feature/Suivi/Policies/PolicyMethodesL4Test.php",
+        "tests/Feature/Suivi/Services/CircuitValidationDevisTest.php",
+        "SuiviServiceProvider.php (M)",
+        "database/factories/Core/PisteFactory.php (M) — afterCreating reproduisant l'invariant de production"
+      ],
+      "reste_a_faire": [
+        "Correction DevisResource.php ligne 66 : cesse d'exposer pdf_path, publier pdf_url signee 900 s (ARB-L4-01)",
+        "Couche HTTP L4 : FormRequests, Controllers, Resources, routes",
+        "Generation PDF (dompdf)"
+      ],
+      "bloquant_courant": "QA-L4-BASCULES — ingenieur-qa, iteration 1/3 : rétablir la preuve des 5 tests bascules."
+    },
+    "L5": {
+      "statut": "EN_COURS",
+      "iteration": 1,
+      "depend_de": [
+        "L2"
+      ],
+      "contrats": [
+        "ARCHI-L5.json",
+        "API-L5.json"
+      ],
+      "note": "API-L5.json non encore commite (untracked au 22/09)",
+      "dette_ouverte": [
+        "BUG-L5-01",
+        "BUG-L5-02",
+        "BUG-L5-03"
+      ]
+    },
+    "L6": {
+      "statut": "EN_ATTENTE",
+      "depend_de": [
+        "L5"
+      ],
+      "perimetre": "hypotheses, cascade, suivi de periode, alertes"
+    },
+    "L7": {
+      "statut": "EN_ATTENTE",
+      "depend_de": [
+        "L4",
+        "L6"
+      ],
+      "perimetre": "tableaux de bord, consolidation, exports, notifications",
+      "pre_requis": [
+        "Passe de coherence sur docs/architecture.md : il a deja decrit deux fois un comportement que le dictionnaire de donnees interdit",
+        "Reserves R-01 (preferences de notification, EF-13.6) a trancher avec la MOA"
+      ]
+    },
+    "L8": {
+      "statut": "EN_ATTENTE",
+      "depend_de": [
+        "L7"
+      ],
+      "perimetre": "recette, deploiement"
+    }
+  },
+  "chemin_critique_lots": "L4 (HTTP + PDF) -> L6 -> L7 -> L8 ; L5 parallelisable, suivi et pilotage ne se parlent pas",
+  "tests_reference": {
+    "date": "2026-09-22",
+    "total": 627,
+    "verts": 622,
+    "rouges": 5,
+    "correction_de_reference": "La reference de 581 tests datait du 21/09 et etait PERIMEE : elle ne comptait pas les trois fichiers de tests L4b encore non commites. Le total reel est 627.",
+    "rouges_detail": "5 bascules provoquees par la correction de BUG-L4-01 dans PisteFactory. Analysees une par une, aucune ne revele de protection metier perdue : trois fixtures devenues des doublons, un comptage caduc, un setup qui presupposait une piste vierge d'affectation. Reparation dispatchee a ingenieur-qa (mission QA-L4-BASCULES), et NON a l'agent qui les a cassees : la question posee est « ce test prouve-t-il encore quelque chose », elle releve de l'audit independant.",
+    "cible": "627 tests, 627 verts",
+    "avertissement": "Toute mesure passe par tests/base-de-test-isolee.sh. Deux suites lancees en parallele sur ce poste entrent en contention CPU et aucune n'aboutit."
+  },
+  "questions_MOA_ouvertes": [
+    "AMB-L4-12 — TVA appliquee apres remise globale : sous reserve d'expert-comptable, A FERMER AVANT MISE EN PRODUCTION.",
+    "R-01 — EF-13.6 preferences de notification par utilisateur : aucune table, aucune inventee. A trancher avant L7."
+  ]
 }
