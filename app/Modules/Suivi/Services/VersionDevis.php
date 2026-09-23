@@ -109,6 +109,13 @@ class VersionDevis
      * (2) le devis source est encore 'brouillon' ou 'en_validation' — il n'y
      * a rien a versionner puisqu'il est encore modifiable, on le corrige
      * par PUT des lignes, on ne le duplique pas.
+     *
+     * FIX-L4-11 — CETTE GARDE NE COUVRE PAS 'accepte'/'refuse'/'expire' (ex
+     * AMB-L4-10), et ce N'EST PLUS UN TROU : la TROISIEME cause du meme code
+     * 'devis_non_modifiable' est desormais rendue par Modules\Core\Services\
+     * ServiceDevis::creerVersion(), qui consulte Modules\Core\Services\
+     * TransitionStatutDevis (le gardien, seul et unique) avant de basculer
+     * la source. Ne PAS dupliquer cette liste ici (ADR-L1-12).
      */
     private function garantirVersionnable(Devis $source): void
     {

@@ -42,6 +42,7 @@ class ServiceDevis
     public function __construct(
         private readonly ActivationModule $modules,
         private readonly EmissionDevis $emission,
+        private readonly TransitionStatutDevis $transitions = new TransitionStatutDevis,
     ) {}
 
     /**
@@ -129,13 +130,34 @@ class ServiceDevis
      *
      * CE QU'ELLE NE FAIT PAS (conventions.ce_que_creerVersion_fait_exactement) :
      * aucune lecture du catalogue, aucun calcul de total, aucune allocation
-     * de numero, aucun evenement. AMB-L4-10 (transitions 'accepte'/'refuse'/
-     * 'expire' -> 'remplace') et AMB-L4-11 (date_validite non copiee) sont
-     * volontairement NON traitees ici : comportement identique a celui de
+     * de numero, aucun evenement. AMB-L4-11 (date_validite non copiee) reste
+     * volontairement NON traitee ici : comportement identique a celui de
      * Suivi\Services\VersionDevis avant deplacement.
+     *
+     * FIX-L4-11 — AMB-L4-10 REQUALIFIEE EN DEFAUT : la bascule du devis
+     * source vers 'remplace' etait ecrite EN DIRECT, sans consulter
+     * Modules\Core\Services\TransitionStatutDevis (le gardien). La garde
+     * amont, Modules\Suivi\Services\VersionDevis::garantirVersionnable(),
+     * ne couvre que 'remplace' (deja remplace) et 'brouillon'/'en_validation'
+     * (encore modifiable) : un devis 'accepte', 'refuse' ou 'expire' la
+     * franchissait et arrivait ici sans controle, alors que TRANSITIONS
+     * n'autorise 'remplace' que depuis 'valide' ou 'emis'. La bascule
+     * consulte desormais CE gardien — seul et unique endroit ou la
+     * legalite d'une transition de statut de devis se decide — pour que la
+     * carte ne soit jamais dupliquee (ADR-L1-12). Le code d'erreur reste
+     * 'devis_non_modifiable' (API-L4, 409, deja publie pour ce chemin) :
+     * c'est une TROISIEME cause du meme refus cote client, pas un nouveau
+     * code invente en silence.
      */
     public function creerVersion(Devis $source, Utilisateur $auteur): Devis
     {
+        if (! $this->transitions->estAutorisee($source->statut, 'remplace')) {
+            throw new ConflitDonnees(
+                'devis_non_modifiable',
+                "Le devis #{$source->getKey()} est au statut '{$source->statut}' : cette transition vers 'remplace' est interdite (TransitionStatutDevis)."
+            );
+        }
+
         $nouveau = $this->inserer([
             'filiale_id' => $source->filiale_id,
             'piste_id' => $source->piste_id,

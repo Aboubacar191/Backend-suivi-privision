@@ -34,7 +34,7 @@ class VersionDevisTest extends TestCase
         $this->auteur = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
     }
 
-    private function devisFige(): Devis
+    private function devisFige(string $statutFinal = 'valide'): Devis
     {
         $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey(), 'porteur_id' => $this->auteur->getKey()]);
 
@@ -62,7 +62,7 @@ class VersionDevisTest extends TestCase
         ]);
 
         $devis->numero = 'ABJ-DEV-2026-0001';
-        $devis->statut = 'valide';
+        $devis->statut = $statutFinal;
         $devis->save();
 
         return $devis;
@@ -143,5 +143,58 @@ class VersionDevisTest extends TestCase
 
             throw $exception;
         }
+    }
+
+    /**
+     * FIX-L4-11 — second chemin identifie : Modules\Core\Services\
+     * TransitionStatutDevis (gardien, TRANSITIONS) interdit accepte ->
+     * remplace, mais Modules\Suivi\Services\VersionDevis::garantirVersionnable()
+     * ne verifiait que 'remplace' et 'brouillon'/'en_validation' — un devis
+     * deja ACCEPTE par un client pouvait etre marque « remplace » sans
+     * passer par le gardien. La bascule doit desormais le consulter.
+     */
+    public function test_creer_refuse_une_source_deja_acceptee_et_ne_change_pas_son_statut(): void
+    {
+        $source = $this->devisFige('accepte');
+
+        try {
+            (new VersionDevis)->creer($source, $this->auteur);
+            $this->fail('ConflitDonnees attendue : accepte -> remplace est interdit par TransitionStatutDevis.');
+        } catch (ConflitDonnees $exception) {
+            $this->assertSame('devis_non_modifiable', $exception->codeMetier);
+        }
+
+        $source->refresh();
+        $this->assertSame('accepte', $source->statut);
+    }
+
+    public function test_creer_refuse_une_source_deja_refusee_et_ne_change_pas_son_statut(): void
+    {
+        $source = $this->devisFige('refuse');
+
+        try {
+            (new VersionDevis)->creer($source, $this->auteur);
+            $this->fail('ConflitDonnees attendue : refuse -> remplace est interdit par TransitionStatutDevis.');
+        } catch (ConflitDonnees $exception) {
+            $this->assertSame('devis_non_modifiable', $exception->codeMetier);
+        }
+
+        $source->refresh();
+        $this->assertSame('refuse', $source->statut);
+    }
+
+    public function test_creer_refuse_une_source_expiree_et_ne_change_pas_son_statut(): void
+    {
+        $source = $this->devisFige('expire');
+
+        try {
+            (new VersionDevis)->creer($source, $this->auteur);
+            $this->fail('ConflitDonnees attendue : expire -> remplace est interdit par TransitionStatutDevis.');
+        } catch (ConflitDonnees $exception) {
+            $this->assertSame('devis_non_modifiable', $exception->codeMetier);
+        }
+
+        $source->refresh();
+        $this->assertSame('expire', $source->statut);
     }
 }
