@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Auth\AuthenticationException;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -19,6 +20,17 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
     )
+    ->withSchedule(function (Schedule $schedule): void {
+        // ADR-L6-07 — PREMIERE TACHE PLANIFIEE DU PROJET. QUOTIDIENNE : une
+        // frequence mensuelle (EF-P7.5 dit « chaque mois ») viderait EF-P7.7
+        // de son sens (« alerter AU PASSAGE en Vigilance ou A risque, avant
+        // qu'il ne soit trop tard »). withoutOverlapping() : deux executions
+        // qui se chevaucheraient dispatcheraient deux fois les memes jobs —
+        // sans consequence grace a l'idempotence de l'upsert, mais inutile.
+        $schedule->command('pilotage:calculer-suivi-periode')
+            ->daily()
+            ->withoutOverlapping();
+    })
     ->withMiddleware(function (Middleware $middleware): void {
         // ARCHI-L1 § filtres_cumules, EC-04 — les alias sont enregistres
         // ici ; leur mise en groupe sur /api/v1 (auth:sanctum ->
