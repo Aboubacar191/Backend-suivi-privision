@@ -4,15 +4,10 @@
   "date": "2026-09-17",
   "auteur": "tech-lead",
   "iteration": 1,
-
   "_exigences_non_fonctionnelles_lues": "Regle 6 de CLAUDE.md et docs/dette-bugs.md ligne 48 (« un montant en autre chose qu'un entier FCFA » est BLOQUANT, jamais une dette) : L4 est le lot ou cette regle cesse d'etre declarative, puisqu'il est le seul a MULTIPLIER des montants par des taux. Regle 1 (aucune dependance suivi <-> pilotage). Regle 2 et CA-22 (filiale_id et Global Scope sur toute table metier). Regle 3 et ET-06 (autorisation serveur : role ET filiale ET perimetre). Regle 4 et RG-22 (archivage, jamais de suppression physique sur un devis). Regle 5 (une migration appliquee ne se modifie pas). RG-30 (prix et TVA copies du catalogue), RG-31 (declenchement de validation), RG-32 (numerotation sequentielle par filiale et par annee, SANS TROU), RG-33 (un devis valide ou emis n'est plus modifiable), RG-34 (arrondi ligne par ligne puis somme, TVA par taux distinct), RG-14 (versionnement). ET-09 (documents hors webroot, URL signee a duree limitee), ET-12 (PDF d'un devis de 50 lignes en moins de 5 s), ET-03 (ecran courant < 2 s, 200 utilisateurs simultanes), ET-04 (99,5 % en heures ouvrees). docs/tests.md § 1 ligne 52 : « Numerotation : sequence sans trou sous 50 validations concurrentes » — c'est une exigence de test opposable, pas une intention. ARCHI-L1-ADDENDUM (GELE) et BUG-L1-14 sur la forme des Policies. ADR-L0-10 (ni bigserial ni SEQUENCE pour le numero de devis), ADR-L2-05 (les totaux sont sur l'en-tete et suivi les recalcule).",
-
   "_ce_que_cette_decision_engage": "QUATRE choses couteuses a defaire. (1) LE TYPE QUI TRANSPORTE L'ARGENT : la representation des montants, des quantites, des taux de TVA et des remises est fixee ici pour tout le CRM, et elle sera recopiee par L7 (tableaux de bord, consolidation). Une derive de representation ne casse aucun test de parcours : elle produit un total juste a mille francs pres, sur un document contractuel signe par un client. (2) LE PROTOCOLE D'ALLOCATION DU NUMERO : un trou dans la sequence est irreparable a posteriori — on ne renumerote pas des devis remis a des clients. Le protocole doit etre juste du premier coup, sous 50 validations concurrentes. (3) UNE DEPENDANCE NOUVELLE : L4 est le PREMIER lot qui ajoute un package Composer absent de la pile de CLAUDE.md. Un moteur PDF est un choix qui se paie a chaque mise a jour, a chaque audit de securite et le jour ou il faudra en sortir. (4) LA FERMETURE D'UNE FUITE OUVERTE : core.devis.pdf_path est expose en clair par DevisResource depuis L2. Il vaut null aujourd'hui, donc sans fuite ; L4 le remplit. Ce contrat decide comment il cesse d'etre expose AVANT que le premier fichier n'existe.",
-
   "_portee": "Ce contrat NE ROUVRE NI ARCHI-L0, NI ARCHI-L1, NI ARCHI-L1-ADDENDUM, NI ARCHI-L2, NI ARCHI-L3, NI ARCHI-L5, et n'en modifie aucun. ARCHI-L1-ADDENDUM et son ADR-L1-11 sont GELES et font AUTORITE sur l'autorisation. API-L4 est HORS PERIMETRE : mission separee. Sont hors perimetre et nommes comme tels : tout pilotage (L5, L6) ; tableaux de bord, consolidation groupe, exports et notifications (L7). AUCUN code n'est ecrit par ce contrat : ni app/, ni database/, ni config/, ni tests/. AUCUN autre fichier de contrat n'est modifie — les corrections exigees sur API-L2 (exposition de pdf_path) sont PRESCRITES ici et executees par la mission qui en a le mandat, pas par celle-ci.",
-
   "_methode_d_ecriture": "Contrat ecrit PAR SECTIONS SUCCESSIVES, sauvegarde ET revalide apres chacune : squelette, puis modele_donnees, puis les ADR un par un, puis conventions, puis standards, puis seuils_qualite, puis contraintes_perf / dette_assumee / ambiguites. Aucune section n'est tenue en memoire avant d'etre ecrite.",
-
   "stack": {
     "_une_seule_dependance_ajoutee": "L4 EST LE PREMIER LOT DEPUIS L0 QUI AJOUTE UNE DEPENDANCE. L3 et L5 ont tous deux conclu « aucune dependance ajoutee », et ce n'etait pas une formule : les points structurants de ces lots se traitaient avec ce qui etait la. L4 est different sur UN point et un seul — la generation d'un PDF, qu'aucune brique du projet ne sait faire et qu'ET-12 exige. TOUT LE RESTE DU LOT SE TRAITE SANS RIEN AJOUTER : l'arithmetique exacte (ADR-L4-01) se fait en entiers natifs, l'allocation sans trou (ADR-L4-02) avec le verrou de PostgreSQL, l'immutabilite (ADR-L4-05) avec un trigger, l'URL signee (ADR-L4-07) avec ce que Laravel fournit et que L2 a deja cable. Une dependance ajoutee est une dependance a auditer a chaque composer audit, a mettre a jour a chaque avis de securite, et a retirer un jour : celle-ci est justifiee par ADR-L4-06, et l'autorisation ne vaut que pour elle.",
     "dependance_nouvelle": "barryvdh/laravel-dompdf — moteur PDF 100 % PHP, ADR-L4-06. A ajouter dans composer.json require. AUCUNE AUTRE dependance, ni package Composer, ni extension PHP en require, ni extension PostgreSQL, ni service d'infrastructure.",
@@ -31,7 +26,6 @@
     "environnement_mesure_le_17_09_2026": "L'APPLICATION PHP N'EST PAS CONTENEURISEE : docker-compose.yml ne fournit que PostgreSQL 16.6 et Redis, et son entete le dit explicitement. Node 24.18.1 et npm 11.16.0 sont presents ; AUCUN navigateur sans tete n'est installe ni reference dans le depot. CES DEUX FAITS PORTENT ADR-L4-06 : sur un projet non conteneurise, toute dependance systeme se paie sur chaque poste, sur le coureur d'integration et sur le serveur, et se redecouvre a chaque nouvel environnement.",
     "_ce_que_L4_sollicite_pour_la_premiere_fois": "TROIS MECANISMES QUE LE PROJET N'AVAIT JAMAIS UTILISES. (1) LE VERROU DE LIGNE POSTGRESQL comme garant d'un invariant metier (SELECT ... FOR UPDATE, ADR-L4-02) : jusqu'ici, tous les invariants passaient par des index uniques partiels, qui interdisent le DOUBLON mais pas le TROU. (2) LE TRIGGER PL/pgSQL comme garde d'immutabilite (ADR-L4-05) : le projet en avait le patron dans ARCHI-L5, jamais l'usage. (3) LA GENERATION D'UN DOCUMENT BINAIRE ET SA LIVRAISON PAR URL SIGNEE cote suivi : L2 avait pose la moitie du patron en RECEVANT un fichier (bon pour accord) ; L4 pose l'autre moitie en en PRODUISANT un. Les trois sont des mecanismes dont la defaillance est SILENCIEUSE — un verrou non pris, un trigger non pose, un chemin expose ne font echouer aucun test de parcours."
   },
-
   "standards": {
     "_prolonge": "Les standards d'ARCHI-L0, L1, L1-ADDENDUM, L2 et L3 restent en vigueur et sont recopies ici quand L4 s'y appuie, parce qu'un contrat doit se lire seul. En cas de contradiction avec ARCHI-L1-ADDENDUM sur l'autorisation, C'EST L'ADDENDUM QUI PRIME.",
     "style_api": "REST — inchange. Aucune sur-recuperation constatee, un seul client. GraphQL ajouterait un moteur de resolution qu'aucune exigence ne porte, et rendrait le cloisonnement par filiale plus difficile a garantir : un resolveur imbrique contourne les scopes Eloquent sans le dire. L4 ajoute un argument propre : un resolveur generique exposerait suivi.article.prix_revient par simple traversee de relation, la ou une Resource explicite le retient (conventions.confidentialite_du_prix_de_revient).",
@@ -55,7 +49,11 @@
       "_non_paginee_et_pourquoi": "GET /suivi/devis/{id}/lignes rend TOUTES les lignes d'UN devis, non paginees — meme raisonnement que le spectre en L3 : c'est un ensemble borne par nature, et le paginer rendrait le total du devis incomprehensible pour le client, qui verrait une somme partielle a cote d'un total complet. LA BORNE EST POSEE COTE SERVEUR et chiffree : 200 lignes par devis au maximum, refusees en 422 a l'ECRITURE, jamais tronquees a la LECTURE. ET-12 mesure le budget sur 50 lignes ; 200 laisse quatre fois la marge.",
       "_regle_du_total": "Le total rendu est le total APRES Global Scope et scope de visibilite, jamais le total de la table (CA-19bis, mesure en L1 : total=7 au lieu de 2)."
     },
-    "enveloppe_erreur": { "message": "string", "code": "string", "erreurs": "object (422 uniquement)" },
+    "enveloppe_erreur": {
+      "message": "string",
+      "code": "string",
+      "erreurs": "object (422 uniquement)"
+    },
     "regle_du_code_d_erreur": "IMPOSEE A API-L4, reprise d'ARCHI-L3 sans amenagement : tout code publie est adosse SOIT a une regle de FormRequest — et c'est un 422 DE FORME, SANS champ 'code' — SOIT a un jet d'exception metier identifiable dans un Service, et c'est un 409, 403 ou 422 AVEC code. Un code d'erreur dont on ne peut nommer ni le fichier ni la ligne qui le produit n'entre pas dans le contrat. AJOUT PROPRE A L4 : une violation de TRIGGER (SQLSTATE 23000) est un jet identifiable et se traduit en 409 avec code — un trigger qui produirait un 500 serait un defaut, pas une protection.",
     "numerotation_des_devis": {
       "_autorite": "ADR-L4-02 fait foi. Resume opposable.",
@@ -88,7 +86,6 @@
     },
     "suppression_physique": "INTERDITE sur core.devis, suivi.validation_devis, suivi.article et suivi.modele_devis (RG-22, regle 4 de CLAUDE.md). Aucun SoftDeletes, aucune route DELETE, aucune methode de suppression dans les Policies, aucune FK ON DELETE CASCADE ou SET NULL vers core.devis ni vers suivi.article. Les sorties sont : devis -> statut 'refuse', 'expire' ou 'remplace' ; validation -> decision 'rejete' ; article -> actif = false. UNE EXCEPTION NOMMEE ET BORNEE : le PUT des lignes d'un devis EN BROUILLON remplace l'ensemble et supprime physiquement les lignes retirees — lignes de composition d'un brouillon, pas faits commerciaux ; RG-22 nomme le DEVIS, qui n'est jamais supprime. Des que le devis quitte 'brouillon'/'en_validation', le trigger d'ADR-L4-05 interdit toute suppression, y compris en SQL direct."
   },
-
   "seuils_qualite": {
     "_repris": "Les seuils d'ARCHI-L1, de son ADDENDUM, d'ARCHI-L2 et d'ARCHI-L3 restent en vigueur A L'IDENTIQUE, recopies parce qu'un contrat doit se lire seul. Les seuils NOUVEAUX de L4 sont marques. Tous sont exprimes en nombre ou en pourcentage, et tous sont verifiables par une commande. Un seuil qu'aucune commande ne verifie n'est pas un seuil.",
     "couverture_couche_metier": 85,
@@ -165,9 +162,7 @@
       "node ~/.claude/equipe/outils/scanner-secrets.mjs ."
     ]
   },
-
   "_note_modele_donnees": "SEPT tables sont migrees en L4 : CINQ dans le schema suivi (article, ligne_devis, validation_devis, modele_devis, texte_type — docs/schema-donnees.md lignes 511-528) et DEUX dans le schema core (parametre_filiale ligne 123, compteur_devis ligne 334), toutes deux marquees [A MIGRER] et VALIDEES MOA LE 14/09/2026 (lignes 9-14 : le marqueur documente un etat d'avancement, pas une validation en attente), toutes deux VERIFIEES ABSENTES de database/migrations/core/ le 17/09/2026. AUCUNE TABLE N'EST INVENTEE et AUCUNE COLONNE N'EST AJOUTEE a ce que le dictionnaire declare — les seules additions sont les colonnes COMMUNES imposees a toute table metier par les lignes 3-7 du meme document (id, filiale_id, created_by, updated_by, created_at, updated_at), et elles ne sont PAS ajoutees a core.compteur_devis, qui porte une derogation ecrite (schema lignes 369-372). LES LONGUEURS DE CHAINE ABSENTES DU DICTIONNAIRE sont fixees ici, et c'est le role de l'architecture : API-L4 les RECOPIE, il n'en invente aucune. C'est la lecon de BUG-L1-05 / ARB-L1-01, ou un contrat d'API gele portait des maxLength superieures aux colonnes et a impose une migration d'elargissement. Les contraintes et index qui ne figurent pas au dictionnaire sont marques « DERIVE » : ils relevent de l'architecture, et chacun est adosse a une regle de gestion nommee ou a un acces nomme. AUCUNE cle etrangere de ce modele ne vise le schema pilotage, et aucune ne peut le viser : les cibles sont exclusivement core.filiale, core.utilisateur, core.devis, core.categorie_solution et suivi.article. Les entites prefixees core.* et deja livrees sont RAPPELEES pour la resolution des cles etrangeres : L4 N'EN MODIFIE AUCUNE — ni colonne, ni index, ni contrainte, ni migration (regle 5 de CLAUDE.md). PLACEMENT DES MIGRATIONS : les deux tables de core vont dans database/migrations/core/ (plage 000001-000199, numeros 000052 et 000053), les cinq de suivi dans database/migrations/suivi/ (plage 000200-000399, numeros 000280 a 000340). Une table du schema core creee par une migration du repertoire suivi serait invisible en installation « Pilocom seul » alors que le dictionnaire la place dans core : voir ADR-L4-02.",
-
   "modele_donnees": [
     {
       "entite": "suivi.article",
@@ -176,19 +171,53 @@
       "volume_attendu": "moyen",
       "_volume": "Quelques centaines a quelques milliers de references par filiale, jamais supprimees (actif = false). La table est LUE a chaque ajout de ligne de devis et a chaque controle de remise, ecrite rarement.",
       "attributs": [
-        "id", "reference", "designation", "description", "type", "unite",
-        "prix_ht", "taux_tva", "prix_plancher", "remise_max", "prix_revient",
-        "recurrent", "periodicite", "duree_engagement_defaut", "actif",
-        "created_at", "updated_at"
+        "id",
+        "reference",
+        "designation",
+        "description",
+        "type",
+        "unite",
+        "prix_ht",
+        "taux_tva",
+        "prix_plancher",
+        "remise_max",
+        "prix_revient",
+        "recurrent",
+        "periodicite",
+        "duree_engagement_defaut",
+        "actif",
+        "created_at",
+        "updated_at"
       ],
       "cles_etrangeres": [
-        { "colonne": "filiale_id", "reference": "core.filiale" },
-        { "colonne": "categorie_solution_id", "reference": "core.categorie_solution" },
-        { "colonne": "created_by", "reference": "core.utilisateur" },
-        { "colonne": "updated_by", "reference": "core.utilisateur" }
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        },
+        {
+          "colonne": "categorie_solution_id",
+          "reference": "core.categorie_solution"
+        },
+        {
+          "colonne": "created_by",
+          "reference": "core.utilisateur"
+        },
+        {
+          "colonne": "updated_by",
+          "reference": "core.utilisateur"
+        }
       ],
-      "index": ["filiale_id", "categorie_solution_id", "created_by", "updated_by", "actif", "reference"],
-      "unicite": ["reference"],
+      "index": [
+        "filiale_id",
+        "categorie_solution_id",
+        "created_by",
+        "updated_by",
+        "actif",
+        "reference"
+      ],
+      "unicite": [
+        "reference"
+      ],
       "contraintes": [
         "UNIQUE (filiale_id, reference) — « reference UNIQUE par filiale » (schema ligne 512). L'index qui la porte couvre filiale_id en prefixe et sert la recherche par reference.",
         "LONGUEURS FIXEES ICI, le dictionnaire etant muet : reference varchar(40) NOT NULL, designation varchar(180) NOT NULL, description text NULL, unite varchar(20) NOT NULL, type varchar(12) NOT NULL, periodicite varchar(8) NULL. API-L4 RECOPIE CES VALEURS et n'en invente aucune (BUG-L1-05, ARB-L1-01).",
@@ -214,17 +243,48 @@
       "volume_attendu": "eleve",
       "_volume": "Cinq a cinquante lignes par devis, sur une table de devis a volume moyen qui ne se purge jamais (RG-22 protege le devis, donc ses lignes). C'est la table la plus volumineuse du module suivi apres action_suivi, et la seule dont chaque ligne participe a un calcul d'argent.",
       "attributs": [
-        "id", "section", "designation", "quantite", "prix_unitaire_ht",
-        "remise_pct", "taux_tva", "total_ht", "ordre", "created_at", "updated_at"
+        "id",
+        "section",
+        "designation",
+        "quantite",
+        "prix_unitaire_ht",
+        "remise_pct",
+        "taux_tva",
+        "total_ht",
+        "ordre",
+        "created_at",
+        "updated_at"
       ],
       "cles_etrangeres": [
-        { "colonne": "filiale_id", "reference": "core.filiale" },
-        { "colonne": "devis_id", "reference": "core.devis" },
-        { "colonne": "article_id", "reference": "suivi.article" },
-        { "colonne": "created_by", "reference": "core.utilisateur" },
-        { "colonne": "updated_by", "reference": "core.utilisateur" }
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        },
+        {
+          "colonne": "devis_id",
+          "reference": "core.devis"
+        },
+        {
+          "colonne": "article_id",
+          "reference": "suivi.article"
+        },
+        {
+          "colonne": "created_by",
+          "reference": "core.utilisateur"
+        },
+        {
+          "colonne": "updated_by",
+          "reference": "core.utilisateur"
+        }
       ],
-      "index": ["filiale_id", "devis_id", "article_id", "created_by", "updated_by", "ordre"],
+      "index": [
+        "filiale_id",
+        "devis_id",
+        "article_id",
+        "created_by",
+        "updated_by",
+        "ordre"
+      ],
       "unicite": [],
       "contraintes": [
         "RG-30 EST GARANTI PAR TROIS COLONNES NOT NULL, PAS PAR UNE REGLE DE REVUE : designation varchar(180) NOT NULL, prix_unitaire_ht bigint NOT NULL, taux_tva decimal(5,2) NOT NULL. Ces trois valeurs sont COPIEES du catalogue a la creation de la ligne (schema ligne 521) ; aucune n'est derivable de suivi.article au moment de la lecture, parce qu'article_id est NULLABLE et qu'une ligne libre n'a aucune source a interroger. Une modification ulterieure du catalogue ne peut donc PAS atteindre un devis existant : il n'existe aucun chemin de lecture qui repasse par l'article. Voir ADR-L4-03.",
@@ -250,15 +310,46 @@
       "_nature_cloisonnement": "Commerciale.",
       "volume_attendu": "moyen",
       "_volume": "Zero a quatre lignes par devis — la plupart des devis ne declenchent aucune validation. Jamais purgee : c'est la trace de qui a autorise quoi.",
-      "attributs": ["id", "niveau", "decision", "commentaire", "motif_declenchement", "decide_at", "created_at", "updated_at"],
-      "cles_etrangeres": [
-        { "colonne": "filiale_id", "reference": "core.filiale" },
-        { "colonne": "devis_id", "reference": "core.devis" },
-        { "colonne": "valideur_id", "reference": "core.utilisateur" },
-        { "colonne": "created_by", "reference": "core.utilisateur" },
-        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      "attributs": [
+        "id",
+        "niveau",
+        "decision",
+        "commentaire",
+        "motif_declenchement",
+        "decide_at",
+        "created_at",
+        "updated_at"
       ],
-      "index": ["filiale_id", "devis_id", "valideur_id", "created_by", "updated_by", "decision"],
+      "cles_etrangeres": [
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        },
+        {
+          "colonne": "devis_id",
+          "reference": "core.devis"
+        },
+        {
+          "colonne": "valideur_id",
+          "reference": "core.utilisateur"
+        },
+        {
+          "colonne": "created_by",
+          "reference": "core.utilisateur"
+        },
+        {
+          "colonne": "updated_by",
+          "reference": "core.utilisateur"
+        }
+      ],
+      "index": [
+        "filiale_id",
+        "devis_id",
+        "valideur_id",
+        "created_by",
+        "updated_by",
+        "decision"
+      ],
       "unicite": [],
       "contraintes": [
         "niveau smallint NOT NULL CHECK (niveau IN (1,2)) — RG-31 : un seul niveau jusqu'au seuil 2, deux au-dela. Trois niveaux n'existent nulle part au cahier des charges ; les autoriser en base serait ouvrir un etat qu'aucun code ne sait traiter.",
@@ -279,14 +370,37 @@
       "_source": "docs/schema-donnees.md ligne 527-528 (« modele_devis / texte_type »). Entete, pied, mentions legales et logo du document PDF d'une filiale.",
       "_nature_cloisonnement": "Structure. C'EST LA SEULE TABLE DE L4 QUI NE SOIT PAS COMMERCIALE, et la difference se justifie : elle ne porte ni prix, ni client, ni montant — un entete, un pied, des mentions legales et un logo sont du parametrage d'edition. Consequence voulue et assumee : un compte admin_groupe peut l'administrer, comme il administre les referentiels et les modules (docs/securite-droits.md ligne 118). Si la MOA juge qu'un modele de devis est du contenu commercial, le changement est d'UNE LIGNE dans natureCloisonnement() — voir AMB-L4-05.",
       "volume_attendu": "faible",
-      "attributs": ["id", "entete", "pied", "mentions_legales", "logo_path", "created_at", "updated_at"],
-      "cles_etrangeres": [
-        { "colonne": "filiale_id", "reference": "core.filiale" },
-        { "colonne": "created_by", "reference": "core.utilisateur" },
-        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      "attributs": [
+        "id",
+        "entete",
+        "pied",
+        "mentions_legales",
+        "logo_path",
+        "created_at",
+        "updated_at"
       ],
-      "index": ["filiale_id", "created_by", "updated_by"],
-      "unicite": ["filiale_id"],
+      "cles_etrangeres": [
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        },
+        {
+          "colonne": "created_by",
+          "reference": "core.utilisateur"
+        },
+        {
+          "colonne": "updated_by",
+          "reference": "core.utilisateur"
+        }
+      ],
+      "index": [
+        "filiale_id",
+        "created_by",
+        "updated_by"
+      ],
+      "unicite": [
+        "filiale_id"
+      ],
       "contraintes": [
         "DERIVE — UNIQUE (filiale_id) : UN SEUL MODELE PAR FILIALE. Le dictionnaire ne porte ni 'libelle', ni 'actif', ni 'defaut' : sans unicite, rien ne dirait lequel de deux modeles s'applique, et le generateur choisirait au hasard de l'ordre de lecture. Je n'invente pas la colonne qui manquerait pour departager ; je pose la contrainte qui rend la question sans objet. Voir AMB-L4-05 si la MOA veut plusieurs modeles.",
         "entete text NULL, pied text NULL, mentions_legales text NULL — tous facultatifs : un devis se genere sans, avec les seules donnees de core.filiale (raison sociale, RCCM, compte contribuable, adresse), deja migrees en L1.",
@@ -300,14 +414,36 @@
       "_source": "docs/schema-donnees.md ligne 527-528. Textes reutilisables d'une filiale, adresses par cle.",
       "_nature_cloisonnement": "Structure, pour la meme raison que modele_devis : ce sont des textes d'edition, pas des donnees commerciales.",
       "volume_attendu": "faible",
-      "attributs": ["id", "cle", "contenu", "created_at", "updated_at"],
-      "cles_etrangeres": [
-        { "colonne": "filiale_id", "reference": "core.filiale" },
-        { "colonne": "created_by", "reference": "core.utilisateur" },
-        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      "attributs": [
+        "id",
+        "cle",
+        "contenu",
+        "created_at",
+        "updated_at"
       ],
-      "index": ["filiale_id", "created_by", "updated_by", "cle"],
-      "unicite": ["cle"],
+      "cles_etrangeres": [
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        },
+        {
+          "colonne": "created_by",
+          "reference": "core.utilisateur"
+        },
+        {
+          "colonne": "updated_by",
+          "reference": "core.utilisateur"
+        }
+      ],
+      "index": [
+        "filiale_id",
+        "created_by",
+        "updated_by",
+        "cle"
+      ],
+      "unicite": [
+        "cle"
+      ],
       "contraintes": [
         "UNIQUE (filiale_id, cle) — une cle designe un texte et un seul dans une filiale. L'index qui la porte couvre filiale_id en prefixe et sert la lecture.",
         "cle varchar(60) NOT NULL CHECK (cle ~ '^[a-z0-9_]+$') — format contraint, minuscules et soulignes. AUCUNE LISTE BLANCHE DE CLES, contrairement a core.parametre_filiale : le dictionnaire n'en publie aucune, et une liste inventee ici bloquerait la premiere clause commerciale que la filiale voudra ajouter. La difference entre les deux tables est reelle — un parametre est LU PAR DU CODE, qui doit connaitre la cle ; un texte type est LU PAR UN UTILISATEUR, qui la choisit.",
@@ -321,12 +457,27 @@
       "_nature_cloisonnement": "AUCUNE. Le dictionnaire (lignes 369-372) pose une derogation ecrite : pas de created_by / updated_by, et le trait AppartientAFiliale NE S'APPLIQUE PAS. La table est lue par un service systeme, sous verrou, hors contexte utilisateur — un Global Scope qui filtrerait sur les filiales de l'appelant ferait echouer l'allocation pour un compte a perimetre partiel, silencieusement, en rendant zero ligne la ou il fallait verrouiller.",
       "volume_attendu": "faible",
       "_volume": "UNE ligne par filiale et par annee. Dix filiales sur dix ans : cent lignes.",
-      "attributs": ["id", "annee", "dernier_numero", "created_at", "updated_at"],
-      "cles_etrangeres": [
-        { "colonne": "filiale_id", "reference": "core.filiale" }
+      "attributs": [
+        "id",
+        "annee",
+        "dernier_numero",
+        "created_at",
+        "updated_at"
       ],
-      "index": ["filiale_id", "annee"],
-      "unicite": ["filiale_id", "annee"],
+      "cles_etrangeres": [
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        }
+      ],
+      "index": [
+        "filiale_id",
+        "annee"
+      ],
+      "unicite": [
+        "filiale_id",
+        "annee"
+      ],
       "contraintes": [
         "UNIQUE (filiale_id, annee) — C'EST LA LIGNE DE VERROUILLAGE (schema lignes 346-347). L'index qui la porte est le seul index utile de la table et couvre filiale_id en prefixe.",
         "annee smallint NOT NULL CHECK (annee BETWEEN 2000 AND 2999) — schema ligne 342.",
@@ -343,14 +494,38 @@
       "_nature_cloisonnement": "Structure. Le parametrage d'une filiale est administre par son DG et par l'admin groupe ; il ne porte aucune donnee commerciale nominative. RESERVE HONNETE : seuil_validation_devis_niveau_1 et _2 sont des MONTANTS, donc une information sur la taille des affaires de la filiale. Je retiens Structure malgre cela, parce que l'alternative — Commerciale — interdirait a l'admin groupe d'ouvrir une filiale en saisissant ses seuils, ce qui est exactement son role. A confirmer : AMB-L4-06.",
       "volume_attendu": "faible",
       "_volume": "Environ treize lignes par filiale (schema ligne 146).",
-      "attributs": ["id", "cle", "valeur", "type", "module", "created_at", "updated_at"],
-      "cles_etrangeres": [
-        { "colonne": "filiale_id", "reference": "core.filiale" },
-        { "colonne": "created_by", "reference": "core.utilisateur" },
-        { "colonne": "updated_by", "reference": "core.utilisateur" }
+      "attributs": [
+        "id",
+        "cle",
+        "valeur",
+        "type",
+        "module",
+        "created_at",
+        "updated_at"
       ],
-      "index": ["filiale_id", "created_by", "updated_by", "cle"],
-      "unicite": ["cle"],
+      "cles_etrangeres": [
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        },
+        {
+          "colonne": "created_by",
+          "reference": "core.utilisateur"
+        },
+        {
+          "colonne": "updated_by",
+          "reference": "core.utilisateur"
+        }
+      ],
+      "index": [
+        "filiale_id",
+        "created_by",
+        "updated_by",
+        "cle"
+      ],
+      "unicite": [
+        "cle"
+      ],
       "contraintes": [
         "STRUCTURE REPRISE MOT POUR MOT DU DICTIONNAIRE (lignes 128-145), sans ajout ni retrait : cle varchar(60) NOT NULL avec CHECK de LISTE BLANCHE ; valeur varchar(255) NOT NULL CHECK (valeur <> '') ; type varchar(10) NOT NULL CHECK (type IN ('entier','decimal','booleen','montant')) ; module varchar(10) NOT NULL DEFAULT 'core' CHECK (module IN ('core','suivi','pilotage')).",
         "UNIQUE (filiale_id, cle) — sert aussi d'index de lecture, filiale_id en tete (schema ligne 140).",
@@ -366,13 +541,41 @@
       "entite": "core.devis",
       "_statut": "RAPPEL — livree en L2 (migration 2026_09_16_000049, plus 2026_09_17_000051 pour bon_accord_path). L4 N'Y AJOUTE NI COLONNE, NI INDEX, NI CONTRAINTE, NI TRIGGER, ET N'EN MODIFIE AUCUNE MIGRATION (regle 5 de CLAUDE.md). ARCHI-L2 fait foi sur sa structure. Elle est rappelee ici pour deux raisons : elle est la cible de trois cles etrangeres de L4, et L4 ECRIT quatre de ses colonnes.",
       "volume_attendu": "moyen",
-      "attributs": ["id", "numero", "version", "statut", "total_ht", "total_tva", "total_ttc", "total_recurrent_mensuel_ht", "remise_globale", "duree_engagement_mois", "pdf_path", "date_emission"],
-      "cles_etrangeres": [
-        { "colonne": "filiale_id", "reference": "core.filiale" },
-        { "colonne": "parent_id", "reference": "core.devis" },
-        { "colonne": "created_by", "reference": "core.utilisateur" }
+      "attributs": [
+        "id",
+        "numero",
+        "version",
+        "statut",
+        "total_ht",
+        "total_tva",
+        "total_ttc",
+        "total_recurrent_mensuel_ht",
+        "remise_globale",
+        "duree_engagement_mois",
+        "pdf_path",
+        "date_emission"
       ],
-      "index": ["filiale_id", "parent_id", "created_by", "statut", "numero"],
+      "cles_etrangeres": [
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        },
+        {
+          "colonne": "parent_id",
+          "reference": "core.devis"
+        },
+        {
+          "colonne": "created_by",
+          "reference": "core.utilisateur"
+        }
+      ],
+      "index": [
+        "filiale_id",
+        "parent_id",
+        "created_by",
+        "statut",
+        "numero"
+      ],
       "unicite": [],
       "contraintes": [
         "CE QUE L4 ECRIT SUR CETTE TABLE DE core, ET RIEN D'AUTRE : (1) les quatre totaux plus remise_globale, recalcules par Suivi\\Services\\CalculDevis — ARCHI-L2 l'a deja tranche et publie (« en L4 ils sont RECALCULES et ecrases par Suivi\\Services\\CalculDevis a partir de suivi.ligne_devis ») ; (2) numero, a la validation seulement (RG-32) ; (3) statut, pour les transitions du circuit de validation ; (4) pdf_path, a la generation. AUCUNE AUTRE COLONNE, AUCUNE AUTRE TABLE DE core n'est ecrite par suivi en L4. Cette liste est fermee et verifiable par commande (voir seuils_qualite).",
@@ -386,10 +589,26 @@
       "entite": "core.filiale",
       "_statut": "RAPPEL — livree en L0/L1. AUCUNE modification en L4. Rappelee pour la resolution des cles etrangeres et parce que RG-32 lit son code.",
       "volume_attendu": "faible",
-      "attributs": ["id", "code", "raison_sociale", "rccm", "compte_contribuable", "adresse", "telephone", "email", "logo_path", "actif"],
+      "attributs": [
+        "id",
+        "code",
+        "raison_sociale",
+        "rccm",
+        "compte_contribuable",
+        "adresse",
+        "telephone",
+        "email",
+        "logo_path",
+        "actif"
+      ],
       "cles_etrangeres": [],
-      "index": ["code", "actif"],
-      "unicite": ["code"],
+      "index": [
+        "code",
+        "actif"
+      ],
+      "unicite": [
+        "code"
+      ],
       "contraintes": [
         "code varchar(10) UNIQUE — IMMUABLE DES QU'UN DEVIS EST NUMEROTE (schema ligne 61, RG-32). L4 est le lot qui rend cette immutabilite reelle : jusqu'ici aucun devis n'etait numerote. La regle est portee par le service de modification d'une filiale, cote core (L1) ; L4 la NOMME et exige son test, il ne la reecrit pas. Voir AMB-L4-04 : rien ne garantit aujourd'hui que ce refus existe.",
         "raison_sociale, rccm, compte_contribuable et adresse sont les mentions legales du PDF : elles sont lues a la generation, jamais copiees sur le devis. Consequence acceptee : un PDF regenere apres un changement de RCCM porterait le nouveau. C'est pourquoi ADR-L4-06 interdit de REGENERER le PDF d'un devis deja emis."
@@ -399,10 +618,23 @@
       "entite": "core.utilisateur",
       "_statut": "RAPPEL — livree en L1, amendee par ARCHI-L1-ADDENDUM. AUCUNE modification en L4. Rappelee parce que RG-31 lit taux_remise_max.",
       "volume_attendu": "faible",
-      "attributs": ["id", "nom", "prenom", "email", "equipe_id", "taux_remise_max", "actif"],
+      "attributs": [
+        "id",
+        "nom",
+        "prenom",
+        "email",
+        "equipe_id",
+        "taux_remise_max",
+        "actif"
+      ],
       "cles_etrangeres": [],
-      "index": ["equipe_id", "actif"],
-      "unicite": ["email"],
+      "index": [
+        "equipe_id",
+        "actif"
+      ],
+      "unicite": [
+        "email"
+      ],
       "contraintes": [
         "taux_remise_max decimal(5,2) NULL (schema ligne 108) — LE TAUX DE REMISE AUTORISE EST PORTE PAR L'UTILISATEUR, PAS PAR LE ROLE, alors que docs/calculs.md ligne 158 ecrit « taux autorise du ROLE de l'auteur ». La colonne fait foi, le texte est une approximation. NULL NE VEUT PAS DIRE « AUCUNE LIMITE » : voir ADR-L4-04, qui tranche pour la lecture la plus restrictive et reversible, et AMB-L4-03, qui pose la question a la MOA.",
         "AUCUNE colonne 'role' : les roles passent par spatie/laravel-permission (EC-03). Le pseudo-code de docs/securite-droits.md ligne 42 est FAUX et ne doit pas etre recopie dans une Policy de L4."
@@ -412,21 +644,30 @@
       "entite": "core.categorie_solution",
       "_statut": "RAPPEL — referentiel livre en L1 (migration 2026_09_15_000022). AUCUNE modification en L4. Cible de suivi.article.categorie_solution_id.",
       "volume_attendu": "faible",
-      "attributs": ["id", "libelle", "ordre", "actif"],
-      "cles_etrangeres": [
-        { "colonne": "filiale_id", "reference": "core.filiale" }
+      "attributs": [
+        "id",
+        "libelle",
+        "ordre",
+        "actif"
       ],
-      "index": ["filiale_id", "actif"],
+      "cles_etrangeres": [
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        }
+      ],
+      "index": [
+        "filiale_id",
+        "actif"
+      ],
       "unicite": [],
       "contraintes": [
         "TABLE PIVOT DU PROJET, et c'est ce qui evite une FK interdite : suivi.article et pilotage.ligne_offre_categorie la referencent TOUS LES DEUX, sans jamais se connaitre (EF-P2.2, ARCHI-L5). C'est la forme concrete de la regle 1 de CLAUDE.md sur ce point precis."
       ]
     }
   ],
-
   "conventions": {
     "_prolonge": "Les conventions d'ARCHI-L0, ARCHI-L1, ARCHI-L1-ADDENDUM, ARCHI-L2 et ARCHI-L3 restent en vigueur SANS EXCEPTION : espaces de noms Modules\\..., logique metier dans les Services et jamais dans les controleurs, toute entree par une FormRequest et toute sortie par une Resource, francais au singulier pour les tables et colonnes, snake_case sans accent, identifiants du CDC (RG-34, EF-11.7) cites en commentaire au-dessus de toute methode qui implemente une regle, nommage des trois ensembles de filiales (filialesAutorisees / perimetreDeSupervision / perimetreCommercial) et interdiction du mot « perimetre » seul, ordre transaction -> commit -> publication d'evenement. Ce qui suit COMPLETE sur ce que L4 apporte de nouveau. En cas de contradiction avec ARCHI-L1-ADDENDUM sur l'autorisation, C'EST L'ADDENDUM QUI PRIME et ce contrat est a corriger.",
-
     "services_imposes": [
       "Suivi\\Services\\CalculDevis — RG-34, ADR-L4-01. Nom IMPOSE par docs/calculs.md § 9. SEUL endroit du projet qui calcule un total de devis, et seul ecrivain des cinq colonnes de totaux de core.devis. Ne persiste rien qu'il n'ait recalcule.",
       "Suivi\\Services\\LigneDevis — RG-30, ADR-L4-03. Creation et remplacement d'ensemble des lignes d'un brouillon. SEUL endroit qui lit article.prix_ht, article.taux_tva et article.designation. Appelle CalculDevis apres tout changement.",
@@ -440,19 +681,12 @@
       "Suivi\\Services\\ParametreFiliale — lecture typee de core.parametre_filiale, avec les defauts documentes pour les onze cles qui en ont un, ET AUCUNE BRANCHE DE DEFAUT pour les deux seuils de RG-31. Vit dans SUIVI et non dans core : c'est L4 qui en a besoin le premier. Si core ou pilotage en ont besoin plus tard, le service DESCEND dans core et suivi l'appelle — il ne sera jamais duplique."
     ],
     "_regle_des_services": "Un service par OPERATION METIER ou par TRANSITION D'ETAT, jamais un service par entite — reprise sans changement de L2 et L3. Un « DevisService » generique deviendrait le fourre-tout du module et depasserait les seuils de complexite au troisieme ajout.",
-
     "migrations_de_L4": "NEUF migrations, dans DEUX repertoires. Dans database/migrations/core/ (plage 000001-000199) : 2026_09_18_000052_create_core_parametre_filiale_table, 2026_09_18_000053_create_core_compteur_devis_table. Dans database/migrations/suivi/ (plage 000200-000399), DANS CET ORDRE, impose par les dependances : 000280 article -> 000290 ligne_devis (FK core.devis + suivi.article) -> 000300 validation_devis -> 000310 modele_devis -> 000320 texte_type -> 000330 triggers RG-33 -> 000340 triggers de validation. Laravel trie par NOM DE FICHIER toutes sources confondues (RGL0-03) : les deux migrations de core portent la meme date et un numero inferieur, elles s'appliquent donc avant celles de suivi. AUCUNE MIGRATION EXISTANTE N'EST MODIFIEE (regle 5 de CLAUDE.md) : les 26 migrations de core et les 8 de suivi deja appliquees sont intouchables.",
-
     "ce_que_suivi_n_a_pas_le_droit_d_ecrire": "REGLE 1 DE CLAUDE.md, declinee en cinq interdits executables. (1) AUCUNE occurrence de la chaine 'Modules\\Pilotage' dans app/Modules/Suivi/ : ni use, ni nom pleinement qualifie, ni resolution dynamique. (2) AUCUNE FK, aucune jointure, aucune requete nommant le schema pilotage. (3) SUR core.devis, L4 N'ECRIT QUE CES COLONNES, ET LA LISTE EST FERMEE : total_ht, total_tva, total_ttc, total_recurrent_mensuel_ht, remise_globale, numero, statut, pdf_path. Toute autre colonne — piste_id, date_emission, date_acceptation, contact_destinataire_id, externe, bon_accord_path — appartient aux services de core et n'est jamais touchee par suivi. (4) AUCUNE AUTRE TABLE DU SCHEMA core n'est ecrite par suivi : ni core.piste, ni core.activite, ni core.tiers, ni core.utilisateur. core.compteur_devis est la SEULE exception, elle est nommee, elle est le sujet d'ADR-L4-02, et un seul fichier y accede. (5) AUCUNE COLONNE AJOUTEE A UNE TABLE core PAR UNE MIGRATION DE suivi, et AUCUN TRIGGER pose sur une table de core : les deux tables de core creees par L4 le sont depuis le repertoire de migrations de CORE, et les trois triggers portent sur des tables de SUIVI.",
-
     "ce_que_suivi_a_le_droit_de_faire_et_qui_surprend": "TROIS choses legales que la revue pourrait prendre pour des fautes, inscrites ici pour qu'elles ne soient pas « corrigees ». (a) suivi ECRIT huit colonnes de core.devis — ARCHI-L2 l'a deja tranche et publie pour les totaux (« en L4 ils sont RECALCULES et ecrases par Suivi\\Services\\CalculDevis »), ce contrat etend la liste au numero, au statut et au chemin du PDF, et la ferme. (b) L4 MIGRE DEUX TABLES DU SCHEMA core depuis le repertoire de migrations de core, alors que seul suivi s'en sert pour l'une des deux : c'est le dictionnaire qui les place dans core, et le mode « Pilocom seul » qui interdit de les loger ailleurs (ADR-L4-02). (c) TROIS REGLES METIER VIVENT EN PL/pgSQL, hors de Larastan, hors de Pint, hors de la couverture mesuree : c'est le seul mecanisme qui couvre la commande artisan, le seeder et le correctif SQL a chaud (ADR-L4-05). Chacune des trois cite sa regle dans son message d'erreur.",
-
     "confidentialite_du_prix_de_revient": "suivi.article.prix_revient N'ENTRE DANS AUCUNE Resource lue par un compte portant le role 'commercial', et cette regle vit dans la RESOURCE, jamais dans une requete — une colonne absente du SELECT reviendrait au premier developpeur qui ajoute un champ. Deux Resources distinctes : ArticleResource (sans prix_revient) et ArticleDetailResource (avec), la seconde n'etant rendue que lorsque la Policy de lecture detaillee accorde, c'est-a-dire aux roles responsable_commercial et dg_filiale. AUCUNE REGLE DOCUMENTEE NE L'IMPOSE : c'est une decision d'architecte, la plus restrictive et la plus reversible, signalee en AMB-L4-09. Le patron est celui de mot_de_passe_hache — une colonne qui existe en base et ne figure dans aucun DTO.",
-
     "recalcul_serveur": "docs/api.md ligne 100 : « recalcul serveur systematique (RG-34) ». REGLE OPPOSABLE : les cinq colonnes de totaux sont TOUJOURS recalculees par CalculDevis apres toute modification de lignes, et une valeur de total envoyee par le client est IGNOREE EN SILENCE, pas rejetee — la FormRequest ne declare pas ces champs, donc ils n'existent pas pour le serveur. La difference avec le 422 'totaux_calcules_par_le_module_suivi' d'API-L2 est reelle et voulue : sur POST /devis (core), le client PRETEND fixer les totaux d'un devis et doit etre detrompe ; sur PUT des lignes (suivi), il envoie des lignes, et les totaux ne sont pas a lui.",
-
     "gestion_erreurs": "Enveloppe { message, code } d'ARCHI-L1, inchangee. REGLE GENERALE REPRISE D'ARCHI-L3 ET NON NEGOCIABLE, issue d'une troisieme occurrence du meme defaut (correction_api_l2_le_409_impossible) : UN CHAMP REJETE PAR UNE FormRequest PRODUIT UN 422 DE FORME, SANS CODE METIER. Le 409 est reserve aux refus rendus PAR UN SERVICE sur un objet dont l'etat courant interdit l'operation. TOUT CODE D'ERREUR PUBLIE DANS API-L4 DOIT ETRE ADOSSE A UN FICHIER ET UNE LIGNE QUI LE PRODUISENT ; un code dont on ne peut pas les nommer n'entre pas dans le contrat.\n\nCODES METIER NOUVEAUX EN L4, a publier dans API-L4 et non negociables par les developpeurs :\n409 — 'devis_non_modifiable' (RG-33, remonte aussi d'une violation de trigger, JAMAIS un 500) · 'devis_deja_numerote' (RG-32, rejeu d'une attribution) · 'devis_non_numerote' (generation de PDF sur un brouillon) · 'seuil_validation_devis_absent' (RG-31, la cle manque dans core.parametre_filiale — le message NOMME la cle et la filiale) · 'seuils_validation_incoherents' (seuil_2 <= seuil_1) · 'validation_deja_decidee' (RG-31) · 'validation_niveau_precedent_en_attente' (l'ordre des niveaux est impose) · 'devis_sans_auteur' (created_by NULL, le controle de separation des taches est impossible) · 'devis_sans_lignes' (soumission d'un devis vide).\n403 — 'valideur_est_l_auteur' (docs/securite-droits.md ligne 119). C'est un 403 et non un 409 : ce n'est pas l'etat du devis qui interdit, c'est l'identite de l'appelant.\n422 — 'montant_ligne_hors_bornes' (ADR-L4-01, garde de debordement) · 'lignes_libres_non_autorisees' (EF-11.2, parametre lignes_libres_autorisees a 0) · 'trop_de_lignes' (borne de 200).\nN'EXISTE PAS ET NE DOIT PAS ETRE CREE : aucun code pour « remise trop elevee » ni « prix sous le plancher ». Ce ne sont PAS des erreurs : ce sont les declencheurs normaux du circuit de validation. Les transformer en refus viderait RG-31 de son objet.",
-
     "strategie_tests": {
       "_principe": "Tests contre PostgreSQL REEL, port 5433, comme en L1, L2 et L3. Une doublure ne prouve ni un trigger, ni un index unique partiel, ni un verrou de ligne, ni un CHECK. RESERVE : BUG-L3-01 (ouvert) etablit que la base de test n'est pas isolee entre executions concurrentes — les tests de concurrence de L4 sont precisement ceux qui en souffriront le plus. A traiter avant d'ecrire le test des 50 validations, sinon son echec sera attribue au code alors qu'il viendra de l'infrastructure.",
       "test_de_numerotation_sans_trou": "LE TEST LE PLUS IMPORTANT DU LOT, exige nommement par docs/tests.md ligne 52 : 50 validations CONCURRENTES sur la meme filiale et la meme annee, dont une partie echoue APRES allocation. Attendu : aucun trou, aucun doublon, compteur = max(rang). Le protocole a ete MESURE hors application le 17/09/2026 (120 numeros contigus sur 150 tentatives dont 30 annulees) ; le test prouve que L'IMPLEMENTATION le respecte. Plus trois cas : deux filiales en parallele ne s'attendent pas ; le changement d'annee repart a 0001 ; une version herite du numero de la racine SANS consommer de rang.",
@@ -466,10 +700,8 @@
       "test_de_perimetre": "docs/tests.md § 3, applique aux quatre nouvelles entites : un commercial ne voit pas le devis d'un autre ; un responsable ne voit pas une autre equipe ; un admin_groupe n'obtient AUCUN article ; le total d'une liste est celui d'APRES scope (CA-19bis). Les Policies de L4 entrent automatiquement dans le test de monotonie generique, PLUS une preuve par injection de defaut sur ValidationDevisPolicy (BUG-L1-15 non clos).",
       "test_d_isolation": "IsolationSuiviPilotageTest, deja reel depuis L3, doit rester vert : zero occurrence de 'Modules\\Pilotage' dans app/Modules/Suivi/, zero FK croisant les deux schemas. Plus le test « Pilocom seul » : migrer ['core','pilotage'], verifier que core.compteur_devis et core.parametre_filiale EXISTENT, que le schema suivi n'existe pas, et que le parcours Pilocom fonctionne."
     },
-
     "tracabilite": "Toute methode implementant une regle cite son identifiant en commentaire : RG-14, RG-22, RG-30, RG-31, RG-32, RG-33, RG-34, EF-11.2, EF-11.7, ET-09, ET-12, ADR-L4-0x. Cela vaut NOMMEMENT pour les cinq points de ce lot qu'un relecteur prendrait pour des defauts : l'ecriture de suivi dans core.devis, la creation de deux tables de core par L4, les trois triggers PL/pgSQL, la garde de debordement qui ne servira jamais, et l'ecart normal entre core.devis.total_ht et la somme des lignes. Sans leur justification a l'endroit ou elles s'appliquent, elles seront « corrigees »."
   },
-
   "adr": [
     {
       "id": "ADR-L4-01",
@@ -780,51 +1012,145 @@
       "consequences_acceptees": "(1) L'exclusion du valideur-auteur est dupliquee dans chaque branche : la factoriser dans un helper est INTERDIT, parce qu'un helper appele depuis une Policy est precisement ce que BUG-L1-15 a montre invisible aux gardes. La duplication est le prix de la verifiabilite. (2) Les Policies de L4 exigent un chargement anticipe a deux etages : un seuil assertQueryCount le garde, et sans lui le N+1 est certain. (3) Quatre Policies de plus a maintenir en coherence avec DevisPolicy. (4) Les Policies de L4 entrent automatiquement dans le test de monotonie generique — mais BUG-L1-15 (en correction) etablit que les deux gardes de l'addendum ne peuvent pas echouer sur le defaut qu'elles visent. Tant qu'il n'est pas clos, ce filet mesure une couverture, pas une garantie : j'exige donc AU MOINS UNE preuve par injection de defaut sur ValidationDevisPolicy, comme CumulRolesPolicyTest l'a fait pour BUG-L1-14. (5) Retenir Structure pour modele_devis et texte_type ouvre leur administration a l'admin groupe : decision d'architecte sur un point de droits, signalee (AMB-L4-05)."
     }
   ],
-
   "grille_de_notation": {
     "_lecture": "Notes de 1 a 5 par axe, appliquees aux deux options de chaque ADR structurant. A score proche, l'ordre de priorite tranche : securite > fiabilite > performance > delai > esthetique.",
     "ADR-L4-01": {
-      "option_a_entiers": { "adequation": 5, "competence": 5, "cout_de_sortie": 4, "maturite": 5, "total": 19 },
-      "option_b_bcmath": { "adequation": 4, "competence": 3, "cout_de_sortie": 4, "maturite": 4, "total": 15 },
+      "option_a_entiers": {
+        "adequation": 5,
+        "competence": 5,
+        "cout_de_sortie": 4,
+        "maturite": 5,
+        "total": 19
+      },
+      "option_b_bcmath": {
+        "adequation": 4,
+        "competence": 3,
+        "cout_de_sortie": 4,
+        "maturite": 4,
+        "total": 15
+      },
       "_depart": "Adequation : l'arrondi demi superieur n'existe pas en bcmath sous PHP 8.3, il faut l'ecrire. Competence : l'arithmetique entiere est deja le modele mental des montants FCFA du projet et le choix fait par ADR-L5-01."
     },
     "ADR-L4-02": {
-      "option_a_verrou_de_ligne": { "adequation": 5, "competence": 4, "cout_de_sortie": 3, "maturite": 5, "total": 17 },
-      "option_b_verrou_redis": { "adequation": 2, "competence": 4, "cout_de_sortie": 4, "maturite": 4, "total": 14 },
+      "option_a_verrou_de_ligne": {
+        "adequation": 5,
+        "competence": 4,
+        "cout_de_sortie": 3,
+        "maturite": 5,
+        "total": 17
+      },
+      "option_b_verrou_redis": {
+        "adequation": 2,
+        "competence": 4,
+        "cout_de_sortie": 4,
+        "maturite": 4,
+        "total": 14
+      },
       "_depart": "Adequation : l'option B ne protege PAS du trou, qui vient du ROLLBACK et non de la concurrence. Cout de sortie de A plus eleve : le protocole depend du niveau d'isolation de la connexion."
     },
     "ADR-L4-03": {
-      "option_a_copie_de_valeurs": { "adequation": 5, "competence": 5, "cout_de_sortie": 4, "maturite": 5, "total": 19 },
-      "option_b_versionnement": { "adequation": 3, "competence": 3, "cout_de_sortie": 2, "maturite": 4, "total": 12 },
+      "option_a_copie_de_valeurs": {
+        "adequation": 5,
+        "competence": 5,
+        "cout_de_sortie": 4,
+        "maturite": 5,
+        "total": 19
+      },
+      "option_b_versionnement": {
+        "adequation": 3,
+        "competence": 3,
+        "cout_de_sortie": 2,
+        "maturite": 4,
+        "total": 12
+      },
       "_depart": "L'option B invente une table absente du dictionnaire : disqualifiante avant meme la notation (docs/dette-bugs.md ligne 49)."
     },
     "ADR-L4-04": {
-      "option_a_circuit_materialise": { "adequation": 5, "competence": 4, "cout_de_sortie": 3, "maturite": 5, "total": 17 },
-      "option_b_circuit_implicite": { "adequation": 2, "competence": 4, "cout_de_sortie": 4, "maturite": 3, "total": 13 },
+      "option_a_circuit_materialise": {
+        "adequation": 5,
+        "competence": 4,
+        "cout_de_sortie": 3,
+        "maturite": 5,
+        "total": 17
+      },
+      "option_b_circuit_implicite": {
+        "adequation": 2,
+        "competence": 4,
+        "cout_de_sortie": 4,
+        "maturite": 3,
+        "total": 13
+      },
       "_depart": "Adequation : l'option B contredit une table validee par la MOA et perd la trace de qui a autorise quoi — disqualifiant pour un dispositif de controle interne."
     },
     "ADR-L4-05": {
-      "option_a_trigger": { "adequation": 5, "competence": 3, "cout_de_sortie": 3, "maturite": 5, "total": 16 },
-      "option_b_garde_applicative": { "adequation": 2, "competence": 5, "cout_de_sortie": 5, "maturite": 5, "total": 17 },
+      "option_a_trigger": {
+        "adequation": 5,
+        "competence": 3,
+        "cout_de_sortie": 3,
+        "maturite": 5,
+        "total": 16
+      },
+      "option_b_garde_applicative": {
+        "adequation": 2,
+        "competence": 5,
+        "cout_de_sortie": 5,
+        "maturite": 5,
+        "total": 17
+      },
       "_depart": "SCORE BRUT EN FAVEUR DE B, ET JE TRANCHE POUR A : c'est exactement le cas ou l'ordre de priorite prime sur l'addition. B gagne sur la competence et le cout de sortie — deux axes de CONFORT —, A gagne seul sur l'ADEQUATION, c'est-a-dire sur la FIABILITE, qui passe avant. B ne couvre qu'un des quatre chemins d'ecriture, et laisse ouverts les trois par lesquels on « corrige » reellement un devis en urgence. La decision retient A EN PLUS de B, jamais a la place."
     },
     "ADR-L4-06": {
-      "option_a_dompdf": { "adequation": 4, "competence": 4, "cout_de_sortie": 4, "maturite": 4, "total": 16 },
-      "option_b_navigateur_sans_tete": { "adequation": 5, "competence": 2, "cout_de_sortie": 2, "maturite": 4, "total": 13 },
+      "option_a_dompdf": {
+        "adequation": 4,
+        "competence": 4,
+        "cout_de_sortie": 4,
+        "maturite": 4,
+        "total": 16
+      },
+      "option_b_navigateur_sans_tete": {
+        "adequation": 5,
+        "competence": 2,
+        "cout_de_sortie": 2,
+        "maturite": 4,
+        "total": 13
+      },
       "_depart": "Adequation de B superieure — la fidelite de rendu est meilleure —, mais elle repond a un besoin QUE PERSONNE N'A FORMULE : aucune exigence de rendu graphique n'existe au corpus. Competence et cout de sortie de B tres bas sur un projet NON CONTENEURISE (fait mesure) : Chromium a installer et maintenir sur chaque poste, le coureur d'integration et le serveur."
     },
     "ADR-L4-07": {
-      "option_a_retrait_de_pdf_path": { "adequation": 5, "competence": 5, "cout_de_sortie": 5, "maturite": 5, "total": 20 },
-      "option_b_conservation": { "adequation": 1, "competence": 5, "cout_de_sortie": 3, "maturite": 5, "total": 14 },
+      "option_a_retrait_de_pdf_path": {
+        "adequation": 5,
+        "competence": 5,
+        "cout_de_sortie": 5,
+        "maturite": 5,
+        "total": 20
+      },
+      "option_b_conservation": {
+        "adequation": 1,
+        "competence": 5,
+        "cout_de_sortie": 3,
+        "maturite": 5,
+        "total": 14
+      },
       "_depart": "Adequation de B a 1 : elle publie un chemin de stockage interne, ce qu'ET-09 interdit nommement. Le cout de rupture de A est MESURE NUL — API-L2 documente le champ comme toujours null."
     },
     "ADR-L4-08": {
-      "option_a_policies_du_module": { "adequation": 5, "competence": 5, "cout_de_sortie": 4, "maturite": 5, "total": 19 },
-      "option_b_devis_policy_etendue": { "adequation": 2, "competence": 5, "cout_de_sortie": 3, "maturite": 4, "total": 14 },
+      "option_a_policies_du_module": {
+        "adequation": 5,
+        "competence": 5,
+        "cout_de_sortie": 4,
+        "maturite": 5,
+        "total": 19
+      },
+      "option_b_devis_policy_etendue": {
+        "adequation": 2,
+        "competence": 5,
+        "cout_de_sortie": 3,
+        "maturite": 4,
+        "total": 14
+      },
       "_depart": "Adequation : B ferait porter a core la connaissance d'un circuit qui n'existe que si suivi est installe, et ne saurait pas couvrir suivi.article, qui n'a aucun devis derriere lui."
     }
   },
-
   "contraintes_perf": {
     "_source": "Budgets DERIVES des exigences techniques du CDC. JE DISTINGUE CE QUI EST MESURE DE CE QUI EST SUPPOSE. LES SEULS CHIFFRES MESURES DE CE CONTRAT sont ceux du 17/09/2026, reproductibles : (1) arithmetique RG-34 — 177 divergences entier/flottant sur 84 000 combinaisons, et un debordement vers `double` a 1.0E+19 ; (2) numerotation RG-32 — 50 processus concurrents, 150 tentatives dont 30 annulees, 120 numeros contigus, aucun trou, aucun doublon, une seule ligne de compteur creee ; contre-epreuve d'une SEQUENCE PostgreSQL : trous 5, 10, 15 sur 20 allocations ; (3) trigger RG-33 — INSERT, UPDATE et DELETE refuses sur un devis 'emis', autorises sur un 'brouillon' ; (4) inventaire de l'environnement — PHP 8.5.9, Laravel 13.31.0, PostgreSQL 16.6, Pint 1.32.1, bcmath et pcov presents, gd et intl ABSENTES, Node 24.18.1, application NON conteneurisee, DevisResource ligne 66 exposant pdf_path. TOUT LE RESTE DE CE BLOC EST DERIVE OU SUPPOSE, et dit lequel.",
     "budget_reponse_api_ms": 500,
@@ -839,7 +1165,6 @@
     "disponibilite_cible": "99,5 % en heures ouvrees (ET-04). POINT D'ATTENTION PROPRE A L4, a porter a l'ingenieur-devops : le disque prive storage/app/private devient porteur de DOCUMENTS CONTRACTUELS. Les sauvegardes d'ET-07 doivent l'inclure — perdre ce repertoire, c'est perdre les PDF signes et les bons pour accord, que rien ne permet de reconstituer a l'identique puisque ADR-L4-06 interdit de regenerer un PDF.",
     "point_de_contention_unique": "core.compteur_devis est LE POINT DE SERIALISATION DU MODULE : une seule ligne par filiale et par annee, verrouillee a chaque validation. C'est voulu — c'est ce qui interdit le trou — et c'est le seul endroit du CRM ou deux utilisateurs s'attendent reellement. Toute lenteur ajoutee dans cette transaction est multipliee par le nombre de validations simultanees de la filiale."
   },
-
   "dette_assumee": [
     {
       "objet": "Quatre lectures de RG-34 sont fermees par l'architecte (ADR-L4-01), pas par la MOA",
@@ -902,7 +1227,6 @@
       "revoir_si": "Correction de BUG-L1-12."
     }
   ],
-
   "ambiguites_moa_a_trancher": [
     {
       "id": "AMB-L4-01",
@@ -995,7 +1319,6 @@
       "destinataire": "chef-de-projet -> MOA"
     }
   ],
-
   "_verification": {
     "date": "2026-09-17",
     "valider_contrat": "node ~/.claude/equipe/outils/valider-contrat.mjs ARCHI .claude/orchestration/contrats/ARCHI-L4.json -> CONFORME",
@@ -1017,5 +1340,26 @@
       "UN POINT D'INFRASTRUCTURE A OUVRIR A L'ingenieur-devops : activer ext-gd, et inclure storage/app/private dans les sauvegardes d'ET-07.",
       "UN DEFAUT A CORRIGER AVANT LE TEST DE CONCURRENCE : BUG-L3-01 (base de test non isolee)."
     ]
-  }
+  },
+  "x-mesures-a-posteriori": [
+    {
+      "id": "MES-L4-06-a",
+      "date": "2026-09-23",
+      "adr": "ADR-L4-06",
+      "sujet": "Nombre de paquets Composer ajoutes",
+      "annonce": "QUATRE, explicitement qualifie « lu et non mesure », A VERIFIER par dev-backend a l'installation.",
+      "mesure": "SIX. barryvdh/laravel-dompdf, dompdf/dompdf, dompdf/php-font-lib, dompdf/php-svg-lib, masterminds/html5, et sabberworm/php-css-parser — ce dernier n'etait nomme nulle part dans l'ADR.",
+      "consequence": "Aucune consequence fonctionnelle. Mais la phrase « quatre paquets de plus dans composer audit, pour toujours » sous-estime d'un tiers la surface de dependance reellement acquise. Le tech-lead avait demande la verification : elle est faite, et elle le contredit. C'est le dispositif qui fonctionne, pas un defaut.",
+      "verifie_par": "dev-backend, mission L4d-2, a l'installation reelle."
+    },
+    {
+      "id": "MES-L4-06-b",
+      "date": "2026-09-23",
+      "adr": "ET-12 / contraintes_perf",
+      "sujet": "Budget de generation du PDF",
+      "annonce": "5 000 ms pour 50 lignes, budget NON MESURE par l'architecture — le moteur n'etait pas installe.",
+      "mesure": "652,5 / 774,3 / 591,8 / 712,9 ms sur quatre executions independantes. Marge d'un facteur 7 environ.",
+      "consequence": "Le budget est tenu tres largement. Il reste neanmoins la SEULE derogation du projet aux 500 ms, et cette marge confortable ne doit pas servir d'argument pour y adosser une autre route."
+    }
+  ]
 }
