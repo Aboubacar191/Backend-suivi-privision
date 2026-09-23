@@ -70,6 +70,14 @@ class SuiviServiceProvider extends ServiceProvider
     {
         $this->loadMigrationsFrom(database_path('migrations/suivi'));
 
+        // L4d-2 (ADR-L4-06 regle 7) — gabarit du PDF de devis, seule vue du
+        // module a ce jour. Namespace 'suivi::' resolu vers
+        // app/Modules/Suivi/resources/views (PSR-4 du module, meme
+        // organisation que Models/Services/Policies), utilise par
+        // Modules\Suivi\Services\GenerationPdfDevis
+        // ('suivi::pdf.devis').
+        $this->loadViewsFrom(app_path('Modules/Suivi/resources/views'), 'suivi');
+
         $this->enregistrerPolicies();
 
         // ADR-L3-04 — observer SYNCHRONE sur un modele de core, enregistre

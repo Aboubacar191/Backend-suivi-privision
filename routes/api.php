@@ -34,6 +34,7 @@ use Modules\Suivi\Http\Controllers\ChargePortefeuilleController;
 use Modules\Suivi\Http\Controllers\CouvertureController;
 use Modules\Suivi\Http\Controllers\DemandeAttributionController;
 use Modules\Suivi\Http\Controllers\LigneDevisController;
+use Modules\Suivi\Http\Controllers\PdfDevisController;
 use Modules\Suivi\Http\Controllers\SpectrePisteController;
 use Modules\Suivi\Http\Controllers\SpectreTiersController;
 use Modules\Suivi\Http\Controllers\ValidationDevisController;
@@ -294,6 +295,14 @@ Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module:suivi', 'contexte
     Route::get('/validations-devis', [ValidationDevisController::class, 'index']);
     Route::post('/devis/{id}/soumettre', [ValidationDevisController::class, 'soumettre'])->whereNumber('id');
     Route::post('/devis/{id}/validation', [ValidationDevisController::class, 'decider'])->whereNumber('id');
+
+    // Lot L4d-2 (mission BACKEND-L4d-2) — generation du PDF du devis.
+    // API-L4 fait foi (tag Document, ET-09, ET-12, RG-32, ADR-L4-02,
+    // ADR-L4-06, ADR-L4-07). SOUS module:suivi : generer un PDF est une
+    // capacite du CRM, a la difference de la LIVRAISON du fichier deja
+    // genere (GET /api/v1/devis/{id}/pdf, nommee 'devis.pdf'), qui vit dans
+    // core et hors de ce groupe (voir plus haut, x-livraison-pdf).
+    Route::post('/devis/{id}/pdf', [PdfDevisController::class, 'generer'])->whereNumber('id');
 });
 
 /*
