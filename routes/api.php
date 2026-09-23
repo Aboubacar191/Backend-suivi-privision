@@ -20,13 +20,16 @@ use Modules\Core\Http\Controllers\TypeActiviteController;
 use Modules\Core\Http\Controllers\UtilisateurController;
 use Modules\Pilotage\Http\Controllers\BaremeController;
 use Modules\Pilotage\Http\Controllers\BaremeEntreeController;
+use Modules\Pilotage\Http\Controllers\CascadeController;
 use Modules\Pilotage\Http\Controllers\EntreePipelineController;
 use Modules\Pilotage\Http\Controllers\EvaluationController;
 use Modules\Pilotage\Http\Controllers\GrilleScoringController;
+use Modules\Pilotage\Http\Controllers\HypothesesController;
 use Modules\Pilotage\Http\Controllers\LigneOffreController;
 use Modules\Pilotage\Http\Controllers\PipelineController;
 use Modules\Pilotage\Http\Controllers\PisteEnAttenteEntreeController;
 use Modules\Pilotage\Http\Controllers\ProbabiliteController;
+use Modules\Pilotage\Http\Controllers\SuiviPeriodeController;
 use Modules\Suivi\Http\Controllers\ActionSuiviController;
 use Modules\Suivi\Http\Controllers\AffectationCompteController;
 use Modules\Suivi\Http\Controllers\ArticleController;
@@ -346,4 +349,33 @@ Route::prefix('v1/pilotage')->middleware(['auth:sanctum', 'module:pilotage', 'co
     Route::get('/pistes/{id}/probabilite', [ProbabiliteController::class, 'show'])->whereNumber('id');
 
     Route::get('/pipeline', [PipelineController::class, 'index']);
+});
+
+/*
+|--------------------------------------------------------------------------
+| Lot L6 : module pilotage — hypotheses, cascade, suivi de periode
+| (mission BACKEND-L6c)
+|--------------------------------------------------------------------------
+|
+| .claude/orchestration/contrats/API-L6.json fait foi. MEME GROUPE DE
+| MIDDLEWARE que L5 (module:pilotage EN PREMIER, avant contexte.filiale et
+| toute Policy). AUCUNE ROUTE DELETE (RG-P20). AUCUNE ROUTE DE MODIFICATION
+| ni DE REVISION n'est publiee (ECART-L6-01, ECART-L6-02, absentes a dessein
+| de docs/api.md).
+|
+| PIEGE DE ROUTAGE EVITE : /pilotage/cascade (GET) et /pilotage/cascade/simuler
+| (POST) partagent un prefixe mais pas de {id} — aucune ambiguite de
+| resolution, les deux verbes HTTP et les deux segments distincts suffisent.
+*/
+Route::prefix('v1/pilotage')->middleware(['auth:sanctum', 'module:pilotage', 'contexte.filiale'])->group(function (): void {
+    Route::get('/hypotheses', [HypothesesController::class, 'index']);
+    Route::post('/hypotheses', [HypothesesController::class, 'store']);
+    Route::post('/hypotheses/{id}/soumettre', [HypothesesController::class, 'soumettre'])->whereNumber('id');
+    Route::post('/hypotheses/{id}/valider', [HypothesesController::class, 'valider'])->whereNumber('id');
+    Route::get('/hypotheses/{id}/observe', [HypothesesController::class, 'observer'])->whereNumber('id');
+
+    Route::get('/cascade', [CascadeController::class, 'show']);
+    Route::post('/cascade/simuler', [CascadeController::class, 'simuler']);
+
+    Route::get('/suivi-periode', [SuiviPeriodeController::class, 'show']);
 });
