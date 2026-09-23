@@ -580,7 +580,7 @@
         "Couche HTTP L4 : FormRequests, Controllers, Resources, routes",
         "Generation PDF (dompdf)"
       ],
-      "bloquant_courant": null,
+      "bloquant_courant": "L4d-1 : fermer la fuite de chemin avant toute generation.",
       "decoupage_couche_http": {
         "_motif": "API-L4 publie 11 operations et 29 schemas. Une mission unique depasserait la limite de session : quatre interruptions d'agent ont deja ete resorbees dans ce projet par le decoupage, jamais par la relance a l'identique. Le decoupage suit les FRONTIERES METIER, pas un quota de fichiers, pour qu'aucune mission n'ait besoin du travail en cours d'une autre. Les quatre sont SEQUENTIELLES et non paralleles, pour deux raisons mesurees : elles editent toutes routes/api.php, et deux suites de tests lancees en parallele sur ce poste entrent en contention CPU sans qu'aucune n'aboutisse.",
         "L4a": {
@@ -624,7 +624,7 @@
           "_pourquoi_LIVRE_et_non_VALIDE": "Un noeud ne passe VALIDE que si le contrat est conforme ET les criteres satisfaits. Ici le contrat se contredit : la conformite n'est pas etablissable tant que le tech-lead n'a pas tranche."
         },
         "L4c": {
-          "statut": "PRET",
+          "statut": "VALIDE",
           "depend_de": [
             "L4b_http"
           ],
@@ -639,10 +639,13 @@
             "NumerotationDevis (prouve sous 50 processus concurrents)",
             "ValidationDevisPolicy"
           ],
-          "a_inclure_en_prime": "BUG-L4-09 : passer pint sur app/Modules/Suivi/Services/CircuitValidationDevis.php, seul fichier de tout app/ en echec de style. Commite par moi sans porte."
+          "a_inclure_en_prime": "BUG-L4-09 : passer pint sur app/Modules/Suivi/Services/CircuitValidationDevis.php, seul fichier de tout app/ en echec de style. Commite par moi sans porte.",
+          "iteration": 1,
+          "controle_de_livraison": "Verifie par moi : les 3 methodes autorisent conformement au contrat ; AUCUNE signature d'URL n'est calculee sur la page de file (pdf_url rendu null sans que pdf_path soit jamais LU) ; tests/TestCase.php non modifie, le garde CTRL-L4-B est intact ; RG-31, RG-32 et les cinq invariants ont des tests NOMMES.",
+          "aucun_ecart_contrat_base": "Premiere tranche sans ecart. Les deux precedentes en avaient revele trois, tous au detriment du contrat."
         },
         "L4d": {
-          "statut": "EN_ATTENTE",
+          "statut": "EN_COURS",
           "depend_de": [
             "L4c"
           ],
@@ -663,7 +666,35 @@
             "pdf_path ne sort ni d'un corps, ni d'un en-tete, ni d'un corps d'ERREUR (ET-09). Seuil : occurrences_de_pdf_path_dans_une_sortie = 0.",
             "ext-gd est ABSENTE du poste (mesure le 17/09) : logo incorpore si disponible, OMIS sinon, omission journalisee. Declaree en 'suggest', jamais en 'require'.",
             "Budget ET-12 : 5 000 ms pour 50 lignes, MESURE et non estime. SEULE derogation du projet au budget de 500 ms."
-          ]
+          ],
+          "decoupage": {
+            "_motif": "L4d cumule l'installation d'une dependance, deux services, un endpoint, une route de livraison signee et la correction de deux Resources. Trop pour une mission : quatre interruptions de session ont deja ete resorbees dans ce projet par le decoupage. Le decoupage fait passer la FERMETURE DE LA FUITE avant la generation — priorite 1, securite. Il est possible parce que la route de livraison et les URL signees se testent SANS generateur, en posant pdf_path directement en fixture : c'est exactement ce qu'a fait L2 pour bon_accord.",
+            "L4d_1": {
+              "statut": "LIVRE",
+              "titre": "Fermeture de la fuite de chemin (ARB-L4-01)",
+              "contenu": [
+                "Route de livraison signee nommee 'devis.pdf'",
+                "app/Modules/Core/Http/Resources/DevisResource.php : RETRAIT de pdf_path (ligne 66), publication de pdf_url et pdf_url_expire_at",
+                "app/Modules/Suivi/Http/Resources/DevisResumeResource.php : pdf_url est CODE EN DUR a null (lignes 63-64). Correct tant qu'aucun PDF n'existe, MAIS ce null restera muet apres la generation si personne n'y revient. A rendre derive."
+              ],
+              "sans_dependance_nouvelle": "Aucune. dompdf n'est pas requis pour cette tranche.",
+              "iteration": 1,
+              "_pourquoi_LIVRE_et_non_VALIDE": "Verdict factuel : CONFORME sur le retrait de pdf_path — le seuil ET-09 est atteint et verifie en execution, canal d'erreur compris. NON CONFORME sur les quatre controles de livraison : trois sur quatre. Je ne marque pas VALIDE un noeud dont un critere du contrat n'est pas satisfait, meme quand l'ecart est ancien et herite de L2.",
+              "escalade": "BUG-L4-14 — securite. Ma regle est sans exception : un conflit touchant la securite ou les donnees personnelles remonte a l'humain, je ne l'arbitre jamais seul."
+            },
+            "L4d_2": {
+              "statut": "EN_ATTENTE",
+              "depend_de": [
+                "L4d_1"
+              ],
+              "titre": "Generation du PDF",
+              "contenu": [
+                "barryvdh/laravel-dompdf (ADR-L4-06), SEULE dependance ajoutee a la pile de CLAUDE.md depuis L0",
+                "GenerationPdfDevis, StockagePdfDevis",
+                "POST /suivi/devis/{id}/pdf"
+              ]
+            }
+          }
         },
         "L4b_correctif": {
           "statut": "VALIDE",
@@ -762,13 +793,14 @@
   "chemin_critique_lots": "L4 (HTTP + PDF) -> L6 -> L7 -> L8 ; L5 parallelisable, suivi et pilotage ne se parlent pas",
   "tests_reference": {
     "date": "2026-09-23",
-    "total": 707,
-    "verts": 707,
-    "assertions": 2171,
+    "total": 736,
+    "verts": 736,
+    "assertions": 2279,
     "portes": "Pint app/ tests/ passed · PHPStan --memory-limit=256M passed, 0 erreur",
     "avertissement": "Toute mesure passe par tests/base-de-test-isolee.sh. Jamais deux suites en parallele sur ce poste."
   },
   "questions_MOA_ouvertes": [
+    "BUG-L4-14 — SECURITE, DECISION HUMAINE REQUISE. Les routes de livraison signees (devis.pdf, et devis.bon-accord depuis L2) n'appliquent que 3 des 4 controles exiges par le contrat : le controle de filiale est absent, car la route n'est pas authentifiee et le Global Scope ne filtre donc pas. La confidentialite repose entierement sur le secret de l'URL pendant 900 s. Arbitrage : accepter le modele pre-signe et corriger le contrat qui promet quatre controles, OU authentifier la livraison au prix de l'ouverture en onglet sans jeton. JE NE TRANCHE PAS.",
     "AMB-L4-12 — TVA appliquee APRES remise globale : sous reserve d'expert-comptable. A FERMER AVANT MISE EN PRODUCTION.",
     "AMB-L4-10 / BUG-L4-11 — PEUT-ON VERSIONNER UN DEVIS ACCEPTE, REFUSE OU EXPIRE ? Core\\Services\\TransitionStatutDevis dit NON, Suivi\\Services\\VersionDevis dit OUI et ecrit statut='remplace' sans consulter le gardien. Un devis deja ACCEPTE par un client peut donc etre marque « remplace ». Aucun test n'exerce la divergence : les deux fichiers ne montent que des sources 'valide'. Cout de cloture : une ligne, dans un sens ou dans l'autre. A FERMER AVANT MISE EN PRODUCTION.",
     "AMB-L4-11 / BUG-L4-12 — date_validite n'est pas copiee par la creation de version. Omission d'enumeration, pas un choix. Exclue de la mission de deplacement en cours a dessein.",
