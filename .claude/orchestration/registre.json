@@ -417,6 +417,17 @@
       "lecon": "Un test de garde-fou doit exercer une violation DELIBEREE ET PERENNE, produite par le test lui-meme. L'adosser a un defaut de production qu'on a justement vocation a faire disparaitre programme sa propre mort. A verifier desormais sur tout test d'architecture : « ce test survit-il a la correction de ce qu'il constate ? »",
       "cout": "Une mission QA supplementaire. Aucun code de production en cause.",
       "dette_induite": "BUG-L4-13 — le gel de VersionDevisTest a pousse un graphe d'objets construit a la main dans le constructeur de VersionDevis."
+    },
+    {
+      "id": "PROP-L6-01",
+      "date": "2026-09-23",
+      "auteur": "chef-de-projet",
+      "nature": "Erreur d'orchestration, la mienne. Deuxieme fois que la meme ambiguite me piege, en sens INVERSE.",
+      "constat": "L'agent L6a a notifie « failed - session limit ». J'ai verifie le disque — bon reflexe — et constate qu'il avait deja beaucoup ecrit. J'en ai conclu qu'il etait MORT et que le travail etait FIGE. IL NE L'ETAIT PAS : il a repris et termine, rendant 828 tests / 828 verts.",
+      "ce_que_j_ai_fait_de_mal": "(1) J'ai lance une SUITE COMPLETE pendant qu'un agent travaillait encore — exactement ce que j'interdis dans chaque brief sous le nom de « jamais deux suites en parallele ». (2) J'ai mesure un arbre EN COURS D'ECRITURE et presente le resultat comme un etat : 822 tests, 818 verts, 4 erreurs. Les trois erreurs de DataProvider venaient d'un fichier a moitie ecrit ; le depassement de delai de NumerotationDevis venait tres probablement de la contention que J'AI creee. (3) J'ai dispatche une mission de diagnostic QA sur ces quatre fantomes.",
+      "la_lecon_exacte": "Une notification d'echec ne prouve NI que l'agent est mort, NI que le disque est stabilise. Elle ne prouve rien du tout. En 2026-09 j'avais retenu « une notification d'echec ne prouve pas qu'un agent est mort » et j'ai quand meme conclu l'inverse ici, parce que le disque SEMBLAIT coherent. REGLE : avant toute mesure, etablir que PLUS AUCUN agent n'est en vol. Un inventaire de disque dit ce qui EXISTE, jamais si l'ecriture est TERMINEE.",
+      "cout": "Une mission QA dispatchee pour rien, et une suite complete de 14 minutes invalide. Aucun code abime.",
+      "ce_qui_a_limite_les_degats": "Je n'ai RIEN corrige sur la foi de ma mesure : ni commit, ni modification de code. J'ai seulement diagnostique et dispatche. Le reflexe « ne pas commiter ce que je n'ai pas vu vert » a tenu, et c'est lui qui evite qu'une mesure fausse devienne un correctif faux."
     }
   ],
   "conflits_arbitres": [

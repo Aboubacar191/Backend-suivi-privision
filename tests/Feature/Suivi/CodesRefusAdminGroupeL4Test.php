@@ -19,6 +19,7 @@ use Modules\Core\Models\Utilisateur;
 use Modules\Suivi\Models\Article;
 use Modules\Suivi\Models\LigneDevis;
 use Modules\Suivi\Models\ValidationDevis;
+use Symfony\Component\HttpFoundation\Response;
 use Tests\Support\CreeLesRoles;
 use Tests\TestCase;
 
@@ -245,6 +246,8 @@ class CodesRefusAdminGroupeL4Test extends TestCase
      * Le CODE ne les distingue pas, le MESSAGE si. Cette assertion
      * etablit que le 403 mesure vient bien de la POLICY, c'est-a-dire du
      * TROISIEME filtre — donc que les deux premiers ont ete franchis.
+     *
+     * @param  TestResponse<Response>  $reponse
      */
     private function assertRefusDePolicy(TestResponse $reponse): void
     {
@@ -258,6 +261,8 @@ class CodesRefusAdminGroupeL4Test extends TestCase
      * IDENTIQUE que le 404 vienne du middleware 'module:suivi' ou d'un
      * findOrFail — c'est voulu (pas d'oracle de licence). C'est le GARDE 2
      * qui ecarte la premiere cause, pas cette assertion.
+     *
+     * @param  TestResponse<Response>  $reponse
      */
     private function assertRessourceIntrouvable(TestResponse $reponse): void
     {

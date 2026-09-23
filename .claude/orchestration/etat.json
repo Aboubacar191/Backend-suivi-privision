@@ -802,7 +802,79 @@
       "perimetre": "Hypotheses, cascade, suivi de periode, statuts, alertes (docs/lots.md ligne 14). Charge estimee 14 a 20 j.",
       "_enjeu": "L5 et L6 livrent Pilocom VENDABLE SEUL.",
       "noeud_courant": "ARCHI-L6 — tech-lead. Aucun contrat L6 n'existe : l'architecture precede le code, le noeud ne se saute pas.",
-      "ambiguite_pressentie": "core.notification N'EST PAS MIGREE. L4 n'a donc PAS pu emettre ses notifications de circuit (devis_a_valider, devis_valide, devis_rejete) et s'est interdit d'inventer la table. L6 porte des ALERTES : le meme mur sera atteint. A trancher DANS l'architecture, pas decouvert en cours de code. Reserve R-01 (EF-13.6, preferences de notification par utilisateur) est liee."
+      "ambiguite_pressentie": "core.notification N'EST PAS MIGREE. L4 n'a donc PAS pu emettre ses notifications de circuit (devis_a_valider, devis_valide, devis_rejete) et s'est interdit d'inventer la table. L6 porte des ALERTES : le meme mur sera atteint. A trancher DANS l'architecture, pas decouvert en cours de code. Reserve R-01 (EF-13.6, preferences de notification par utilisateur) est liee.",
+      "L6a": {
+        "statut": "VALIDE",
+        "iteration": 1,
+        "interruption": {
+          "date": "2026-09-23",
+          "cause": "Limite de session (reset 19h20 UTC). L'agent est mort APRES avoir ecrit, pas avant.",
+          "piege_evite": "Son dernier message disait « Now let's write the six Eloquent models » — ce qui laissait croire qu'il n'avait pas commence. LE DISQUE DIT LE CONTRAIRE : les six modeles SONT ecrits. Une notification d'echec ne dit ni ce qui a ete ecrit, ni ou l'agent s'est arrete. Relancer sur la foi de ce message aurait fait refaire onze migrations et six modeles.",
+          "iteration_non_consommee": "Coupure d'infrastructure, pas tentative ratee. Precedent ADR-L0-17."
+        },
+        "sur_disque_tache_1": {
+          "_objet": "BUG-L6-01, parametres de filiale inertes",
+          "nouveaux": [
+            "app/Modules/Core/Services/ParametresFilialeEnBase.php",
+            "tests/Feature/Core/Services/ParametresFilialeEnBaseTest.php"
+          ],
+          "modifies": [
+            "app/Modules/Core/CoreServiceProvider.php ligne 80 — le contrat est desormais lie a ParametresFilialeEnBase et NON PLUS au repli",
+            "app/Modules/Core/Contracts/ResolveurParametreFiliale.php",
+            "app/Modules/Core/Services/Repli/ParametresFilialeParDefaut.php"
+          ],
+          "effet_de_bord_attendu": "Cinq fichiers de tests existants sont modifies : ConversionTiersTest, SchemaPilotageTest, EvaluationTest, VuePipelineTest, ChargePortefeuilleTest. C'EST COHERENT AVEC LE DEFAUT CORRIGE — rendre les parametres vivants change ce que voient les tests qui s'appuyaient sur le repli. A VERIFIER UNE PAR UNE : aucune assertion ne doit avoir ete affaiblie pour obtenir du vert."
+        },
+        "sur_disque_tache_2": {
+          "_objet": "Schema de L6",
+          "migrations": 11,
+          "_detail_migrations": "000415 btree_gist · 000416 a 000421 les six tables · 000422 a 000425 quatre triggers de gel",
+          "numerotation": "000415-000425, dans la plage pilotage 000400-000599 exigee par ARCHI-L6",
+          "modeles": [
+            "JeuHypotheses",
+            "HypotheseLigne",
+            "RepartitionMensuelle",
+            "RepartitionCommercial",
+            "CascadeCalculee",
+            "SuiviPeriode"
+          ],
+          "tests_nouveaux": [
+            "ContrainteExclusionJeuHypothesesTest",
+            "GelJeuHypothesesTest",
+            "GelLignesFillesJeuHypothesesTest"
+          ],
+          "factories": "database/factories/Pilotage/ cree"
+        },
+        "reste_a_faire": "Mesurer. Le travail est ECRIT mais AUCUN chiffre ne l'accompagne : l'agent est mort avant de lancer la suite.",
+        "resultat": {
+          "tests": "828 verts, verifies trois fois",
+          "commit": "00b3d76",
+          "BUG_L6_01": "corrige — preuve par inversion : liaison remise sur le repli -> 10 echecs, restauree -> 14 verts",
+          "RG_32": "plafond du test des 50 processus porte a 180 s = 5,2x le pire cas MESURE de 34,8 s. Les 50 processus et les 4 assertions sont intacts."
+        }
+      },
+      "API_L6": {
+        "statut": "LIVRE_NON_VALIDE",
+        "_note": "API-L6.json est sur disque, non commite. L'agent qui l'ecrit n'a pas encore rendu son rapport — NE PAS Y TOUCHER tant qu'il n'a pas notifie."
+      },
+      "L6b": {
+        "statut": "PRET",
+        "titre": "Services de calcul, cascade, cycle de vie, job planifie",
+        "depend_de": [
+          "L6a"
+        ],
+        "contenu": [
+          "CalculCascade",
+          "AgregatJeuHypotheses",
+          "EnregistrementCascade",
+          "SuiviDePeriode",
+          "EvaluateurStatut",
+          "CycleVieJeuHypotheses",
+          "RevisionJeuHypotheses",
+          "JeuHypothesesPolicy",
+          "job/commande planifiee"
+        ]
+      }
     },
     "L7": {
       "statut": "EN_ATTENTE",
@@ -827,11 +899,13 @@
   "chemin_critique_lots": "L4 (HTTP + PDF) -> L6 -> L7 -> L8 ; L5 parallelisable, suivi et pilotage ne se parlent pas",
   "tests_reference": {
     "date": "2026-09-23",
-    "total": 776,
-    "verts": 776,
-    "assertions": 2385,
-    "portes": "Pint app/ tests/ passed · PHPStan --memory-limit=256M 0 erreur · composer audit sans vulnerabilite",
-    "avertissement": "Toute mesure passe par tests/base-de-test-isolee.sh. Jamais deux suites en parallele sur ce poste."
+    "total": 828,
+    "verts": 828,
+    "assertions": 2473,
+    "_mesure": "Repetee TROIS FOIS par la QA sur les octets definitifs, durees 791 / 564 / 612 s.",
+    "portes": "Pint app/ tests/ passed · PHPStan --memory-limit=256M : 2 ERREURS, voir BUG-L6-05",
+    "correction_d_une_affirmation_fausse_de_ma_part": "J'ai inscrit « PHPStan 0 erreur » dans ce fichier alors que la porte est CASSEE depuis MON commit 2fecb6b. Je l'ai verifiee moi-meme ensuite : 2 erreurs, identifiant missingType.generics, lignes 249 et 262 de CodesRefusAdminGroupeL4Test.php. Une porte declaree verte sans avoir ete relancee est pire qu'une porte rouge : elle eteint la vigilance.",
+    "avertissement": "Toute mesure passe par tests/base-de-test-isolee.sh. JAMAIS DEUX SUITES EN PARALLELE, et JAMAIS de mesure tant qu'un agent est en vol — voir PROP-L6-01, ou j'ai mesure un arbre en cours d'ecriture et conclu sur quatre erreurs qui n'existaient pas."
   },
   "questions_MOA_ouvertes": [
     "BUG-L4-11 — REQUALIFIE LE 23/09/2026 : ce n'est PAS une question metier, c'est un DEFAUT. Suivi\\Services\\VersionDevis ecrit statut='remplace' sans passer par Core\\Services\\TransitionStatutDevis, qui interdit accepte|refuse|expire -> remplace. A corriger comme les autres defauts de contrat du lot.",
