@@ -580,7 +580,7 @@
         "Couche HTTP L4 : FormRequests, Controllers, Resources, routes",
         "Generation PDF (dompdf)"
       ],
-      "bloquant_courant": "ARCHI-L4-ARBITRAGE — tech-lead, iteration 1/3 : trancher BUG-L4-07.",
+      "bloquant_courant": "L4b-CORRECTIF sous-mission 2 : deplacer l'unique ecriture vers Core\\Services\\ServiceDevis::creerVersion().",
       "decoupage_couche_http": {
         "_motif": "API-L4 publie 11 operations et 29 schemas. Une mission unique depasserait la limite de session : quatre interruptions d'agent ont deja ete resorbees dans ce projet par le decoupage, jamais par la relance a l'identique. Le decoupage suit les FRONTIERES METIER, pas un quota de fichiers, pour qu'aucune mission n'ait besoin du travail en cours d'une autre. Les quatre sont SEQUENTIELLES et non paralleles, pour deux raisons mesurees : elles editent toutes routes/api.php, et deux suites de tests lancees en parallele sur ce poste entrent en contention CPU sans qu'aucune n'aboutisse.",
         "L4a": {
@@ -664,6 +664,47 @@
             "ext-gd est ABSENTE du poste (mesure le 17/09) : logo incorpore si disponible, OMIS sinon, omission journalisee. Declaree en 'suggest', jamais en 'require'.",
             "Budget ET-12 : 5 000 ms pour 50 lignes, MESURE et non estime. SEULE derogation du projet au budget de 500 ms."
           ]
+        },
+        "L4b_correctif": {
+          "statut": "EN_COURS",
+          "iteration": 1,
+          "titre": "Execution de ARCHI-L4-ADDENDUM : deplacer l'unique ecriture sur core.devis",
+          "interruption_1": {
+            "date": "2026-09-23",
+            "cause": "Limite de session atteinte (reset 9h UTC). L'agent est mort sur sa premiere commande.",
+            "etat_du_disque_verifie": "AUCUN fichier ecrit. git status vide ; CTRL-L4-A rend toujours 2 lignes ; CTRL-L4-B absent de tests/TestCase.php ; tests/Feature/Architecture/ et ServiceDevisCreerVersionTest.php inexistants.",
+            "iteration_non_consommee_et_pourquoi": "Le plafond de 3 iterations compte les tentatives de RESOUDRE le probleme, pas les coupures d'infrastructure. Une interruption de session n'apprend rien sur la difficulte technique : la faire compter reviendrait a geler un noeud sain apres trois pannes de reseau. Precedent ADR-L0-17.",
+            "remede": "Reduction du perimetre — remede qui a resorbe quatre interruptions dans ce projet, la relance a l'identique n'en ayant jamais resorbe aucune."
+          },
+          "sous_missions": {
+            "1_controle_rouge": {
+              "statut": "LIVRE",
+              "contenu": "Ecrire CTRL-L4-B et le VOIR ECHOUER sur VersionDevis.php:39-57. Plus le pint de CircuitValidationDevis (BUG-L4-09).",
+              "_pourquoi_seul": "L'addendum impose que le controle soit ecrit AVANT la correction et vu rouge. Cette contrainte fait une frontiere de mission naturelle : la sous-mission 2 ne peut pas commencer avant que 1 ait rendu son rouge, donc les separer ne coute aucun parallelisme.",
+              "iteration": 1,
+              "preuve_le_controle_mord": {
+                "_pourquoi_cette_preuve_est_conservee_ici": "Le rouge est TRANSITOIRE : la sous-mission 2 le rendra vert, et la trace disparaitra du depot. Or c'est LUI la preuve que le garde n'est pas vide. Sans cet enregistrement, il ne resterait qu'un controle vert, impossible a distinguer d'un controle decoratif — exactement le defaut de BUG-L1-15.",
+                "message_observe": "CTRL-L4-B (ARCHI-L4-ADDENDUM seuils_qualite.ecritures_de_suivi_sur_core_devis_hors_liste_fermee) : Modules\\Suivi\\Services\\VersionDevis ecrit sur core.devis des colonnes hors de la liste fermee d'ARCHI-L4 : filiale_id, piste_id, version, parent_id, contact_destinataire_id, duree_engagement_mois, devise, mode_remise, externe, created_by (appel depuis app/Modules/Suivi/Services/VersionDevis.php:39).",
+                "colonnes_fautives": 10,
+                "ligne_designee": "VersionDevis.php:39 — la ligne exacte de l'INSERT",
+                "tests_rouges": 4,
+                "tests_rouges_nommes": [
+                  "VersionDevisTest::test_creer_nait_en_brouillon_sans_numero_et_copie_les_totaux",
+                  "VersionDevisTest::test_creer_copie_les_lignes_par_valeurs_pas_par_reference",
+                  "VersionDevisTest::test_creer_passe_la_source_au_statut_remplace",
+                  "VersionDevisHttpTest::test_post_version_cas_nominal_cree_un_nouveau_devis_brouillon"
+                ],
+                "absence_de_faux_positif": "Verifiee de deux facons. (1) Un test dedie exerce LigneDevis::remplacer() — recalcul legitime RG-34 n'ecrivant que les 5 totaux et updated_by : vert, le garde ne declenche pas. (2) 701 tests par ailleurs verts exercent CircuitValidationDevis (statut, numero) et NumerotationDevis sans declencher le garde. Un garde qui hurle sur tout serait desactive dans la semaine.",
+                "suite": "705 tests, 701 verts, 4 rouges — 705 = 703 de reference + 2 tests d'architecture nouveaux. Aucun autre test touche."
+              },
+              "non_commite_et_pourquoi": "Les fichiers restent sur disque, NON COMMITES. Un commit portant ces 4 rouges ferait tomber un futur git bisect sur un etat rouge qui n'a jamais reellement existe dans l'histoire du projet. Controle et correction seront commites ENSEMBLE, en vert, une fois la sous-mission 2 rendue."
+            },
+            "2_deplacement": {
+              "statut": "PRET",
+              "depend_de": "1_controle_rouge",
+              "contenu": "Deplacer l'unique Devis::query()->create() vers Core\\Services\\ServiceDevis::creerVersion(). CTRL-L4-A doit rendre EXACTEMENT 1 ligne. VersionDevisHttpTest et VersionDevisTest verts SANS modification."
+            }
+          }
         }
       }
     },
