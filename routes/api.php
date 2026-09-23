@@ -29,6 +29,7 @@ use Modules\Pilotage\Http\Controllers\PisteEnAttenteEntreeController;
 use Modules\Pilotage\Http\Controllers\ProbabiliteController;
 use Modules\Suivi\Http\Controllers\ActionSuiviController;
 use Modules\Suivi\Http\Controllers\AffectationCompteController;
+use Modules\Suivi\Http\Controllers\ArticleController;
 use Modules\Suivi\Http\Controllers\ChargePortefeuilleController;
 use Modules\Suivi\Http\Controllers\CouvertureController;
 use Modules\Suivi\Http\Controllers\DemandeAttributionController;
@@ -207,6 +208,16 @@ Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module:suivi', 'contexte
     Route::post('/actions', [ActionSuiviController::class, 'store']);
     Route::patch('/actions/{id}', [ActionSuiviController::class, 'update']);
     Route::post('/actions/{id}/realiser', [ActionSuiviController::class, 'realiser']);
+
+    // Lot L4a (mission BACKEND-L4a) — catalogue d'articles.
+    // .claude/orchestration/contrats/API-L4.json fait foi. AUCUNE route
+    // DELETE (RG-22, RG-30) : un article sort par { actif: false } via
+    // PATCH. import est reserve a responsable_commercial/dg_filiale, meme
+    // Policy que la creation unitaire (ArticlePolicy::create).
+    Route::get('/articles', [ArticleController::class, 'index']);
+    Route::post('/articles', [ArticleController::class, 'store']);
+    Route::post('/articles/import', [ArticleController::class, 'import']);
+    Route::patch('/articles/{id}', [ArticleController::class, 'update'])->whereNumber('id');
 });
 
 /*
