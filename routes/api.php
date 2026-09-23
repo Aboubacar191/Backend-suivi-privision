@@ -77,6 +77,22 @@ Route::prefix('v1')->group(function (): void {
         ->name('devis.bon-accord')
         ->middleware('signed');
 
+    // --- L4d-1 (fermeture de fuite, ET-09/ADR-L4-07) — API-L4.json,
+    // extension x-livraison-pdf ; API-L2.json ARB-L4-01 EXECUTE. Point de
+    // livraison de l'URL signee rendue par Devis.pdf_url /
+    // DevisResume.pdf_url. VIT DANS core et HORS DU GROUPE 'module:suivi' A
+    // DESSEIN : la generation du PDF est une capacite du CRM (suivi), mais
+    // la LIVRAISON est une capacite de core — l'inscrire sous module:suivi
+    // la rendrait inaccessible en installation Pilocom seule. Meme forme
+    // exacte que 'devis.bon-accord' juste au-dessus : HORS DU GROUPE
+    // auth:sanctum + contexte.filiale, seul le middleware 'signed'
+    // (Illuminate\Routing\Middleware\ValidateSignature) protege cette
+    // route ; la Policy a deja ete verifiee, sous Global Scope, au moment
+    // ou l'URL a ete GENEREE (DevisResource / DevisResumeResource).
+    Route::get('/devis/{id}/pdf', [DevisController::class, 'pdf'])
+        ->name('devis.pdf')
+        ->middleware('signed');
+
     Route::middleware(['auth:sanctum', 'contexte.filiale'])->group(function (): void {
         Route::post('/auth/deconnexion', [AuthController::class, 'deconnexion']);
 

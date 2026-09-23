@@ -19,14 +19,24 @@ use Modules\Core\Models\Devis;
  * pas fuiter par ce DTO, meme apres une migration future qui ajouterait un
  * champ dessus par erreur : la liste blanche ci-dessous ne le nomme pas.
  *
- * L'URL est RECALCULEE a CHAQUE serialisation (jamais stockee), signee pour
- * 900 secondes (15 minutes, valeur fixee par le contrat), et pointe vers la
- * route nommee 'devis.bon-accord' (routes/api.php), SEUL point de livraison
- * (middleware 'signed', hors de x-livraison-bon-accord.paths a dessein).
- * GENEREE ICI SEULEMENT PARCE QUE CETTE RESOURCE N'EST INSTANCIEE, DANS
- * DevisController, QU'APRES $this->authorize(...) : la Policy est donc deja
- * verifiee au moment de la generation, sous Global Scope — l'URL ne cree
- * aucun acces qui n'existait pas.
+ * ARB-L4-01 EXECUTE (fermeture de fuite, ET-09/ADR-L4-07, seuil
+ * occurrences_de_pdf_path_dans_une_sortie = 0) — MEME REGLE, MEME PATRON,
+ * APPLIQUEE A pdf_url / pdf_url_expire_at : core.devis.pdf_path N'EST LU
+ * NULLE PART dans ce tableau, uniquement teste (!== null) pour decider s'il
+ * faut generer l'URL. Point de livraison : route nommee 'devis.pdf'
+ * (routes/api.php), decrite en x-livraison-pdf (API-L4.json, rappelee au
+ * meme caractere pres par API-L2.json), hors du groupe 'module:suivi' a
+ * dessein — la generation du PDF est une capacite de suivi, sa livraison
+ * une capacite de core.
+ *
+ * Les URL sont RECALCULEES a CHAQUE serialisation (jamais stockees), signees
+ * pour 900 secondes (15 minutes, valeur fixee par le contrat), et pointent
+ * vers leurs routes nommees respectives ('devis.bon-accord', 'devis.pdf'),
+ * SEULS points de livraison (middleware 'signed', hors des `paths` de leurs
+ * contrats a dessein). GENEREES ICI SEULEMENT PARCE QUE CETTE RESOURCE N'EST
+ * INSTANCIEE, DANS DevisController, QU'APRES $this->authorize(...) : la
+ * Policy est donc deja verifiee au moment de la generation, sous Global
+ * Scope — l'URL ne cree aucun acces qui n'existait pas.
  *
  * @mixin Devis
  */
@@ -39,7 +49,11 @@ class DevisResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
-        $expireAt = $this->bon_accord_path !== null
+        $bonAccordExpireAt = $this->bon_accord_path !== null
+            ? now()->addSeconds(self::DUREE_VALIDITE_SECONDES)
+            : null;
+
+        $pdfExpireAt = $this->pdf_path !== null
             ? now()->addSeconds(self::DUREE_VALIDITE_SECONDES)
             : null;
 
@@ -63,11 +77,14 @@ class DevisResource extends JsonResource
             'statut' => $this->statut,
             'mode_remise' => $this->mode_remise,
             'externe' => $this->externe,
-            'pdf_path' => $this->pdf_path,
-            'bon_accord_url' => $this->bon_accord_path !== null
-                ? URL::temporarySignedRoute('devis.bon-accord', $expireAt, ['id' => $this->id])
+            'pdf_url' => $this->pdf_path !== null
+                ? URL::temporarySignedRoute('devis.pdf', $pdfExpireAt, ['id' => $this->id])
                 : null,
-            'bon_accord_url_expire_at' => $expireAt?->toJSON(),
+            'pdf_url_expire_at' => $pdfExpireAt?->toJSON(),
+            'bon_accord_url' => $this->bon_accord_path !== null
+                ? URL::temporarySignedRoute('devis.bon-accord', $bonAccordExpireAt, ['id' => $this->id])
+                : null,
+            'bon_accord_url_expire_at' => $bonAccordExpireAt?->toJSON(),
             'contact_destinataire' => $this->whenLoaded(
                 'contactDestinataire',
                 fn () => $this->contactDestinataire === null ? null : new ContactResumeResource($this->contactDestinataire),

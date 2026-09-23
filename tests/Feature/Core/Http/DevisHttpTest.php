@@ -195,7 +195,13 @@ class DevisHttpTest extends TestCase
         $this->assertArrayNotHasKey('lignes', $corps);
         $this->assertArrayNotHasKey('probabilite', $corps);
         $this->assertArrayNotHasKey('evaluation', $corps);
-        $this->assertNull($corps['pdf_path']);
+
+        // ARB-L4-01 EXECUTE (L4d-1, ET-09/ADR-L4-07) : pdf_path ne sort plus
+        // de l'API. pdf_url et pdf_url_expire_at le remplacent et valent
+        // null tant qu'aucun PDF n'existe.
+        $this->assertArrayNotHasKey('pdf_path', $corps);
+        $this->assertNull($corps['pdf_url']);
+        $this->assertNull($corps['pdf_url_expire_at']);
     }
 
     public function test_aucune_route_delete_sur_devis(): void

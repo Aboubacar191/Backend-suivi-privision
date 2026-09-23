@@ -4,6 +4,7 @@ namespace Modules\Core\Http\Controllers;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Modules\Core\Http\Requests\EcritureDevisRequest;
 use Modules\Core\Http\Requests\EmissionDevisRequest;
 use Modules\Core\Http\Requests\ReponseDevisRequest;
@@ -160,5 +161,53 @@ class DevisController extends ControllerAbstrait
         );
 
         return response()->download($this->stockage->chemin($devis->bon_accord_path), $nomTelecharge);
+    }
+
+    /**
+     * L4d-1 (fermeture de fuite, ET-09/ADR-L4-07) — API-L4.json, extension
+     * x-livraison-pdf (rappelee au meme caractere pres par API-L2.json,
+     * ARB-L4-01 EXECUTE) — GET /api/v1/devis/{id}/pdf. Point de livraison de
+     * l'URL signee rendue par Devis.pdf_url / DevisResume.pdf_url.
+     *
+     * MEME PATRON EXACT QUE bonAccord() CI-DESSUS, ligne pour ligne :
+     *
+     * ACCES : middleware 'signed' SEUL, POSE SUR LA ROUTE (routes/api.php),
+     * SANS auth:sanctum ni contexte.filiale — c'est la raison d'etre de
+     * l'URL signee, permettre au navigateur d'y acceder sans en-tete
+     * Authorization. Illuminate\Routing\Middleware\ValidateSignature rend
+     * deja 403 pour une signature invalide ou expiree AVANT d'atteindre
+     * cette methode : DEUX des quatre controles imposes par le contrat
+     * (signature valide, non expiree) sont donc deja actes en arrivant ici.
+     *
+     * LES DEUX AUTRES — devis portant effectivement un pdf_path, ET devis
+     * appartenant aux filiales autorisees (Global Scope) — SONT LES QUATRE,
+     * PAS TROIS, imposes par x-livraison-pdf.controles. Le troisieme est
+     * verifie ci-dessous (abort_if). Le quatrieme est deja acte AVANT cette
+     * methode, AU MOMENT DE LA GENERATION de l'URL, sous Global Scope
+     * (DevisResource / DevisResumeResource, appelees uniquement apres
+     * $this->authorize(...) dans les controleurs qui les instancient) :
+     * cette methode ne revalide RIEN de plus, l'URL porte pour 15 minutes un
+     * droit deja verifie. Aucun Global Scope de filiale n'est applicable ICI
+     * de toute facon : Auth::user() vaut null sur cette route non
+     * authentifiee (FiltragePerimetreFiliale se desactive alors, RGL0-05) —
+     * revalider ici serait donc un no-op, pas un renfort.
+     *
+     * NE REND JAMAIS pdf_path : ni en-tete, ni corps d'erreur. Le nom du
+     * fichier telecharge est RECONSTRUIT COTE SERVEUR a partir du numero du
+     * devis (x-livraison-pdf.reponses), jamais a partir d'une donnee
+     * d'entree.
+     */
+    public function pdf(Request $request, int $id): BinaryFileResponse
+    {
+        $devis = Devis::query()->find($id);
+
+        abort_if($devis === null || $devis->pdf_path === null, 404);
+
+        abort_unless(Storage::disk('local')->exists($devis->pdf_path), 404);
+
+        $numero = $devis->numero ?? sprintf('devis-%d', $devis->getKey());
+        $nomTelecharge = sprintf('%s.pdf', str_replace('/', '-', $numero));
+
+        return response()->download(Storage::disk('local')->path($devis->pdf_path), $nomTelecharge);
     }
 }
