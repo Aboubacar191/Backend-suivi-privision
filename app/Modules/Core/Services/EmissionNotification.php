@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use Modules\Core\Contracts\EmetteurNotification;
+use Modules\Core\Jobs\EnvoyerNotificationEmail;
 use Modules\Core\Models\Notification;
 use Throwable;
 
@@ -36,11 +37,10 @@ use Throwable;
  * maintenant, lu_at = NULL) -- l'index partiel ix_notification_a_envoyer ne
  * doit jamais voir passer une ligne qui ne sera jamais envoyee. Le canal
  * 'email' nait EN ATTENTE (statut_envoi='en_attente', envoye_at = NULL) ;
- * son passage a 'envoyee' ou 'echouee' est HORS PERIMETRE de cette mission
- * (L7a pose la fondation, elle ne branche pas l'envoi -- Core\Jobs\
- * EnvoyerNotificationEmail et Core\Mail\NotificationMail sont une tranche
- * suivante, avec les 14 appelants qui produiront des DemandeNotification
- * reelles).
+ * ce meme insert() DISPATCHE Core\Jobs\EnvoyerNotificationEmail (queue
+ * 'default') pour CHAQUE ligne de canal 'email' qu'il vient de creer (L7b) :
+ * son passage a 'envoyee' ou 'echouee' est la responsabilite EXCLUSIVE de ce
+ * job, jamais de ce service.
  */
 final class EmissionNotification implements EmetteurNotification
 {
@@ -128,5 +128,28 @@ final class EmissionNotification implements EmetteurNotification
         }
 
         Notification::query()->insert($lignes);
+
+        // L7b -- dispatche UN JOB PAR LIGNE de canal 'email' qui vient
+        // d'etre creee. SELECT-BACK volontaire plutot qu'un id retourne par
+        // l'insertion groupee (Eloquent ne le permet pas en une seule
+        // requete) : filtre sur (type, canal, created_at=$maintenant,
+        // destinataire_id IN $destinataires), une combinaison propre A CET
+        // APPEL. DB::table() -- jamais Notification::query() -- pour ne
+        // JAMAIS dependre du Global Scope de filiale de l'utilisateur
+        // courant sur cette lecture technique (aucun withoutGlobalScope
+        // ajoute : seuils_qualite.occurrences_de_withoutGlobalScope_
+        // hors_commentaires reste a UN, ComptesDetenus).
+        if (in_array('email', $canaux, true)) {
+            $idsEmail = DB::table('core.notification')
+                ->where('type', $demande->type)
+                ->where('canal', 'email')
+                ->where('created_at', $maintenant)
+                ->whereIn('destinataire_id', $destinataires)
+                ->pluck('id');
+
+            foreach ($idsEmail as $id) {
+                EnvoyerNotificationEmail::dispatch((int) $id);
+            }
+        }
     }
 }

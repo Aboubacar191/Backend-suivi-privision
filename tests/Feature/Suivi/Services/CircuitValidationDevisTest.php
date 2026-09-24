@@ -3,6 +3,7 @@
 namespace Tests\Feature\Suivi\Services;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Modules\Core\Contracts\EmetteurNotification;
 use Modules\Core\Exceptions\ConflitDonnees;
 use Modules\Core\Exceptions\RefusMetier;
 use Modules\Core\Models\Devis;
@@ -13,6 +14,7 @@ use Modules\Core\Models\ParametreFiliale as ParametreFilialeModele;
 use Modules\Core\Models\Piste;
 use Modules\Core\Models\Tiers;
 use Modules\Core\Models\Utilisateur;
+use Modules\Core\Services\ResolutionDestinataires;
 use Modules\Suivi\Models\ValidationDevis;
 use Modules\Suivi\Services\CircuitValidationDevis;
 use Modules\Suivi\Services\ControleRemise;
@@ -49,7 +51,12 @@ class CircuitValidationDevisTest extends TestCase
 
         $this->creerSeuils(5_000_000, 20_000_000);
 
-        $this->service = new CircuitValidationDevis(new ControleRemise(new ParametreFiliale), new NumerotationDevis);
+        $this->service = new CircuitValidationDevis(
+            new ControleRemise(new ParametreFiliale),
+            new NumerotationDevis,
+            app(EmetteurNotification::class),
+            app(ResolutionDestinataires::class),
+        );
     }
 
     public function test_soumettre_sans_declencheur_valide_immediatement_avec_numero(): void

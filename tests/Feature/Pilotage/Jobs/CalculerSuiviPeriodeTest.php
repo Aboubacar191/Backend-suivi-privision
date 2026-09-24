@@ -5,6 +5,7 @@ namespace Tests\Feature\Pilotage\Jobs;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
+use Modules\Core\Contracts\EmetteurNotification;
 use Modules\Core\Models\Devis;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Groupe;
@@ -13,6 +14,7 @@ use Modules\Core\Models\Piste;
 use Modules\Core\Models\Tiers;
 use Modules\Core\Models\Utilisateur;
 use Modules\Core\Services\ActivationModule;
+use Modules\Core\Services\ResolutionDestinataires;
 use Modules\Pilotage\Jobs\CalculerSuiviPeriode;
 use Modules\Pilotage\Models\HypotheseLigne;
 use Modules\Pilotage\Models\JeuHypotheses;
@@ -43,6 +45,23 @@ class CalculerSuiviPeriodeTest extends TestCase
         Carbon::setTestNow();
 
         parent::tearDown();
+    }
+
+    /**
+     * L7b -- CalculerSuiviPeriode::handle() porte desormais deux parametres
+     * supplementaires (EmetteurNotification, ResolutionDestinataires),
+     * injectes par le conteneur en production (dispatch reel) mais PAS lors
+     * d'un appel direct de handle() comme ci-dessous : centralise pour ne
+     * pas repeter les quatre arguments a chaque site d'appel.
+     */
+    private function executerJob(CalculerSuiviPeriode $job): void
+    {
+        $job->handle(
+            app(ActivationModule::class),
+            app(SuiviDePeriode::class),
+            app(EmetteurNotification::class),
+            app(ResolutionDestinataires::class),
+        );
     }
 
     private function activerPilotage(Filiale $filiale): void
@@ -80,7 +99,7 @@ class CalculerSuiviPeriodeTest extends TestCase
         ModuleFiliale::query()->create(['filiale_id' => $filiale->getKey(), 'module' => 'pilotage', 'actif' => false]);
         $jeu = $this->creerJeuActif($filiale);
 
-        (new CalculerSuiviPeriode($filiale->getKey(), $jeu->getKey()))->handle(app(ActivationModule::class), app(SuiviDePeriode::class));
+        $this->executerJob(new CalculerSuiviPeriode($filiale->getKey(), $jeu->getKey()));
 
         $this->assertSame(0, SuiviPeriode::query()->where('jeu_id', $jeu->getKey())->count());
     }
@@ -92,7 +111,7 @@ class CalculerSuiviPeriodeTest extends TestCase
         $this->activerPilotage($filiale);
         $jeu = JeuHypotheses::factory()->create(['filiale_id' => $filiale->getKey()]);
 
-        (new CalculerSuiviPeriode($filiale->getKey(), $jeu->getKey()))->handle(app(ActivationModule::class), app(SuiviDePeriode::class));
+        $this->executerJob(new CalculerSuiviPeriode($filiale->getKey(), $jeu->getKey()));
 
         $this->assertSame(0, SuiviPeriode::query()->where('jeu_id', $jeu->getKey())->count());
     }
@@ -112,7 +131,7 @@ class CalculerSuiviPeriodeTest extends TestCase
         $this->activerPilotage($filiale);
         $jeu = $this->creerJeuActif($filiale);
 
-        (new CalculerSuiviPeriode($filiale->getKey(), $jeu->getKey()))->handle(app(ActivationModule::class), app(SuiviDePeriode::class));
+        $this->executerJob(new CalculerSuiviPeriode($filiale->getKey(), $jeu->getKey()));
 
         $this->assertGreaterThan(0, SuiviPeriode::query()->where('jeu_id', $jeu->getKey())->count());
     }
@@ -151,7 +170,7 @@ class CalculerSuiviPeriodeTest extends TestCase
             'total_recurrent_mensuel_ht' => 0,
         ]);
 
-        (new CalculerSuiviPeriode($filialeA->getKey(), $jeuA->getKey()))->handle(app(ActivationModule::class), app(SuiviDePeriode::class));
+        $this->executerJob(new CalculerSuiviPeriode($filialeA->getKey(), $jeuA->getKey()));
 
         $ligneA = SuiviPeriode::query()->where('jeu_id', $jeuA->getKey())->where('mois', '2026-03-01')->first();
         $this->assertSame(0, $ligneA->ca_signe);

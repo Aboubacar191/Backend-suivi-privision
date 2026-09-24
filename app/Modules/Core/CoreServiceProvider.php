@@ -95,6 +95,13 @@ class CoreServiceProvider extends ServiceProvider
     {
         $this->loadMigrationsFrom(database_path('migrations/core'));
 
+        // ARCHI-L7 § notifications.envoi_email -- gabarit du canal 'email',
+        // seule vue du module a ce jour. Namespace 'core::' resolu vers
+        // app/Modules/Core/resources/views (meme patron que
+        // SuiviServiceProvider::boot() pour 'suivi::'), utilise par
+        // Modules\Core\Mail\NotificationMail ('core::mail.notification').
+        $this->loadViewsFrom(app_path('Modules/Core/resources/views'), 'core');
+
         $this->enregistrerPolicies();
         $this->configurerMotDePasse();
         $this->configurerGardeSanctum();

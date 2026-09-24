@@ -3,7 +3,9 @@
 namespace Tests\Feature\Core\Services;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
 use InvalidArgumentException;
+use Modules\Core\Jobs\EnvoyerNotificationEmail;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Groupe;
 use Modules\Core\Models\Notification;
@@ -53,6 +55,8 @@ class EmissionNotificationTest extends TestCase
 
     public function test_un_type_a_deux_canaux_produit_une_ligne_par_couple_destinataire_canal(): void
     {
+        Queue::fake();
+
         $groupe = Groupe::factory()->create();
         $filiale = Filiale::factory()->for($groupe)->create();
 
@@ -92,8 +96,21 @@ class EmissionNotificationTest extends TestCase
         $this->assertSame('application', Notification::query()->first()->canal);
     }
 
+    /**
+     * L7b -- Queue::fake() EST NECESSAIRE ICI, ET C'EST UNE PREUVE, PAS UNE
+     * PRECAUTION DE CONFORT : QUEUE_CONNECTION=sync en test
+     * (phpunit.xml) execute Core\Jobs\EnvoyerNotificationEmail DANS LE MEME
+     * APPEL que appelerInserer() ci-dessous, ce qui ferait basculer la ligne
+     * de canal 'email' a 'envoyee' avant les assertions -- exactement la
+     * preuve que le job EST desormais reellement dispatche (L7b) la ou il
+     * ne l'etait pas avant (L7a). Queue::fake() isole donc l'ETAT
+     * D'INSERTION (l'objet de CE test) du COMPORTEMENT DU JOB (couvert par
+     * tests/Feature/Core/Jobs/EnvoyerNotificationEmailTest.php).
+     */
     public function test_le_canal_application_nait_deja_envoyee_et_le_canal_email_nait_en_attente(): void
     {
+        Queue::fake();
+
         $groupe = Groupe::factory()->create();
         $filiale = Filiale::factory()->for($groupe)->create();
         $destinataire = $this->destinataire($filiale);
@@ -116,6 +133,14 @@ class EmissionNotificationTest extends TestCase
         $this->assertSame('en_attente', $email->statut_envoi);
         $this->assertNull($email->envoye_at);
         $this->assertNull($email->lu_at);
+
+        // L7b -- la ligne 'email' a bien declenche le dispatch du job qui la
+        // fera sortir de 'en_attente' (preuve de cablage, portee par
+        // EmissionNotificationTest plutot que dupliquee dans un fichier a
+        // part, puisque c'est EXACTEMENT le comportement que ce test verifie
+        // deja par ailleurs).
+        Queue::assertPushed(EnvoyerNotificationEmail::class, fn (EnvoyerNotificationEmail $job): bool => $job->notificationId === $email->getKey());
+        Queue::assertPushed(EnvoyerNotificationEmail::class, 1);
     }
 
     public function test_les_destinataires_sont_dedupliques(): void

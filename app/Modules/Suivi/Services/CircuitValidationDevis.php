@@ -4,11 +4,14 @@ namespace Modules\Suivi\Services;
 
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Modules\Core\Contracts\EmetteurNotification;
 use Modules\Core\Exceptions\ConflitDonnees;
 use Modules\Core\Exceptions\RefusMetier;
 use Modules\Core\Models\Devis;
 use Modules\Core\Models\Utilisateur;
 use Modules\Core\Policies\Concerns\RolesCumules;
+use Modules\Core\Services\DemandeNotification;
+use Modules\Core\Services\ResolutionDestinataires;
 use Modules\Suivi\Models\ValidationDevis;
 
 /**
@@ -33,12 +36,35 @@ use Modules\Suivi\Models\ValidationDevis;
  * SEPARATION DES TACHES — UN VALIDEUR NE VALIDE JAMAIS SON PROPRE DEVIS,
  * TROISIEME FILET (les deux autres : trigger PostgreSQL, ValidationDevisPolicy) :
  * ce service jette 'valideur_est_l_auteur' (RefusMetier, 403).
+ *
+ * ARCHI-L7 § ADR-L7-01, ADR-L7-02 (L7b) — TROIS DES QUATORZE TYPES DE
+ * core.notification NAISSENT ICI, celles que L4 avait dues abandonner faute
+ * de table, renoncement reconduit par ADR-L6-06 jusqu'a L7 :
+ * 'devis_a_valider' (niveau 1 a
+ * soumettre() ; niveau 2 a valider(), quand le niveau 1 vient d'etre
+ * approuve et qu'un niveau 2 reste en_attente), 'devis_valide' (valider(),
+ * quand PLUS AUCUNE ligne ne reste en_attente) et 'devis_rejete'
+ * (rejeter()). CHAQUE APPEL PASSE PAR Core\Contracts\EmetteurNotification
+ * (jamais Core\Models\Notification ni core.notification : ce module ne
+ * NOMME aucune table de core, seuils_qualite.
+ * ecritures_de_suivi_dans_une_table_core = 0) ET SE FAIT DANS LA TRANSACTION
+ * AMBIANTE : Core\Services\EmissionNotification differe lui-meme
+ * l'insertion a APRES COMMIT (DB::afterCommit) et intercepte toute
+ * Throwable — AUCUN devis ne peut donc echouer a cause d'une notification
+ * (ADR-L7-08). Destinataires des deux niveaux de validation resolus par
+ * Core\Services\ResolutionDestinataires (role, filiale de l'objet
+ * declencheur) ; destinataire de 'devis_valide'/'devis_rejete' resolu
+ * localement (self::destinataireAuteur()) — CE N'EST PAS une cinquieme
+ * resolution de ResolutionDestinataires (« QUATRE RESOLUTIONS ET PAS UNE DE
+ * PLUS », ADR-L7-02), seulement une lecture de core.devis.created_by.
  */
 class CircuitValidationDevis
 {
     public function __construct(
         private readonly ControleRemise $controleRemise,
         private readonly NumerotationDevis $numerotationDevis,
+        private readonly EmetteurNotification $emetteurNotification,
+        private readonly ResolutionDestinataires $resolutionDestinataires,
     ) {}
 
     /**
@@ -96,6 +122,22 @@ class CircuitValidationDevis
                 ]);
             }
 
+            // ADR-L7-02 -- niveau initialement decidable = 1 (niveauxRequis()
+            // ne rend jamais [2] seul, Suivi\Services\ControleRemise) :
+            // 'devis_a_valider' part vers « les responsables commerciaux de
+            // la filiale ». Le niveau 2, s'il existe, n'est notifie qu'une
+            // fois decidable (voir valider()) -- jamais en meme temps que le
+            // niveau 1, qui n'est pas encore approuve.
+            $this->emetteurNotification->emettre(new DemandeNotification(
+                type: 'devis_a_valider',
+                filialeId: $devis->filiale_id,
+                destinataires: $this->resolutionDestinataires->responsablesCommerciauxDeFiliale($devis->filiale_id),
+                titre: 'Devis a valider',
+                message: "Le devis #{$devis->getKey()} necessite votre validation (niveau 1).",
+                objetType: 'devis',
+                objetId: $devis->getKey(),
+            ));
+
             return ['statut' => 'en_validation', 'numero' => null, 'auto_validee' => false, 'motifs_declenchement' => $resultat['motifs']];
         });
     }
@@ -138,6 +180,16 @@ class CircuitValidationDevis
      * RG-31 — approuve UN niveau de validation. Si c'est le DERNIER niveau
      * requis pour ce devis, le numero est alloue DANS LA MEME TRANSACTION
      * (ADR-L4-02), en DERNIERE instruction.
+     *
+     * ARCHI-L7 § ADR-L4-02, ADR-L7-08 (L7b) — L'EMISSION DE NOTIFICATION SE
+     * FAIT VOLONTAIREMENT APRES LE RETOUR DE DB::transaction() CI-DESSOUS,
+     * JAMAIS DEDANS : Suivi\Services\NumerotationDevis::attribuer() impose
+     * que « l'allocation [du numero] est la DERNIERE instruction de la
+     * transaction, rien ne la suit (aucun PDF, aucune notification, aucun
+     * appel reseau ICI) ». emettre() reste sans risque pour l'acte metier
+     * (DB::afterCommit + catch Throwable, ADR-L7-08) mais N'A RIEN A FAIRE
+     * a l'interieur d'une transaction qui tient le verrou de
+     * core.compteur_devis.
      */
     public function valider(ValidationDevis $validation, Utilisateur $valideur, ?string $commentaire = null): ValidationDevis
     {
@@ -161,7 +213,7 @@ class CircuitValidationDevis
             }
         }
 
-        return DB::transaction(function () use ($validation, $valideur, $commentaire): ValidationDevis {
+        $resteEnAttente = DB::transaction(function () use ($validation, $valideur, $commentaire): bool {
             $this->enregistrerDecision($validation, $valideur, 'approuve', $commentaire);
 
             $resteEnAttente = ValidationDevis::query()
@@ -173,8 +225,39 @@ class CircuitValidationDevis
                 $this->numerotationDevis->attribuer($validation->devis);
             }
 
-            return $validation;
+            return $resteEnAttente;
         });
+
+        $devis = $validation->devis;
+
+        if (! $resteEnAttente) {
+            // Plus aucune ligne en_attente : le devis vient d'etre valide.
+            $this->emetteurNotification->emettre(new DemandeNotification(
+                type: 'devis_valide',
+                filialeId: $devis->filiale_id,
+                destinataires: $this->destinataireAuteur($devis),
+                titre: 'Devis valide',
+                message: "Le devis #{$devis->getKey()} a ete valide.",
+                objetType: 'devis',
+                objetId: $devis->getKey(),
+            ));
+        } else {
+            // Le niveau qui vient d'etre approuve ne peut etre que le
+            // niveau 1 (le garde ci-dessus refuse un niveau 2 tant que le 1
+            // est en attente) : le niveau qui reste en_attente est donc le
+            // niveau 2, desormais decidable — « le directeur general ».
+            $this->emetteurNotification->emettre(new DemandeNotification(
+                type: 'devis_a_valider',
+                filialeId: $devis->filiale_id,
+                destinataires: $this->resolutionDestinataires->directeurGeneralDeFiliale($devis->filiale_id),
+                titre: 'Devis a valider',
+                message: "Le devis #{$devis->getKey()} necessite votre validation (niveau 2).",
+                objetType: 'devis',
+                objetId: $devis->getKey(),
+            ));
+        }
+
+        return $validation;
     }
 
     /**
@@ -208,8 +291,50 @@ class CircuitValidationDevis
             $devis->statut = 'brouillon';
             $devis->save();
 
+            // Aucune allocation de numero dans cette methode (RG-31, un
+            // rejet n'en consomme ni n'en produit aucun) : rien n'interdit
+            // d'emettre ICI, dans la transaction ambiante — l'insertion
+            // reelle reste differee apres COMMIT par EmissionNotification
+            // (ADR-L7-08).
+            $this->emetteurNotification->emettre(new DemandeNotification(
+                type: 'devis_rejete',
+                filialeId: $devis->filiale_id,
+                destinataires: $this->destinataireAuteur($devis),
+                titre: 'Devis rejete',
+                message: $commentaire !== ''
+                    ? "Le devis #{$devis->getKey()} a ete rejete. Motif : {$commentaire}"
+                    : "Le devis #{$devis->getKey()} a ete rejete.",
+                objetType: 'devis',
+                objetId: $devis->getKey(),
+            ));
+
             return $validation;
         });
+    }
+
+    /**
+     * ARCHI-L7 § ADR-L7-02 — destinataire de 'devis_valide' et
+     * 'devis_rejete' : l'AUTEUR du devis (core.devis.created_by), EXCLU s'il
+     * est inactif, admin_groupe ou dirigeant_groupe (memes trois regles de
+     * bord que Core\Services\ResolutionDestinataires — reprises ICI plutot
+     * que d'ajouter une CINQUIEME resolution a ce service, « QUATRE
+     * RESOLUTIONS ET PAS UNE DE PLUS »).
+     *
+     * @return list<int>
+     */
+    private function destinataireAuteur(Devis $devis): array
+    {
+        $auteur = $devis->createur;
+
+        if ($auteur === null
+            || $auteur->actif !== true
+            || $auteur->hasRole('admin_groupe')
+            || $auteur->hasRole('dirigeant_groupe')
+        ) {
+            return [];
+        }
+
+        return [$auteur->getKey()];
     }
 
     /**
