@@ -102,7 +102,7 @@ final class TableauDeBord
         $equipe = $this->resoudreEquipeCible($utilisateur, $filiale, $filtres['equipe_id']);
 
         $membres = Utilisateur::query()
-            ->where('filiale_id', $filiale->getKey())
+            ->where('core.utilisateur.filiale_id', $filiale->getKey())
             ->when($equipe !== null, fn ($requete) => $requete->where('equipe_id', $equipe->getKey()))
             ->when($equipe === null && $filtres['equipe_id'] !== null, fn ($requete) => $requete->whereRaw('1 = 0'))
             ->when($filtres['commercial_id'] !== null, fn ($requete) => $requete->where('id', $filtres['commercial_id']))
@@ -179,7 +179,7 @@ final class TableauDeBord
         }
 
         $pisteIds = Piste::query()
-            ->whereIn('filiale_id', $perimetreEffectif)
+            ->whereIn('core.piste.filiale_id', $perimetreEffectif)
             ->where('archive', false)
             ->when($filtres['commercial_id'] !== null, fn ($requete) => $requete->where('porteur_id', $filtres['commercial_id']))
             ->when($filtres['equipe_id'] !== null, fn ($requete) => $requete->whereHas(
@@ -236,7 +236,7 @@ final class TableauDeBord
     private function resoudreEquipeCible(Utilisateur $utilisateur, Filiale $filiale, ?int $equipeIdFiltre): ?Equipe
     {
         if ($equipeIdFiltre !== null) {
-            return Equipe::query()->where('filiale_id', $filiale->getKey())->find($equipeIdFiltre);
+            return Equipe::query()->where('core.equipe.filiale_id', $filiale->getKey())->find($equipeIdFiltre);
         }
 
         if ($utilisateur->hasRole('responsable_commercial') && $utilisateur->equipe_id !== null) {
@@ -253,7 +253,7 @@ final class TableauDeBord
     private function pistesParStatutPourCommercial(Utilisateur $sujet, Filiale $filiale, array $filtres): array
     {
         $lignes = Piste::query()
-            ->where('filiale_id', $filiale->getKey())
+            ->where('core.piste.filiale_id', $filiale->getKey())
             ->where('archive', false)
             ->where(fn ($requete) => $this->contraintePorteurOuCoCommercial($requete, $sujet->getKey()))
             ->when($filtres['categorie_solution_id'] !== null, fn ($requete) => $requete->whereHas(
@@ -276,7 +276,7 @@ final class TableauDeBord
     private function compteursActions(Utilisateur $sujet, Filiale $filiale, Carbon $jourDeReference, Carbon $lundi, Carbon $dimanche): array
     {
         $ligne = ActionSuivi::query()
-            ->where('filiale_id', $filiale->getKey())
+            ->where('suivi.action_suivi.filiale_id', $filiale->getKey())
             ->where('responsable_id', $sujet->getKey())
             ->whereIn('statut', ActionSuivi::STATUTS_OUVERTS)
             ->selectRaw(
@@ -296,7 +296,7 @@ final class TableauDeBord
     private function activitesDeLaSemaine(Utilisateur $sujet, Filiale $filiale, Carbon $lundi, Carbon $dimanche, ?int $typeActiviteId): int
     {
         return (int) Activite::query()
-            ->where('filiale_id', $filiale->getKey())
+            ->where('core.activite.filiale_id', $filiale->getKey())
             ->where('auteur_id', $sujet->getKey())
             ->whereBetween('date_heure', [$lundi, $dimanche])
             ->when($typeActiviteId !== null, fn ($requete) => $requete->where('type_activite_id', $typeActiviteId))
@@ -309,7 +309,7 @@ final class TableauDeBord
     private function montantDevisEnCoursPourCommercial(Utilisateur $sujet, Filiale $filiale, array $filtres): int
     {
         return (int) Devis::query()
-            ->where('filiale_id', $filiale->getKey())
+            ->where('core.devis.filiale_id', $filiale->getKey())
             ->whereIn('statut', ['en_validation', 'valide', 'emis'])
             ->whereHas('piste', fn ($requete) => $requete->where(fn ($sous) => $this->contraintePorteurOuCoCommercial($sous, $sujet->getKey())))
             ->when($filtres['categorie_solution_id'] !== null, fn ($requete) => $requete->whereHas(
@@ -359,7 +359,7 @@ final class TableauDeBord
         }
 
         $lignes = Activite::query()
-            ->where('filiale_id', $filiale->getKey())
+            ->where('core.activite.filiale_id', $filiale->getKey())
             ->whereIn('auteur_id', $membreIds)
             ->when($filtres['du'] !== null, fn ($requete) => $requete->whereDate('date_heure', '>=', $filtres['du']))
             ->when($filtres['au'] !== null, fn ($requete) => $requete->whereDate('date_heure', '<=', $filtres['au']))
@@ -399,7 +399,7 @@ final class TableauDeBord
         }
 
         $ligne = Devis::query()
-            ->where('filiale_id', $filiale->getKey())
+            ->where('core.devis.filiale_id', $filiale->getKey())
             ->whereNotNull('date_emission')
             ->whereHas('piste', fn ($requete) => $requete->whereIn('porteur_id', $membreIds))
             ->when($filtres['du'] !== null, fn ($requete) => $requete->whereDate('date_emission', '>=', $filtres['du']))
@@ -431,7 +431,7 @@ final class TableauDeBord
         }
 
         $nombre = Piste::query()
-            ->where('filiale_id', $filiale->getKey())
+            ->where('core.piste.filiale_id', $filiale->getKey())
             ->where('archive', false)
             ->whereIn('porteur_id', $membreIds)
             ->whereIn('statut', ['qualification', 'en_cours', 'offre_emise', 'negociation'])
@@ -629,7 +629,7 @@ final class TableauDeBord
     private function comptesPistes(array $perimetreEffectif, ?string $du, ?string $au): Collection
     {
         return Piste::query()
-            ->whereIn('filiale_id', $perimetreEffectif)
+            ->whereIn('core.piste.filiale_id', $perimetreEffectif)
             ->where('archive', false)
             ->when($du !== null, fn ($requete) => $requete->whereDate('created_at', '>=', $du))
             ->when($au !== null, fn ($requete) => $requete->whereDate('created_at', '<=', $au))
@@ -651,7 +651,7 @@ final class TableauDeBord
     private function comptesActivites(array $perimetreEffectif, ?string $du, ?string $au, ?int $typeActiviteId): Collection
     {
         return Activite::query()
-            ->whereIn('filiale_id', $perimetreEffectif)
+            ->whereIn('core.activite.filiale_id', $perimetreEffectif)
             ->when($du !== null, fn ($requete) => $requete->whereDate('date_heure', '>=', $du))
             ->when($au !== null, fn ($requete) => $requete->whereDate('date_heure', '<=', $au))
             // EF-12.6 — N'A AUCUN EFFET sur les grandeurs qui ne derivent
@@ -671,7 +671,7 @@ final class TableauDeBord
     private function comptesDevis(array $perimetreEffectif, ?string $du, ?string $au): Collection
     {
         return Devis::query()
-            ->whereIn('filiale_id', $perimetreEffectif)
+            ->whereIn('core.devis.filiale_id', $perimetreEffectif)
             // « devis_emis » = devis sorti du brouillon (date_emission
             // renseignee), quel que soit son statut final ensuite —
             // API-L7 devis_emis/montant_devis_emis.

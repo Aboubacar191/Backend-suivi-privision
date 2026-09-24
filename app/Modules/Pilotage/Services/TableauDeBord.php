@@ -112,7 +112,7 @@ final class TableauDeBord
         $equipe = $this->resoudreEquipeCible($utilisateur, $filiale, $filtres['equipe_id']);
 
         $membres = Utilisateur::query()
-            ->where('filiale_id', $filiale->getKey())
+            ->where('core.utilisateur.filiale_id', $filiale->getKey())
             ->when($equipe !== null, fn ($requete) => $requete->where('equipe_id', $equipe->getKey()))
             ->when($equipe === null && $filtres['equipe_id'] !== null, fn ($requete) => $requete->whereRaw('1 = 0'))
             ->when($filtres['commercial_id'] !== null, fn ($requete) => $requete->where('id', $filtres['commercial_id']))
@@ -122,7 +122,7 @@ final class TableauDeBord
         $membreIds = $membres->pluck('id')->all();
 
         $pistesAuPipeline = Piste::query()
-            ->where('filiale_id', $filiale->getKey())
+            ->where('core.piste.filiale_id', $filiale->getKey())
             ->whereNotIn('statut', ['gagnee', 'perdue', 'abandonnee', 'veille'])
             ->when($membreIds !== [], fn ($requete) => $requete->whereIn('porteur_id', $membreIds), fn ($requete) => $requete->whereRaw('1 = 0'))
             ->when($filtres['categorie_solution_id'] !== null, fn ($requete) => $requete->whereHas(
@@ -506,7 +506,7 @@ final class TableauDeBord
     private function jeuxActifsCouvrant(array $perimetreEffectif, string $aujourdHui): Collection
     {
         return JeuHypotheses::query()
-            ->whereIn('filiale_id', $perimetreEffectif)
+            ->whereIn('pilotage.jeu_hypotheses.filiale_id', $perimetreEffectif)
             ->where('statut', 'actif')
             ->where('date_debut', '<=', $aujourdHui)
             ->where('date_fin', '>=', $aujourdHui)
@@ -526,7 +526,7 @@ final class TableauDeBord
         // romprait l'egalite du nombre de requetes entre 1 et 10 filiales.
         // MEME REGLE (ligne absente -> defaut), MEME CLE, MEME TABLE.
         $valeurs = ParametreFiliale::query()
-            ->whereIn('filiale_id', $perimetreEffectif)
+            ->whereIn('core.parametre_filiale.filiale_id', $perimetreEffectif)
             ->where('cle', 'duree_comptabilisation_mois')
             ->pluck('valeur', 'filiale_id');
 
@@ -557,7 +557,7 @@ final class TableauDeBord
         $moisFin = Carbon::parse($moisCourant)->endOfMonth();
 
         $lignes = Devis::query()
-            ->whereIn('filiale_id', $perimetreEffectif)
+            ->whereIn('core.devis.filiale_id', $perimetreEffectif)
             ->where('statut', 'accepte')
             ->whereBetween('date_acceptation', [$moisDebut, $moisFin])
             ->selectRaw('filiale_id, coalesce(sum(total_ht), 0) as total_ht, coalesce(sum(total_recurrent_mensuel_ht), 0) as total_recurrent')
@@ -589,7 +589,7 @@ final class TableauDeBord
     private function pipelinePistesParFiliale(array $perimetreEffectif): Collection
     {
         return Piste::query()
-            ->whereIn('filiale_id', $perimetreEffectif)
+            ->whereIn('core.piste.filiale_id', $perimetreEffectif)
             ->whereNotIn('statut', ['gagnee', 'perdue', 'abandonnee', 'veille'])
             ->whereExists(static function ($sous): void {
                 $sous->selectRaw('1')
@@ -610,7 +610,7 @@ final class TableauDeBord
     private function suiviPeriodeCourant(array $perimetreEffectif, string $moisCourant): Collection
     {
         return SuiviPeriode::query()
-            ->whereIn('filiale_id', $perimetreEffectif)
+            ->whereIn('pilotage.suivi_periode.filiale_id', $perimetreEffectif)
             ->where('mois', $moisCourant)
             ->get()
             ->keyBy('filiale_id');
@@ -668,7 +668,7 @@ final class TableauDeBord
     private function resoudreEquipeCible(Utilisateur $utilisateur, Filiale $filiale, ?int $equipeIdFiltre): ?Equipe
     {
         if ($equipeIdFiltre !== null) {
-            return Equipe::query()->where('filiale_id', $filiale->getKey())->find($equipeIdFiltre);
+            return Equipe::query()->where('core.equipe.filiale_id', $filiale->getKey())->find($equipeIdFiltre);
         }
 
         if ($utilisateur->hasRole('responsable_commercial') && $utilisateur->equipe_id !== null) {
@@ -688,7 +688,7 @@ final class TableauDeBord
     private function pistesAuPipelineIds(Filiale $filiale, ?int $porteurId, ?int $categorieSolutionId): array
     {
         return Piste::query()
-            ->where('filiale_id', $filiale->getKey())
+            ->where('core.piste.filiale_id', $filiale->getKey())
             ->whereNotIn('statut', ['gagnee', 'perdue', 'abandonnee', 'veille'])
             ->when($porteurId !== null, fn ($requete) => $requete->where('porteur_id', $porteurId))
             ->when($categorieSolutionId !== null, fn ($requete) => $requete->whereHas(
@@ -719,7 +719,7 @@ final class TableauDeBord
      */
     private function lignesPerformanceOffre(Filiale $filiale, JeuHypotheses $jeu, ?int $porteurId, ?int $categorieSolutionId): array
     {
-        $lignesOffre = LigneOffre::query()->where('filiale_id', $filiale->getKey())->orderBy('ordre')->get();
+        $lignesOffre = LigneOffre::query()->where('pilotage.ligne_offre.filiale_id', $filiale->getKey())->orderBy('ordre')->get();
 
         if ($lignesOffre->isEmpty()) {
             return [];
@@ -733,7 +733,7 @@ final class TableauDeBord
 
         $entrees = EntreePipeline::query()
             ->whereHas('piste', function ($requete) use ($filiale, $porteurId, $categorieSolutionId): void {
-                $requete->where('filiale_id', $filiale->getKey())
+                $requete->where('core.piste.filiale_id', $filiale->getKey())
                     ->whereNotIn('statut', ['gagnee', 'perdue', 'abandonnee', 'veille']);
 
                 if ($porteurId !== null) {
@@ -767,7 +767,7 @@ final class TableauDeBord
         }
 
         $caSigneParLigne = Devis::query()
-            ->where('filiale_id', $filiale->getKey())
+            ->where('core.devis.filiale_id', $filiale->getKey())
             ->where('statut', 'accepte')
             ->whereHas('piste', function ($requete) use ($porteurId, $categorieSolutionId): void {
                 if ($porteurId !== null) {
@@ -865,8 +865,8 @@ final class TableauDeBord
         $duree = $this->parametres->dureeComptabilisationMois($filiale->getKey());
 
         $lignes = Devis::query()
-            ->where('filiale_id', $filiale->getKey())
-            ->where('statut', 'accepte')
+            ->where('core.devis.filiale_id', $filiale->getKey())
+            ->where('core.devis.statut', 'accepte')
             ->whereHas('piste', fn ($requete) => $requete->whereIn('porteur_id', $porteurIds))
             ->join('core.piste', 'core.piste.id', '=', 'core.devis.piste_id')
             ->selectRaw('core.piste.porteur_id as porteur_id, coalesce(sum(core.devis.total_ht), 0) as total_ht, coalesce(sum(core.devis.total_recurrent_mensuel_ht), 0) as total_recurrent')
