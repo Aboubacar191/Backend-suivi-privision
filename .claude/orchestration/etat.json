@@ -955,5 +955,33 @@
     "identifiant_reel": "AMB-L4-02",
     "statut_reel": "TRANCHEE le 17/09/2026 et inscrite dans docs/decisions.md : TVA calculee sur la base APRES remise globale, pratique fiscale standard, la TVA portant sur le montant reellement facture. Reserve d'expert-comptable a lever avant mise en production — le cout d'une correction tardive passe d'une ligne de calcul a des documents rectificatifs.",
     "ma_faute": "Je la reportais comme « question ouverte » alors qu'elle etait decidee. Une decision presentee comme pendante appelle un arbitrage deja rendu et fait perdre du temps a celui qui le relit."
+  },
+  "trous_de_plan": {
+    "_pourquoi_cette_rubrique_existe": "Un besoin qui n'appartient au perimetre d'AUCUN lot ne sera reclame par personne : chaque lot se cloture en regardant SON perimetre, et un Must orphelin passe entre les mailles jusqu'a la recette, ou il coute le plus cher. Rubrique creee le 24/09/2026 sur demande du coordinateur.",
+    "_echeance": "A trancher AVANT LA RECETTE (L8) : soit assigner a un lot existant, soit ouvrir un lot dedie.",
+    "_qui_les_a_trouves": "Le tech-lead pendant ARCHI-L7. Il a refuse de les annexer a L7 pour faire bonne mesure — un besoin range dans le mauvais lot est aussi perdu qu'un besoin oublie.",
+    "entrees": [
+      {
+        "id": "TROU-01",
+        "exigence": "EF-14.1 — recherche globale",
+        "priorite": "MUST",
+        "constat": "N'appartient au perimetre d'aucun lot de docs/lots.md, de L0 a L8.",
+        "enjeu": "Une recherche globale traverse par nature les deux modules et toutes les tables metier. Elle touche donc le cloisonnement par filiale ET l'isolation suivi/pilotage — les deux regles non negociables du projet. La concevoir en fin de course, sous pression de recette, est le scenario le plus risque : c'est exactement la fonctionnalite ou un oubli de Global Scope fait fuiter les donnees d'une autre filiale.",
+        "cout_du_report": "Croissant. Chaque lot ajoute des tables qu'elle devra couvrir."
+      },
+      {
+        "id": "TROU-02",
+        "exigence": "EF-P1.5 et EF-P1.6",
+        "priorite": "a confirmer",
+        "constat": "Idem, aucun lot ne les porte. Nommes par docs/architecture.md ligne 75, dont la prose vient d'etre corrigee.",
+        "enjeu": "A qualifier avant d'estimer : leur rattachement naturel est pilotage, donc L5 ou L6, tous deux CLOS."
+      }
+    ],
+    "options": [
+      "(a) Assigner a un lot existant — mais L5 et L6 sont clos, et rouvrir un lot clos defait la propriete qui rend ce projet verifiable : un lot clos a ete mesure.",
+      "(b) Ouvrir un lot dedie entre L7 et L8. Cout : un lot de plus. Benefice : EF-14.1 recoit une architecture propre, avec ses seuils de cloisonnement mesures comme les autres.",
+      "(c) Decider que EF-14.1 sort du perimetre v1 — decision MOA, a ecrire explicitement dans docs/decisions.md plutot que subie par omission."
+    ],
+    "recommandation": "(b), mais c'est un arbitrage de perimetre : il appartient a la MOA, pas a moi."
   }
 }
