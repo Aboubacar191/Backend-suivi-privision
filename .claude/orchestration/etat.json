@@ -922,7 +922,14 @@
       "perimetre": "Tableaux de bord, consolidation, exports, notifications (docs/lots.md ligne 15).",
       "noeud_courant": "ARCHI-L7 — tech-lead. Aucun contrat L7 n'existe.",
       "blocage_pressenti": "core.notification N'EST TOUJOURS PAS MIGREE. L4 s'est interdit d'inventer la table ; ARCHI-L6 a reconduit la decision en renvoyant explicitement a L7. LE RENVOI S'ARRETE ICI : L7 est le lot ou les notifications sont dues, pour suivi ET pilotage. La reserve R-01 (EF-13.6, preferences de notification par utilisateur) est liee et TOUJOURS OUVERTE — sans elle, le canal serait choisi A LA PLACE de l'utilisateur.",
-      "acquis_a_reutiliser": "Le suivi de periode JOURNALISE deja ses transitions dans le canal pilotage, et ARCHI-L6 nomme cette ligne comme LE POINT D'ACCROCHE de L7."
+      "acquis_a_reutiliser": "Le suivi de periode JOURNALISE deja ses transitions dans le canal pilotage, et ARCHI-L6 nomme cette ligne comme LE POINT D'ACCROCHE de L7.",
+      "avancement": {
+        "L7a": "VALIDE — fondation des notifications",
+        "L7b": "VALIDE — 14 emissions cablees",
+        "L7c": "VALIDE — consolidation, 5 inversions, BUG-L1-12 clos",
+        "L7d": "PRET — les 11 operations HTTP restantes",
+        "L7e": "EN_ATTENTE — les 8 exports (ADR-L7-04)"
+      }
     },
     "L8": {
       "statut": "EN_ATTENTE",
@@ -934,14 +941,12 @@
   },
   "chemin_critique_lots": "L4 (HTTP + PDF) -> L6 -> L7 -> L8 ; L5 parallelisable, suivi et pilotage ne se parlent pas",
   "tests_reference": {
-    "date": "2026-09-23",
-    "total": 828,
-    "verts": 828,
-    "assertions": 2473,
-    "_mesure": "Repetee TROIS FOIS par la QA sur les octets definitifs, durees 791 / 564 / 612 s.",
-    "portes": "Pint app/ tests/ passed · PHPStan --memory-limit=256M : 2 ERREURS, voir BUG-L6-05",
-    "correction_d_une_affirmation_fausse_de_ma_part": "J'ai inscrit « PHPStan 0 erreur » dans ce fichier alors que la porte est CASSEE depuis MON commit 2fecb6b. Je l'ai verifiee moi-meme ensuite : 2 erreurs, identifiant missingType.generics, lignes 249 et 262 de CodesRefusAdminGroupeL4Test.php. Une porte declaree verte sans avoir ete relancee est pire qu'une porte rouge : elle eteint la vigilance.",
-    "avertissement": "Toute mesure passe par tests/base-de-test-isolee.sh. JAMAIS DEUX SUITES EN PARALLELE, et JAMAIS de mesure tant qu'un agent est en vol — voir PROP-L6-01, ou j'ai mesure un arbre en cours d'ecriture et conclu sur quatre erreurs qui n'existaient pas."
+    "date": "2026-09-24",
+    "total": 1027,
+    "verts": 1027,
+    "assertions": 2966,
+    "portes": "composer analyse 0 erreur · Pint passed — verifiees par moi",
+    "avertissement": "Jamais deux suites en parallele, et jamais de mesure tant qu'un agent est en vol (PROP-L6-01)."
   },
   "questions_MOA_ouvertes": [
     "BUG-L4-11 — REQUALIFIE LE 23/09/2026 : ce n'est PAS une question metier, c'est un DEFAUT. Suivi\\Services\\VersionDevis ecrit statut='remplace' sans passer par Core\\Services\\TransitionStatutDevis, qui interdit accepte|refuse|expire -> remplace. A corriger comme les autres defauts de contrat du lot.",
@@ -983,5 +988,16 @@
       "(c) Decider que EF-14.1 sort du perimetre v1 — decision MOA, a ecrire explicitement dans docs/decisions.md plutot que subie par omission."
     ],
     "recommandation": "(b), mais c'est un arbitrage de perimetre : il appartient a la MOA, pas a moi."
-  }
+  },
+  "reserves_devenues_fausses": [
+    {
+      "id": "REV-01",
+      "date": "2026-09-24",
+      "objet": "Les reserves « seuil requetes_max_resolution_perimetre non tenu » d'ARCHI-L3, L4, L5 et L6.",
+      "constat": "Ces quatre contrats reconduisaient une « reserve honnete » disant le seuil mesure a 2 et non a 1. LA MESURE DU 24/09 LES CONTREDIT : 52 couples chemin x role a 1.",
+      "ce_que_je_ne_fais_pas": "Je ne reecris PAS quatre contrats geles pour les rendre conformes a une mesure posterieure. Un contrat gele est un temoin de ce qui etait vrai quand il a ete ecrit — le corriger retroactivement detruirait la seule chose qui le rend utile : savoir ce qu'on croyait a ce moment-la.",
+      "ce_que_je_fais": "Je consigne ici que ces quatre reserves sont PERIMEES, et docs/dette-bugs.md porte la fermeture avec sa portee exacte. Un lecteur qui tombe sur l'une d'elles doit trouver la contradiction ecrite quelque part, sinon il refera le travail.",
+      "limite_assumee": "La fermeture est MESUREE sur 52 chemins et DEDUITE au-dela. Le contrefactuel n'a pas ete mesure : il aurait exige de modifier app/, interdit a l'auditeur."
+    }
+  ]
 }
