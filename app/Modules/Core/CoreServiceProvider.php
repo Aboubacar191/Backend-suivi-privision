@@ -6,6 +6,8 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 use Laravel\Sanctum\Sanctum;
+use Modules\Core\Console\Commands\PurgerNotifications;
+use Modules\Core\Contracts\EmetteurNotification;
 use Modules\Core\Contracts\FournisseurComptesDetenus;
 use Modules\Core\Contracts\FournisseurCouvertureDecisionnelle;
 use Modules\Core\Contracts\FournisseurPortefeuillePistes;
@@ -36,6 +38,7 @@ use Modules\Core\Policies\PistePolicy;
 use Modules\Core\Policies\ReferentielPolicy;
 use Modules\Core\Policies\TiersPolicy;
 use Modules\Core\Policies\UtilisateurPolicy;
+use Modules\Core\Services\EmissionNotification;
 use Modules\Core\Services\ParametresFilialeEnBase;
 use Modules\Core\Services\Repli\ComptesDetenusIndisponibles;
 use Modules\Core\Services\Repli\CouvertureIndisponible;
@@ -78,6 +81,14 @@ class CoreServiceProvider extends ServiceProvider
         // SINGLETON impose : la memoisation par filiale et par cle est
         // POUR LA DUREE DE LA REQUETE, jamais persistee entre requetes.
         $this->app->singleton(ResolveurParametreFiliale::class, ParametresFilialeEnBase::class);
+
+        // ARCHI-L7 § ADR-L7-01 -- UNIQUE ecrivain de core.notification pour
+        // tout le projet. suivi et pilotage n'injectent QUE cette interface
+        // (jamais Modules\Core\Models\Notification directement) : c'est ce
+        // qui maintient a zero, sans amenagement, les seuils
+        // ecritures_de_suivi_dans_une_table_core et
+        // ecritures_de_pilotage_dans_une_table_core.
+        $this->app->bind(EmetteurNotification::class, EmissionNotification::class);
     }
 
     public function boot(): void
@@ -87,6 +98,22 @@ class CoreServiceProvider extends ServiceProvider
         $this->enregistrerPolicies();
         $this->configurerMotDePasse();
         $this->configurerGardeSanctum();
+        $this->enregistrerCommandes();
+    }
+
+    /**
+     * ADR-L6-07 (repris pour core en L7) — app/Modules/Core/Console/Commands
+     * n'est pas le repertoire par defaut app/Console/Commands que Laravel
+     * decouvre tout seul : l'enregistrement explicite est necessaire, meme
+     * patron que Modules\Pilotage\PilotageServiceProvider::enregistrerCommandes().
+     */
+    private function enregistrerCommandes(): void
+    {
+        if ($this->app->runningInConsole()) {
+            $this->commands([
+                PurgerNotifications::class,
+            ]);
+        }
     }
 
     /**

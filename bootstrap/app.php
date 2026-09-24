@@ -30,6 +30,15 @@ return Application::configure(basePath: dirname(__DIR__))
         $schedule->command('pilotage:calculer-suivi-periode')
             ->daily()
             ->withoutOverlapping();
+
+        // ARCHI-L7 § ADR-L7-06 -- PREMIERE SUPPRESSION PHYSIQUE PLANIFIEE DU
+        // PROJET. QUOTIDIENNE, withoutOverlapping() ET onOneServer() (decision
+        // point 4) : un DELETE planifie ne doit jamais s'executer deux fois en
+        // parallele sur des noeuds differents.
+        $schedule->command('core:purger-notifications')
+            ->daily()
+            ->withoutOverlapping()
+            ->onOneServer();
     })
     ->withMiddleware(function (Middleware $middleware): void {
         // ARCHI-L1 § filtres_cumules, EC-04 — les alias sont enregistres
