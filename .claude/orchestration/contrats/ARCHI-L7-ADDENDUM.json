@@ -1,0 +1,612 @@
+{
+  "id": "ARCHI-L7-ADDENDUM",
+  "cible": "L7 — arbitrage de BUG-L7-01 / ECART-L7-01 : par quel mecanisme un dirigeant_groupe obtient une consolidation multi-filiales (EF-12.3, EF-P8.4), sans affaiblir le cloisonnement d'aucune autre route.",
+  "date": "2026-09-24",
+  "auteur": "tech-lead",
+  "iteration": 1,
+  "amende": "ARCHI-L7 (non modifie par ce fichier — la repercussion est faite par l'agent appelant) : standards.en_tete_de_contexte_sur_les_routes_de_consolidation est CONTREDIT SUR UN POINT ET CONFIRME SUR LES DEUX AUTRES, voir amendements_a_ARCHI_L7. API-L7 doit etre amende sur les codes observes des deux routes de consolidation, voir amendements_a_API_L7. ARCHI-L1 et ARCHI-L1-ADDENDUM NE SONT PAS AMENDES : aucun de leurs textes n'est contredit, et les deux middlewares qu'ils ont produits ne sont pas touches.",
+
+  "_decision_en_une_phrase": "Les deux routes de consolidation sortent du groupe 'module:<m>' pour un groupe de routes dedie portant un middleware NOUVEAU — 'module.consolide:<m>', classe Modules\\Core\\Http\\Middleware\\ModuleActifSurLePerimetre — qui rend 404 tant que le module n'est actif sur AUCUNE filiale de perimetreDeSupervision() ; les deux middlewares L1 (ModuleActif, ContexteFiliale) restent inchanges AU BIT PRES ; le perimetre de consolidation est perimetreDeSupervision() INTERSECTE avec les filiales ou le module est actif, et il est porte EXPLICITEMENT par un whereIn('filiale_id', ...) sur chaque agregat EN PLUS du Global Scope.",
+
+  "_regle_de_departage_qui_a_emporte": "SECURITE, premier rang de l'ordre de priorite du projet. Les trois options servent EF-12.3 et EF-P8.4 de facon a peu pres equivalente (A ne les sert pas du tout, B et C les servent). Ce qui les separe est le VECTEUR qu'elles ouvrent. B deplace un controle de licence hors de la chaine des trois filtres, dans la couche metier : c'est exactement la forme de BUG-L4-14 (un controle annonce, place ailleurs que la ou on le cherche, et non applique). C garde le controle de licence en filtre 1, a sa place, et borne le relachement a DEUX routes ENUMERABLES PAR COMMANDE. A score proche, securite tranche pour C.",
+
+  "_ce_que_j_ai_MESURE_pour_cet_addendum": {
+    "_avertissement": "Ce bloc separe ce que j'ai MESURE de ce que je DEDUIS. Tout ce qui n'est pas ici est une deduction de lecture de code, et est signale comme telle a l'endroit ou il est ecrit.",
+    "empreintes_des_deux_middlewares_geles_le_24_09_2026": {
+      "commande": "sha256sum app/Modules/Core/Http/Middleware/ModuleActif.php app/Modules/Core/Http/Middleware/ContexteFiliale.php",
+      "ModuleActif.php": "80b1fcf3f7c0ab74188b550e29f1dcbfe96224b36475292819c9a9120396ccd7",
+      "ContexteFiliale.php": "d33f787d888fab4bb779c31aab6c5a5c56a4e6fcd82ec3876017ca7e4e04bf9d",
+      "_lecture": "Ces deux valeurs SONT le filet de la promesse « les middlewares L1 ne sont pas touches ». Une promesse ecrite est une promesse ; une empreinte est un fait."
+    },
+    "cartographie_des_routes_le_24_09_2026": {
+      "commande": "php artisan route:list --json | node <CTRL-L7-B>",
+      "routes_totales": 122,
+      "routes_sous_ModuleActif": 51,
+      "routes_sous_ModuleActifSurLePerimetre": 0,
+      "routes_sous_ContexteFiliale": 112,
+      "routes_module_sans_contexte_filiale": 0,
+      "routes_portant_les_deux_middlewares_de_module": 0,
+      "_lecture": "Etat AVANT. Apres la mission d'execution, la seule valeur qui a le droit de passer de 0 a 2 est routes_sous_ModuleActifSurLePerimetre ; routes_module_sans_contexte_filiale et routes_portant_les_deux doivent RESTER a 0, et routes_sous_ModuleActif ne doit JAMAIS DIMINUER."
+    },
+    "precedent_de_code_existant": {
+      "fichier": "app/Modules/Suivi/Http/Controllers/ChargePortefeuilleController.php ligne 126",
+      "constat": "L3 resout DEJA un perimetre multi-filiales par $utilisateur->perimetreDeSupervision() suivi d'un orWhereIn('filiale_id', $filiales) EXPLICITE. Le patron que cet addendum impose n'est donc pas une invention : il est deja en production, deja teste, et il n'a pas produit de defaut. C'est un argument de COMPETENCE D'EQUIPE, pas un argument d'elegance."
+    },
+    "appelants_de_filialesAutorisees_dans_app": {
+      "commande": "grep -rn \"filialesAutorisees(\" app/ --include=*.php",
+      "sites_d_appel_reels_hors_commentaire": [
+        "Core/Http/Controllers/Concerns/ResoutFilialeContexte.php:21",
+        "Core/Models/Filiale.php:90",
+        "Core/Models/Scopes/FiltragePerimetreFiliale.php:53",
+        "Core/Models/Utilisateur.php:313 (dans restreindreFilialesAutoriseesA)",
+        "Core/Policies/Concerns/VerifiePerimetre.php:37",
+        "Core/Services/ServiceProfil.php:31",
+        "Core/Services/ServiceUtilisateur.php:129"
+      ],
+      "_lecture": "AUCUN de ces sept sites n'est touche par cet addendum. Le seuil appels_a_filialesAutorisees_dans_les_services_de_consolidation = 0 porte sur du code A ECRIRE, il ne remet rien en cause de l'existant."
+    },
+    "ce_que_je_n_ai_PAS_mesure": [
+      "Le nombre reel de requetes SQL des deux routes de consolidation : elles n'existent pas encore. Le seuil requetes_max_tableau_de_bord = 20 d'ARCHI-L7 reste SUPPOSE, et il le dit lui-meme.",
+      "L'effet de la de-duplication prescrite dans Utilisateur::filialesAutorisees() sur BUG-L1-12 : je le DEDUIS de la lecture des lignes 174-198 et 220-234, je ne l'ai pas execute. dev-backend doit le MESURER avant et apres."
+    ]
+  },
+
+  "_exigences_non_fonctionnelles_lues": [
+    "EF-12.3 (tableau de bord groupe du CRM) et EF-P8.4 (prevision consolidee) — DEUX MUST. Ce sont elles, et elles seules, qui justifient de toucher a quoi que ce soit ici. Sans ces deux MUST, la bonne decision serait de ne rien changer.",
+    "CLAUDE.md regle 2 — cloisonnement par filiale, Global Scope systematique, ne jamais ecrire une requete qui le contourne. Contrainte DOMINANTE : elle prime sur les deux MUST ci-dessus, et c'est pourquoi le mecanisme retenu ajoute un filtre explicite au Global Scope au lieu de s'en passer.",
+    "RGL1-02, CA-18, ET-P06 — module inactif : 404, JAMAIS 403. Deux produits vendus separement ; un 403 ferait de la reponse un ORACLE DE LICENCE (OWASP A01).",
+    "ADR-L1-11 — invariant de non-contamination : une branche de role ne lit que des ensembles derives de CE role. MESURE en L1 : un compte cumulant admin_groupe et dirigeant_groupe sur [A] voyait total=7 au lieu de 2. C'est le defaut le plus cher du projet ; il se rejoue ici mot pour mot si la consolidation lit filialesAutorisees().",
+    "ET-P03 / ET-03 — 10 filiales au plus, 500 pistes actives par filiale, 5 000 ms pour une consolidation. ARCHI-L7 requetes_max_tableau_de_bord = 20, requetes_max_resolution_perimetre = 1.",
+    "ADR-L7-05, ET-P05, CLAUDE.md regle 1 — suivi et pilotage ne se parlent jamais, meme pour consolider. DEUX routes, DEUX middlewares, DEUX services : ce mecanisme est donc livre EN DEUX EXEMPLAIRES DE CABLAGE et UN SEUL exemplaire de regle (dans core).",
+    "docs/securite-droits.md lignes 3-4 — ordre des trois filtres : module actif -> perimetre -> role. Aucun optionnel, aucun inversable."
+  ],
+
+  "_ce_que_cette_decision_engage": "Elle engage QUATRE choses et pas une de plus. (1) L'existence d'une CINQUIEME classe de middleware dans core, a maintenir et a auditer. (2) Le fait que deux routes, et exactement deux, echappent au middleware de module mono-filiale — au profit d'un middleware de module MULTI-filiale, jamais au profit d'aucun middleware. (3) Le renversement d'une phrase d'ARCHI-L7 : X-Filiale-Id RETRECIT la consolidation. Le client qui veut EF-12.3 n'envoie PAS l'en-tete. (4) La disparition du 403 de cause (1) sur ces deux routes : tout appelant qui n'est pas dirigeant_groupe y observera 404 et non 403. C'est une REDUCTION de ce qui fuite, et c'est un ecart avec API-L7 tel qu'il est publie aujourd'hui, qui doit etre repercute.",
+
+  "_portee": "UN SEUL SUJET : comment le perimetre de consolidation est atteint et borne sur GET /api/v1/suivi/tableaux-de-bord/groupe et GET /api/v1/pilotage/previsions/groupe. Rien d'autre.",
+
+  "_ce_qui_n_est_pas_traite_ici": [
+    "ECART-L7-02 (les huit exports sans chemin publie) — autre sujet, autre arbitrage.",
+    "ECART-L7-03 (Core\\Services\\LectureNotification) et ECART-L7-04 (Core\\Services\\DeviseDeConsolidation) — les deux choix d'API-L7 sont CONFIRMES sans reserve (voir confirmations_d_ecarts), mais ils ne sont pas le sujet de cet addendum.",
+    "ECART-L7-05 (docs/api.md sans section L7) — documentaire, chef de projet.",
+    "BUG-L6-03 (seuil d'ARCHI-L5 qui crie au loup sur un contrat gele) — non corrigible ici.",
+    "La FORME des reponses des deux routes : API-L7 la publie et elle n'est pas en cause. Cet addendum n'y touche pas."
+  ],
+
+  "stack": {
+    "_prolonge": "ARCHI-L7 stack, INCHANGE. AUCUNE dependance ajoutee, aucune retiree.",
+    "_test_d_admission": "Aucune brique nouvelle n'entre : le mecanisme retenu n'utilise que Laravel 13.17 (middleware de route parametre, deja utilise cinq fois dans ce projet), Eloquent et le cache Redis deja en place. Si j'avais du ajouter un paquet pour resoudre BUG-L7-01, ce serait le signe que je me trompe de mecanisme."
+  },
+
+  "standards": {
+    "_prolonge": "ARCHI-L7 standards, INCHANGE SAUF en_tete_de_contexte_sur_les_routes_de_consolidation, renverse sur un point par ce fichier. Style d'API, format de contrat, identifiants, dates, casse, montants, pagination, enveloppe d'erreur, regle du code d'erreur, isolation des modules et forme des Policies : TOUS REPRIS TELS QUELS, aucun n'est touche.",
+
+    "en_tete_de_contexte_sur_les_routes_de_consolidation": "REMPLACE INTEGRALEMENT le texte homonyme d'ARCHI-L7, qui contenait trois affirmations dont deux seulement pouvaient etre vraies ensemble.\n\nCE QUI EST CONFIRME, MOT POUR MOT : (1) les deux middlewares existants sont INCHANGES — et desormais leur empreinte SHA-256 le prouve ; (2) AUCUNE EXCEPTION N'EST TAILLEE DANS UN MIDDLEWARE D'AUTORISATION — on ne pose pas un `if` dans ContexteFiliale ni dans ModuleActif, on pose un middleware DIFFERENT sur un groupe de routes DIFFERENT ; (3) X-Filiale-Id continue d'etre VERIFIE contre le perimetre, donc un en-tete forge rend 403 et est journalise sur ces deux routes comme ailleurs ; (4) l'en-tete ne peut JAMAIS elargir un acces.\n\nCE QUI EST RETIRE, ET C'ETAIT FAUX : « X-Filiale-Id NE RESTREINT PAS la consolidation, qui porte toujours sur l'ensemble du perimetre ». Il la RESTREINT, par ContexteFiliale regle 5, exactement comme partout ailleurs.\n\nCE QUI LE REMPLACE, OPPOSABLE AU CLIENT : SUR LES DEUX ROUTES DE CONSOLIDATION, LE CLIENT QUI VEUT LE GROUPE N'ENVOIE PAS X-Filiale-Id. En-tete absent -> consolidation sur tout le perimetre de supervision (c'est EF-12.3 et EF-P8.4). En-tete present et dans le perimetre -> consolidation sur cette seule filiale, ce qui est legitime et equivaut a ?filiale_id. En-tete forge -> 403. LA RESTRICTION FINE SE FAIT PAR ?filiale_id, QUI EST INTERSECTE AVEC LE PERIMETRE ET NE RENDRA JAMAIS 403 ; l'en-tete reste reserve au changement de CONTEXTE DE TRAVAIL, ce qu'il a toujours ete.",
+
+    "perimetre_de_consolidation": "DEFINITION UNIQUE ET OPPOSABLE, valable pour les DEUX routes et pour LES DEUX MODULES.\n\nperimetre_effectif(utilisateur, module) = perimetreDeSupervision() INTERSECTE filialesActives(perimetreDeSupervision(), module) INTERSECTE (?filiale_id s'il est fourni).\n\nTROIS INTERDITS, ET AUCUN N'EST NEGOCIABLE.\n(1) filialesAutorisees() N'EST JAMAIS LUE PAR UNE ROUTE DE CONSOLIDATION. Elle vaut TOUTES LES FILIALES DU GROUPE pour un compte portant admin_groupe, et ces deux routes sont reservees a dirigeant_groupe. La lire ici rejouerait, sur l'ecran d'un directeur general, le defaut MESURE par ADR-L1-11 (total=7 au lieu de 2). C'est l'invariant de NON-CONTAMINATION : la branche de role 'dirigeant_groupe' ne lit que des ensembles derives de CE role.\n(2) perimetreCommercial() N'EST PAS LUE NON PLUS, et ce n'est pas un raffinement. Pour un compte cumulant dg_filiale et dirigeant_groupe, elle verse EN PLUS la filiale propre du compte, qui peut se trouver HORS du perimetre de supervision. La consolidation groupe deborderait alors d'une filiale, silencieusement, et seulement pour les comptes cumules — le pire mode de defaillance qui soit : rare, invisible, et faux.\n(3) LE MIDDLEWARE NE TRANSMET PAS SON PERIMETRE AU SERVICE. Il s'execute AVANT contexte.filiale ; une liste qu'il aurait figee echapperait au retrecissement de la regle 5 et elargirait donc l'acces. Le service RELIT perimetreDeSupervision() apres la chaine de middlewares, et herite ainsi automatiquement de tout retrecissement. Une liste passee par attribut de requete est un REJET DE REVUE.",
+
+    "ou_vit_la_regle_d_activation_d_un_module": "EN UN SEUL EXEMPLAIRE, dans Modules\\Core\\Services\\ActivationModule, et nulle part ailleurs. Les deux middlewares de module en sont deux CABLAGES, jamais deux exemplaires de la regle : ModuleActif la cable pour UNE filiale, ModuleActifSurLePerimetre pour N filiales. AUCUN des deux n'ecrit une requete sur core.module_filiale ; aucun controleur, aucun service de consolidation n'en ecrit non plus. C'est le critere qu'ARB-L7-10 a pose pour DeviseDeConsolidation, applique ici a l'identique : une regle calculable a partir de core seul vit dans un service de core et est consommee par les deux modules. Ce projet a paye QUATRE fois la regle en deux exemplaires (ADR-L1-12, BUG-L4-07, BUG-L4-11, BUG-L6-02) ; il n'en paiera pas une cinquieme sur un controle de licence.",
+
+    "cle_de_cache_et_invalidation": "CLE INCHANGEE, VOIE D'INVALIDATION UNIQUE. filialesActives() REUTILISE les cles « module:{filialeId}:{module} » d'estActif(), et rien d'autre. INTERDIT EXPLICITE : une cle agregee du type « module:perimetre:{hash}:{module} ». RAISON, MECANIQUE : definir() invalide par Cache::forget(\"module:{$filialeId}:{$module}\") dans la transaction d'ecriture ; une seconde famille de cles ne serait invalidee par personne, et une desactivation de module resterait visible jusqu'a cinq minutes sur la seule route ou cela compte — celle d'un directeur general. CA-18 et ET-P06 exigent l'effet immediat. Le piege est nomme ici plutot que decouvert en recette.",
+
+    "routes_imposees_par_cet_addendum": {
+      "_forme": "IMPOSEES, PAS PROPOSEES. dev-backend ne choisit ni le groupe, ni l'ordre des middlewares, ni le nom de l'alias.",
+      "groupe_suivi": "Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module.consolide:suivi', 'contexte.filiale'])->group(...) — CONTIENT EXACTEMENT UNE ROUTE : GET /tableaux-de-bord/groupe.",
+      "groupe_pilotage": "Route::prefix('v1/pilotage')->middleware(['auth:sanctum', 'module.consolide:pilotage', 'contexte.filiale'])->group(...) — CONTIENT EXACTEMENT UNE ROUTE : GET /previsions/groupe.",
+      "interdit": "AUCUNE autre route n'entre dans ces deux groupes, ni en L7, ni apres, sans un nouvel addendum. Les six autres routes de tableau de bord de L7 (commercial et equipe, cote suivi et cote pilotage, plus responsable et direction) RESTENT sous 'module:<m>' : elles consolident sur UNE filiale et n'ont aucun besoin du relachement. CTRL-L7-B2 est le filet, et il est chiffre a 2."
+    },
+
+    "ce_que_dev_backend_ne_doit_surtout_pas_faire": [
+      "MODIFIER app/Modules/Core/Http/Middleware/ModuleActif.php ou ContexteFiliale.php, D'UNE SEULE LIGNE, Y COMPRIS UN COMMENTAIRE. Leur empreinte SHA-256 est publiee dans ce contrat et verifiee par CTRL-L7-A. Un commentaire ajoute fait echouer la porte, et c'est voulu : le jour ou quelqu'un aura une bonne raison d'y toucher, il devra passer par un addendum, pas par un commit.",
+      "Ecrire `if ($route->getName() === ...)` ou `if ($request->is('*/groupe'))` dans un middleware. Une exception conditionnelle dans un filtre d'autorisation est le trou qu'ARCHI-L7 interdisait et que cet addendum continue d'interdire.",
+      "Appeler filialesAutorisees() depuis le nouveau middleware, depuis PerimetreDeConsolidation, ou depuis l'un des deux services de consolidation. CTRL-L7-C est chiffre a 0.",
+      "Appeler estActif() dans une boucle sur les filiales du perimetre : dix filiales feraient dix lectures sur cache froid, contre un budget de 20 requetes pour TOUT le tableau de bord. filialesActives() existe pour cela.",
+      "Utiliser withoutGlobalScope pour « simplifier » la consolidation. Le cliquet est a 1 (ComptesDetenus:32, MESURE aujourd'hui) ; a 2, le lot est rejete. Le whereIn explicite s'AJOUTE au Global Scope, il ne le remplace pas.",
+      "Passer le perimetre du middleware au service par $request->attributes. Voir perimetre_de_consolidation interdit (3) : c'est le seul endroit de ce mecanisme ou une erreur ELARGIRAIT l'acces.",
+      "Ajouter une table, une colonne, un index ou une migration. Cet addendum n'en cree aucun et les seuils de L7 sur ce point ne doivent pas bouger d'une unite."
+    ]
+  },
+
+  "seuils_qualite": {
+    "_repris": "ARCHI-L7 seuils_qualite, INTEGRALEMENT, SANS UNE VALEUR MODIFIEE — couverture_couche_metier 85, couverture_services_de_calcul 100, couverture_globale_plancher 60, complexite_cyclomatique_max 10, longueur_fonction_max 50, profondeur_imbrication_max 3, niveau_analyse_statique 6, style_bloquant true, vulnerabilites_tolerees critique 0 / haute 0. Les seuils ci-dessous s'AJOUTENT et ne remplacent rien.",
+
+    "_regle_de_publication": "AUCUN SEUIL N'EST PUBLIE ICI SANS QUE SA COMMANDE AIT ETE LANCEE SUR LE DEPOT LE 24/09/2026. Quand la valeur attendue porte sur du code a ecrire, c'est la valeur AVANT qui est publiee, et elle est dite telle. Ce projet compte quatre seuils qui criaient au loup pour avoir ete publies sans etre lances une seule fois (BUG-L6-03, BUG-L7-02 et deux autres de la meme famille) ; celui-ci n'en ajoutera pas un cinquieme.",
+
+    "empreinte_sha256_ModuleActif": "80b1fcf3f7c0ab74188b550e29f1dcbfe96224b36475292819c9a9120396ccd7",
+    "empreinte_sha256_ContexteFiliale": "d33f787d888fab4bb779c31aab6c5a5c56a4e6fcd82ec3876017ca7e4e04bf9d",
+    "_empreintes": "CTRL-L7-A. MESURE le 24/09/2026, arbre propre. C'EST LE SEUIL LE PLUS IMPORTANT DE CET ADDENDUM : il transforme « les middlewares de securite ne sont pas touches » d'une promesse en un fait. VIOLATION = l'une des deux empreintes differe. QUE FAIRE ALORS : ne pas recalculer l'empreinte pour la faire passer — lire le diff, et si la modification est justifiee, ouvrir un addendum. Une empreinte qu'on met a jour pour verdir une porte ne protege plus rien.",
+
+    "routes_sous_ModuleActifSurLePerimetre": 2,
+    "_routes_sous_ModuleActifSurLePerimetre": "CTRL-L7-B2. MESURE AVANT : 0 (le 24/09/2026, sur 122 routes). ATTENDU APRES la mission d'execution : EXACTEMENT 2, ni 1 ni 3. C'EST LE SEUIL QUI REPOND A L'EXIGENCE « le relachement ne vaut QUE la ou la consolidation est demandee » : la portee n'est pas argumentee, elle est ENUMEREE. A 3, le lot est rejete sans discussion — une troisieme route aurait recu un relachement que personne n'a arbitre.",
+
+    "routes_sous_ModuleActif": 51,
+    "_routes_sous_ModuleActif": "CTRL-L7-B1. MESURE : 51 le 24/09/2026. CLIQUET VERS LE HAUT : cette valeur ne doit JAMAIS DIMINUER. L7 ajoute des routes de module (six tableaux de bord, huit exports) et elle doit donc MONTER. Si elle BAISSE, c'est qu'une route existante a quitte le middleware mono-filiale — exactement le glissement que cet addendum interdit.",
+
+    "routes_portant_les_deux_middlewares_de_module": 0,
+    "_routes_portant_les_deux_middlewares_de_module": "MESURE : 0. Une route qui porterait les deux subirait d'abord le filtre mono-filiale, donc 404 pour un compte groupe, et le relachement serait inoperant sans que rien ne le signale. Defaut silencieux, donc seuil a 0.",
+
+    "routes_de_module_sans_contexte_filiale": 0,
+    "_routes_de_module_sans_contexte_filiale": "MESURE : 0 sur les 51 routes actuelles. Le nouveau groupe doit porter contexte.filiale COMME LES AUTRES. Sans lui, X-Filiale-Id ne serait plus verifie contre le perimetre et un en-tete forge ne rendrait plus 403 : le relachement de module deviendrait un relachement de perimetre. C'EST LE SEUIL QUI GARANTIT QUE LE FILTRE 2 N'EST PAS PERDU EN CHEMIN.",
+
+    "appels_a_filialesAutorisees_dans_les_middlewares_et_services_de_consolidation": 0,
+    "_appels_a_filialesAutorisees_dans_les_middlewares_et_services_de_consolidation": "CTRL-L7-C. MESURE AVANT : 0, hors commentaires, sur app/Modules/Core/Http/Middleware/, app/Modules/Suivi/Services/ et app/Modules/Pilotage/Services/. ATTENDU APRES : TOUJOURS 0. Motif du pattern anti-commentaire : le docbloc du nouveau middleware DOIT dire « jamais filialesAutorisees() », et un seuil qui se declencherait sur sa propre interdiction ecrite serait la cinquieme occurrence de BUG-L6-03.",
+
+    "occurrences_de_withoutGlobalScope_hors_commentaires": 1,
+    "_occurrences_de_withoutGlobalScope_hors_commentaires": "REPRIS D'ARCHI-L7, ET RE-MESURE AUJOURD'HUI POUR CET ADDENDUM : 1, app/Modules/Suivi/Services/ComptesDetenus.php:32, exactement la ligne annoncee. A 2, le lot est rejete. Le whereIn explicite des agregats de consolidation s'AJOUTE au Global Scope ; s'il devait le remplacer, ce seuil sauterait.",
+
+    "requetes_sql_d_activation_pour_N_filiales": 1,
+    "_requetes_sql_d_activation_pour_N_filiales": "CONSTANT EN N, ET C'EST LA FORME QUI COMPTE PLUS QUE LE CHIFFRE. UNE SEULE requete sur core.module_filiale, cache froid, que le perimetre compte 1 ou 10 filiales (ET-P03 plafonne a 10). Cache chaud : ZERO. Verification : compter par DB::listen les requetes touchant core.module_filiale sur un appel de la route, avec un perimetre de 1 puis de 10. UN ECART DE UN ENTRE LES DEUX CAS SIGNALE UNE BOUCLE SUR estActif() — c'est l'EGALITE qui prouve l'absence de N+1, pas le plafond.",
+
+    "lectures_de_core_perimetre_supervision_sur_une_route_de_consolidation": 1,
+    "_lectures_de_core_perimetre_supervision_sur_une_route_de_consolidation": "REPREND requetes_max_resolution_perimetre = 1 d'ARCHI-L1, QUE BUG-L1-12 MESURE A 2 SUR LE CHEMIN X-Filiale-Id. CE QUE CET ADDENDUM S'ENGAGE A FAIRE : NE PAS AGGRAVER, et fermer si possible. SANS la prescription (7) d'ADR-L7-11, le mecanisme ajoute lit la table une seconde fois (middleware puis Global Scope) et j'AGGRAVERAIS le defaut sur les deux routes les plus lourdes du lot. AVEC elle, la memoisation est partagee et la valeur retombe a 1. JE N'AI PAS MESURE : c'est une deduction de la lecture des lignes 174-198 et 220-234 de Utilisateur.php. dev-backend MESURE avant et apres et REMONTE LES DEUX CHIFFRES. Si le reel contredit la deduction, C'EST LA DEDUCTION QUI TOMBE, pas la mesure qu'on arrondit.",
+
+    "agregats_de_consolidation_sans_filtre_de_filiale_explicite": 0,
+    "_agregats_de_consolidation_sans_filtre_de_filiale_explicite": "CTRL-L7-D, CONTROLE D'EXECUTION ET NON DE GREP, parce qu'un grep ne sait pas voir qu'une requete a oublie un where. Sur un appel complet de chacune des deux routes, DB::listen capture TOUTES les requetes ; chacune qui touche une table portant filiale_id doit contenir un « filiale_id in (...) » dont les valeurs sont INCLUSES dans le perimetre effectif attendu. TOLERANCE 0. EXEMPTIONS NOMMEES ET FERMEES, aucune autre : core.utilisateur (pas de Global Scope, ADR-L1-04), core.role et core.model_has_roles (spatie), core.perimetre_supervision, core.module_filiale, core.groupe. C'EST LE FILET DIRECTEMENT HERITE DE BUG-L4-14 : un controle qu'on declare et qu'on ne prouve pas n'existe pas.",
+
+    "tables_creees_par_cet_addendum": 0,
+    "colonnes_ajoutees_par_cet_addendum": 0,
+    "migrations_creees_par_cet_addendum": 0,
+    "_aucune_migration": "Verification : `ls database/migrations/core/ database/migrations/suivi/ database/migrations/pilotage/` doit rendre EXACTEMENT la meme liste avant et apres la mission d'execution de cet addendum. Les seuils tables_creees_par_L7 et colonnes_ajoutees_a_une_table_existante_par_L7 d'ARCHI-L7 sont INCHANGES et ne doivent pas bouger d'une unite.",
+
+    "couverture_du_middleware_de_consolidation": 100,
+    "_couverture_du_middleware_de_consolidation": "100 %, LIGNES ET BRANCHES, sur Modules\\Core\\Http\\Middleware\\ModuleActifSurLePerimetre et sur Modules\\Core\\Services\\PerimetreDeConsolidation. PAS 85 : le seuil de 85 % d'ARCHI-L7 porte sur la COUCHE METIER, et un filtre de securite n'en est pas. Il n'a que quatre branches — utilisateur non conforme, perimetre vide, aucune filiale active, passage — et chacune a une consequence de securite differente. Une branche de filtre non couverte est une branche dont personne ne sait ce qu'elle fait.",
+
+    "_commandes_de_verification": [
+      "CTRL-L7-A  sha256sum app/Modules/Core/Http/Middleware/ModuleActif.php app/Modules/Core/Http/Middleware/ContexteFiliale.php     (LANCE le 24/09/2026 — rend les deux empreintes publiees ci-dessus ; toute autre valeur = REJET)",
+      "CTRL-L7-B1 php artisan route:list --json | tr ',' '\\n' | grep -c 'ModuleActif:'                                              (LANCE — rend 51 ; cliquet vers le haut, une BAISSE = REJET)",
+      "CTRL-L7-B2 php artisan route:list --json | tr ',' '\\n' | grep -c 'ModuleActifSurLePerimetre:'                                 (LANCE — rend 0 aujourd'hui ; attendu 2 apres la mission, toute autre valeur = REJET)",
+      "CTRL-L7-B3 php artisan route:list --json | tr '}' '\\n' | grep -E 'tableaux-de-bord/groupe|previsions/groupe' | grep -c 'ModuleActifSurLePerimetre:'   (LANCE — rend 0 aujourd'hui ; attendu 2 apres : ce sont bien CES DEUX chemins-la qui portent l'alias, et pas deux autres)",
+      "CTRL-L7-C  LC_ALL=C.UTF-8 grep -rhP \"^(?:(?!//|/\\*|^\\s*\\*).)*filialesAutorisees\\(\" app/Modules/Core/Http/Middleware/ app/Modules/Suivi/Services/ app/Modules/Pilotage/Services/ --include=*.php | wc -l     (LANCE — rend 0 ; attendu 0 apres)",
+      "CTRL-L7-E  LC_ALL=C.UTF-8 grep -rnP \"^(?:(?!//|/\\*|^\\s*\\*).)*withoutGlobalScope\" app/ --include=*.php                        (LANCE — rend EXACTEMENT 1 ligne, app/Modules/Suivi/Services/ComptesDetenus.php:32 ; 2 lignes = REJET)",
+      "CTRL-L7-D  test d'execution, pas de grep — voir agregats_de_consolidation_sans_filtre_de_filiale_explicite",
+      "CTRL-L7-F  php artisan test  (983 verts AVANT cette mission — MESURE rapportee par le chef de projet ; le chiffre APRES doit etre SUPERIEUR, et AUCUN test existant ne doit avoir ete modifie pour passer)",
+      "composer analyse                                                                                                             (0 erreur avant ; 0 erreur exige apres, memory_limit 256M, BUG-L4-06)",
+      "./vendor/bin/pint --test",
+      "_note_portabilite : grep -P exige LC_ALL=C.UTF-8 sur ce poste — sans ce prefixe, MESURE aujourd'hui : « grep: -P supports only unibyte and UTF-8 locales ». Le prefixe fait partie de la commande, il n'est pas decoratif."
+    ]
+  },
+
+  "_note_audit_schema": "AUCUNE table, AUCUNE colonne, AUCUN index, AUCUNE contrainte, AUCUNE migration n'est creee ni modifiee par cet addendum. Les seuils d'ARCHI-L7 tables_creees_par_L7 = 1 (core.notification) et colonnes_ajoutees_a_une_table_existante_par_L7 = 0 doivent rendre APRES la mission la MEME valeur qu'AVANT. Les deux entites recitees ci-dessous le sont parce que le mecanisme ajoute les LIT — jamais parce qu'il les change. Leur structure est RECOPIEE DES MIGRATIONS REELLES, lues le 24/09/2026 (2026_09_15_000016 et 2026_09_15_000017), et non d'un contrat : c'est la seule facon de ne pas inventer une colonne. ARCHI-L1 fait foi sur leur definition ; core.filiale et core.utilisateur ne sont volontairement PAS recopiees ici, pour ne pas creer deux descriptions concurrentes d'une meme table — l'auditeur produit donc des AVERTISSEMENTS de cible absente, exactement comme sur ARCHI-L1-ADDENDUM et ARCHI-L4-ADDENDUM. SORTIE REELLE DES DEUX OUTILS SUR CE FICHIER : voir _verification, rapportee et non resumee.",
+
+  "modele_donnees": [
+    {
+      "entite": "core.perimetre_supervision",
+      "_statut": "EXISTE — livree en L1 (migration 2026_09_15_000016). LUE, JAMAIS ECRITE par ce mecanisme. Aucune colonne, aucun index, aucune contrainte n'est ajoute ni modifie (CLAUDE.md regle 5).",
+      "_role_dans_cet_addendum": "C'est LA table qui porte le perimetre de consolidation. Elle est lue par Utilisateur::perimetreDeSupervision(), SEULE lecture SQL de perimetre du systeme (ADR-L1-11 point 3), appelee par le nouveau middleware puis par Modules\\Core\\Services\\PerimetreDeConsolidation. Elle etait DEJA lue a chaque requete d'un compte groupe : le mecanisme n'ouvre aucun acces nouveau a une table qui ne l'etait pas.",
+      "_pourquoi_l_index_compte_ici": "L'unique (utilisateur_id, filiale_id) a utilisateur_id EN TETE : c'est exactement l'acces du Global Scope et du nouveau middleware (WHERE utilisateur_id = ?). Aucun index n'est donc a ajouter — verifie contre la migration, pas suppose.",
+      "volume_attendu": "faible",
+      "attributs": [
+        "id",
+        "attribue_at"
+      ],
+      "cles_etrangeres": [
+        {
+          "colonne": "utilisateur_id",
+          "reference": "core.utilisateur"
+        },
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        },
+        {
+          "colonne": "attribue_par",
+          "reference": "core.utilisateur"
+        }
+      ],
+      "index": [
+        "utilisateur_id",
+        "filiale_id",
+        "attribue_par"
+      ],
+      "unicite": [
+        "utilisateur_id + filiale_id"
+      ],
+      "contraintes": [
+        "INCHANGEES. Rappel de la seule qui porte cet addendum : l'unique (utilisateur_id, filiale_id) sert AUSSI d'index de lecture, utilisateur_id en tete.",
+        "DEROGATION EXISTANTE, RECITEE POUR QU'ELLE NE SOIT PAS PRISE POUR UN OUBLI : $timestamps = false cote modele ; attribue_par et attribue_at remplacent created_by/created_at, et il n'y a ni updated_by ni updated_at — une ligne de perimetre est creee ou supprimee, jamais modifiee.",
+        "SUPPRESSION PHYSIQUE ASSUMEE en L1 : le perimetre est un etat courant, l'historique vit dans core.journal_audit. CONSEQUENCE POUR L7, DEJA PUBLIEE PAR API-L7 ET CONFIRMEE ICI : une filiale retiree d'un perimetre disparait de la consolidation DES LA REQUETE SUIVANTE, sans cache ni delai (CA-15, ADR-L1-03)."
+      ]
+    },
+    {
+      "entite": "core.module_filiale",
+      "_statut": "EXISTE — livree en L1 (migration 2026_09_15_000017). LUE, JAMAIS ECRITE par ce mecanisme. Aucune colonne, aucun index, aucune contrainte n'est ajoute ni modifie.",
+      "_role_dans_cet_addendum": "C'est la table du controle de licence. Elle etait DEJA lue a chaque requete de route de module par ModuleActif, filiale par filiale. Le mecanisme ajoute une lecture GROUPEE (ActivationModule::filialesActives), sur les MEMES colonnes, avec les MEMES cles de cache et la MEME voie d'invalidation. Rien de plus.",
+      "_pourquoi_l_index_compte_ici": "L'unique (filiale_id, module) a filiale_id EN TETE et couvre le WHERE module = ? AND filiale_id IN (...) de la lecture groupee. JE LE DEDUIS DE LA STRUCTURE, JE NE L'AI PAS MESURE : a verifier par un EXPLAIN reel plutot que sur parole. Si l'EXPLAIN montre un balayage complet, le cout resterait nul (vingt lignes au plus) mais l'ecart entre le dit et le fait doit etre consigne.",
+      "volume_attendu": "faible",
+      "attributs": [
+        "id",
+        "module",
+        "actif",
+        "created_at",
+        "updated_at"
+      ],
+      "cles_etrangeres": [
+        {
+          "colonne": "filiale_id",
+          "reference": "core.filiale"
+        },
+        {
+          "colonne": "created_by",
+          "reference": "core.utilisateur"
+        },
+        {
+          "colonne": "updated_by",
+          "reference": "core.utilisateur"
+        }
+      ],
+      "index": [
+        "filiale_id",
+        "created_by",
+        "updated_by"
+      ],
+      "unicite": [
+        "filiale_id + module"
+      ],
+      "contraintes": [
+        "INCHANGEES. chk_module_filiale_module : CHECK (module IN ('suivi', 'pilotage')). 'core' n'y figure pas — core est toujours actif, une ligne core serait un etat impossible.",
+        "RGL1-02, RECITEE PARCE QUE T1 EN DEPEND : l'ABSENCE de ligne et actif = false valent LA MEME CHOSE, module inactif, donc 404. filialesActives() doit donc rendre l'ensemble VIDE aussi bien sur des lignes absentes que sur des lignes a actif = false, et T1 se lance DANS LES DEUX VARIANTES.",
+        "Volume maximal atteignable : deux lignes par filiale, dix filiales au plus (ET-P03) — vingt lignes. La lecture groupee est imposee pour le NOMBRE DE REQUETES, jamais pour la taille du resultat."
+      ]
+    }
+  ],
+
+  "conventions": {
+    "_prolonge": "ARCHI-L7 conventions, INCHANGE. Nommage francais, snake_case sans accent, tables au singulier, `<table>_id`, citation des identifiants du CDC en commentaire : tout est repris.",
+
+    "classes_imposees": {
+      "Modules\\Core\\Http\\Middleware\\ModuleActifSurLePerimetre": "NOUVELLE. Alias 'module.consolide', enregistre dans bootstrap/app.php a cote de 'module' et de 'contexte.filiale'. Docbloc OBLIGATOIRE citant ADR-L7-11, RGL1-02, CA-18, EF-12.3 et EF-P8.4, et disant EXPLICITEMENT « ne lit JAMAIS filialesAutorisees() ni perimetreCommercial() ni X-Filiale-Id ». Quatre branches, quatre tests.",
+      "Modules\\Core\\Services\\PerimetreDeConsolidation": "NOUVEAU, DANS CORE. Methode unique resoudre(Utilisateur $u, string $module): list<int>. C'est le SEUL endroit du projet ou l'intersection « supervision x module actif » est ecrite. Consomme par Modules\\Suivi\\Services\\TableauDeBord ET par Modules\\Pilotage\\Services\\TableauDeBord — memes raisons qu'ARB-L7-10 pour DeviseDeConsolidation : calculable a partir de core seul, donc un exemplaire dans core, jamais deux copies destinees a diverger.",
+      "Modules\\Core\\Services\\ActivationModule": "EXISTANT, AMENDE D'UNE METHODE : filialesActives(array $filialeIds, string $module): list<int>. estActif(), activer(), desactiver(), modulesActifsPour() et definir() sont INCHANGEES. La cle de cache et la voie d'invalidation sont INCHANGEES.",
+      "Modules\\Core\\Models\\Utilisateur": "EXISTANT. UNE SEULE modification, celle de la prescription (7) d'ADR-L7-11 : la branche dirigeant_groupe de filialesAutorisees() appelle $this->perimetreDeSupervision() au lieu de relire core.perimetre_supervision. AUCUNE autre ligne. Le contrat ExposeFilialesAutorisees N'EST PAS ETENDU : aucune methode nouvelle, aucune signature changee."
+    },
+
+    "ce_qui_n_est_PAS_cree": "AUCUNE Policy nouvelle — TableauDeBordPolicy::voirGroupe() reste celle d'ARCHI-L7, inchangee, et reste OBLIGATOIRE (endpoints_de_L7_sans_policy = 0). AUCUNE Resource nouvelle. AUCUN FormRequest nouveau. AUCUN evenement, aucun ecouteur, aucun job, aucune commande planifiee. AUCUNE entree dans bootstrap/app.php autre que l'alias.",
+
+    "strategie_tests": {
+      "_principe": "TROIS FAMILLES, ET LA TROISIEME EST LA SEULE QUI PROUVE QUELQUE CHOSE. (1) Tests de comportement : la route rend ce qu'elle doit rendre. (2) Tests de non-regression : les 983 existants restent verts, SANS QU'UN SEUL AIT ETE MODIFIE. (3) TESTS DE CLOISONNEMENT VUS ROUGE : chacun a ete execute AVEC le mecanisme retire et a echoue, avant d'etre execute avec le mecanisme en place et de passer. Voir preuve_par_inversion — un test de cloisonnement qu'on n'a pas vu mordre ne prouve rien, et ce projet l'a appris en retirant le correctif de BUG-L4-14 pour constater 200 au lieu de 404.",
+      "emplacement": "tests/Feature/Core/ pour le middleware et PerimetreDeConsolidation (ils vivent dans core) ; tests/Feature/Suivi/ et tests/Feature/Pilotage/ pour les deux routes. AUCUN test croise entre les deux modules : un test de tests/Feature/Suivi/ qui instancierait une classe de Pilotage serait la meme faute que le code (ADR-L7-05).",
+      "journal_de_l_inversion": "OBLIGATOIRE ET ECRIT : pour chacun des quatre tests T1 a T4, dev-backend consigne dans le rapport de mission la SORTIE REELLE de l'execution correctif retire (code HTTP observe, nombre de lignes, valeurs). Une phrase « le test a bien echoue » sans la sortie n'est pas une preuve, c'est une declaration."
+    }
+  },
+
+  "adr": [
+    {
+      "id": "ADR-L7-11",
+      "objet": "Par quel mecanisme un dirigeant_groupe atteint une consolidation multi-filiales, alors que le filtre 1 exige UNE filiale et que le filtre 2 retrecit a UNE filiale.",
+
+      "contexte": "MESURE, PAS SUPPOSE — lu le 24/09/2026 dans le code livre, et confirme independamment par le chef de projet et par API-L7 ECART-L7-01.\n\n(a) app/Modules/Core/Http/Middleware/ModuleActif.php ligne 41 : abort(404) des que la filiale du contexte est null ; ligne 59, resoudreFilialeDuContexte() retombe sur $utilisateur->filiale_id, qui vaut NULL pour un compte groupe (docs/schema-donnees.md ligne 107, « FK NULL (null pour groupe) »). DONC un dirigeant_groupe SANS X-Filiale-Id recoit 404 sur toute route de module.\n\n(b) app/Modules/Core/Http/Middleware/ContexteFiliale.php ligne 73 : avec un X-Filiale-Id valide, restreindreFilialesAutoriseesA($filialeId) intersecte LES TROIS ensembles memoises avec [$filialeId]. DONC un dirigeant_groupe AVEC en-tete consolide sur UNE filiale.\n\nSans en-tete : 404. Avec en-tete : mono-filiale. EF-12.3 et EF-P8.4, DEUX MUST, sont inatteignables.\n\nCE QUE LA FORMULATION D'ARCHI-L7 A MANQUE, ET C'EST MA FAUTE. J'ai ecrit dans standards.en_tete_de_contexte_sur_les_routes_de_consolidation trois affirmations simultanees : « le middleware existant est INCHANGE », « X-Filiale-Id NE RESTREINT PAS la consolidation », « AUCUNE EXCEPTION N'EST TAILLEE DANS LE MIDDLEWARE ». Les trois ne peuvent pas etre vraies ensemble. J'ai decrit le COMPORTEMENT VOULU en croyant decrire le comportement OBTENU, sans lire les deux classes. C'est la meme faute que celle qu'ADR-L1-11 a du reprendre : une decision d'architecture ecrite contre une intention, pas contre du code.\n\nCE QUE JE NE PEUX PAS FAIRE, ET QUI EST LA VRAIE DIFFICULTE. Les deux classes en cause sont les DEUX MIDDLEWARES DE SECURITE de la plateforme. Elles portent le cloisonnement par filiale (CLAUDE.md regle 2), la regle « 404 et jamais 403 » qui empeche la reponse HTTP d'etre un oracle de licence, et la tenue d'ADR-L1-11. Les modifier, c'est modifier le filet sous 51 routes et 983 tests. Ce projet a deja paye pour un cloisonnement DECLARE et NON PROUVE — BUG-L4-14, ou deux routes de livraison n'appliquaient que trois des quatre controles annonces, et ou la fuite n'a ete etablie qu'en RETIRANT le correctif et en constatant 200 au lieu de 404.",
+
+      "_observation_qui_reduit_le_probleme_de_moitie": "AVANT DE CHOISIR, IL FAUT VOIR QUE LE BLOCAGE (b) N'EN EST PAS UN. ContexteFiliale regle 2 est explicite : role multi-filiale, en-tete ABSENT -> le contexte est le perimetre AU COMPLET, et le middleware rend $next() sans rien retrecir. Le retrecissement de la regle 5 ne se produit QUE si le client envoie l'en-tete. Or aucune regle n'oblige le client a l'envoyer sur une route de consolidation, et API-L7 publie deja un ?filiale_id qui fait exactement le travail de restriction, par INTERSECTION.\n\nDONC : un seul blocage reel, (a), et il vit dans UN SEUL des deux middlewares. Le perimetre de la modification passe de deux classes de securite a une seule — et, avec l'option retenue, a AUCUNE. C'est cette observation qui rend le probleme traitable sans arbitrage MOA.",
+
+      "option_a": {
+        "nom": "Statu quo : le client envoie TOUJOURS X-Filiale-Id, la consolidation porte sur cette seule filiale",
+        "avantages": [
+          "COUT NUL, RISQUE NUL : pas une ligne de code de securite touchee, les 983 tests restent verts par construction",
+          "Le cloisonnement reste exactement ce qu'il est aujourd'hui, mesure et eprouve sur 51 routes",
+          "Aucun middleware nouveau a maintenir, a auditer, a documenter ni a retirer un jour",
+          "L'ecart devient visible et negociable : la MOA arbitre en connaissance de cause au lieu de decouvrir l'ecran"
+        ],
+        "inconvenients": [
+          "NE SERT PAS EF-12.3 NI EF-P8.4, DEUX MUST. Un tableau de bord « groupe » qui ne montre qu'une filiale a la fois n'est pas un tableau de bord groupe : c'est le tableau de bord de filiale, avec un autre titre",
+          "Le defaut ne disparait pas, il se deplace dans le client : le front devra appeler la route N fois, une par filiale, et additionner lui-meme. La consolidation se ferait donc COTE CLIENT, hors de toute Policy et de tout Global Scope — exactement ce que CLAUDE.md regle 3 interdit (« le filtrage dans le front n'est jamais une protection »), et le controle de devise homogene d'ADR-L7-10 deviendrait inapplicable",
+          "N appels au lieu de 1 pour dix filiales : le budget de 5 000 ms d'ET-P03 est tenu par appel et fait exploser le total percu par l'utilisateur",
+          "Reporte l'arbitrage sur la MOA pour un defaut qui est TECHNIQUE et non metier : le CDC a deja accorde le perimetre au dirigeant_groupe, c'est la plomberie qui ne sait pas le lui rendre"
+        ]
+      },
+
+      "option_b": {
+        "nom": "Les deux routes sortent du groupe de module ; le controle d'activation est refait DANS le service de consolidation",
+        "avantages": [
+          "Aucun middleware nouveau : le nombre de classes de middleware ne bouge pas",
+          "Le service connait le perimetre effectif et peut donc decider finement, filiale par filiale, ce qu'il agrege",
+          "Le cas « module actif sur A, inactif sur B » se traite naturellement, sans passe prealable"
+        ],
+        "inconvenients": [
+          "DEPLACE UN CONTROLE DE LICENCE HORS DE LA CHAINE DES TROIS FILTRES. docs/securite-droits.md lignes 3-4 pose que l'ordre module -> perimetre -> role n'est ni optionnel ni inversable ; un controle de module qui vit dans un service n'est plus le filtre 1, il est une garde metier qu'aucun audit de middleware ne verra",
+          "C'EST LA FORME EXACTE DE BUG-L4-14 : un controle ANNONCE dans un contrat, IMPLEMENTE ailleurs que la ou la revue le cherche, et dont l'absence n'a ete etablie qu'en le retirant. Le projet a paye une fois pour ce patron ; le reproduire volontairement sur une route de direction generale serait une faute d'architecture",
+          "En installation « Pilocom seul », /suivi/tableaux-de-bord/groupe deviendrait une route DECLAREE et ATTEIGNABLE dont le 404 dependrait d'un `if` dans un service. Un `if` oublie, et l'oracle de licence est ouvert — silencieusement, sur le produit qu'on vend separement",
+          "Le seuil endpoints_de_L7_sans_policy = 0 continuerait de passer au vert alors que le filtre 1 aurait disparu : le filet ne verrait pas la faute qu'il est cense voir"
+        ]
+      },
+
+      "option_c": {
+        "nom": "Un middleware de module MULTI-FILIALE, nouveau, distinct, applique a EXACTEMENT deux routes ; les deux middlewares L1 inchanges au bit pres",
+        "avantages": [
+          "LE CONTROLE DE LICENCE RESTE LE FILTRE 1, a sa place, avant le perimetre et avant la Policy. L'ordre de docs/securite-droits.md est tenu a la lettre",
+          "LES DEUX MIDDLEWARES DE SECURITE NE SONT PAS TOUCHES — et ce n'est pas une declaration, c'est une empreinte SHA-256 publiee dans ce contrat et verifiable par une commande de trois secondes",
+          "LA PORTEE DU RELACHEMENT EST ENUMERABLE : `php artisan route:list --json` donne la liste EXACTE des routes qui portent le nouvel alias. Aujourd'hui 0, apres la mission exactement 2, et les deux chemins sont nommes. Une troisieme route qui l'attraperait est un rejet de lot",
+          "AUCUNE EXCEPTION N'EST TAILLEE DANS UN MIDDLEWARE EXISTANT : la phrase d'ARCHI-L7 qui l'interdisait est tenue integralement. On n'ajoute pas un `if` dans un filtre ; on pose un filtre different sur un groupe different",
+          "Le relachement est en realite un DURCISSEMENT pour tout le monde sauf le dirigeant_groupe : en lisant perimetreDeSupervision() et non filialesAutorisees(), le middleware rend 404 a admin_groupe, a dg_filiale, a responsable_commercial et a commercial AVANT que la Policy ne soit atteinte. Moins de surface, pas plus",
+          "Le cout de sortie est faible : supprimer le groupe de routes dedie et remettre les deux routes sous 'module:<m>' rend l'etat d'avant, sans migration ni donnee a reprendre"
+        ],
+        "inconvenients": [
+          "UNE CLASSE DE MIDDLEWARE DE PLUS dans core, a maintenir, a auditer et a tester. Deux middlewares de module au lieu d'un : un developpeur peut se tromper d'alias, et rien dans le nom ne l'en empeche. Le filet est CTRL-L7-B, pas la vigilance",
+          "DEUX MECANISMES POUR UNE MEME REGLE (« ce module est-il vendu ici ? ») : c'est exactement le defaut de la regle en deux exemplaires que ce projet a paye quatre fois (ADR-L1-12, BUG-L4-07, BUG-L4-11, BUG-L6-02). ATTENUATION, ET ELLE EST IMPOSEE : la regle elle-meme reste EN UN SEUL EXEMPLAIRE, dans Modules\\Core\\Services\\ActivationModule ; les deux middlewares n'en sont que deux cablages, l'un mono-filiale, l'autre multi-filiale. Si un jour ils se mettent a diverger sur la REGLE et non sur le CABLAGE, c'est que la decision etait mauvaise",
+          "LE 403 DE CAUSE (1) DEVIENT INATTEIGNABLE sur ces deux routes : API-L7 le publie, il ne sera pas observe, et le contrat d'API doit etre amende. Un contrat qui decrit un code jamais rendu est un contrat qui ment, meme quand il ment dans le sens sur",
+          "TableauDeBordPolicy::voirGroupe() devient, sur le chemin nominal, une Policy que plus aucun appelant refuse — elle reste obligatoire en defense en profondeur, mais son test de refus devient un test de defense en profondeur et non un test de comportement observable. Il faut le dire, sinon la revue la croira morte et la retirera",
+          "Un dirigeant_groupe dont le perimetre est VIDE recoit 404 la ou API-L7 promettait 200 avec par_filiale = []. C'est un changement de contrat assume et justifie (voir ce_que_404_protege_exactement), pas un effet de bord"
+        ]
+      },
+
+      "grille_de_notation": {
+        "_axes": "Adequation au besoin PRECIS / Competence de l'equipe / Cout de sortie / Maturite — de 1 a 5",
+        "option_a": {
+          "adequation": 1,
+          "competence": 5,
+          "cout_de_sortie": 5,
+          "maturite": 5,
+          "_lecture": "Adequation 1 : elle ne repond pas au besoin, elle le supprime — et deux MUST le portent. Tout le reste est parfait, ce qui ne compense rien : un choix qui ne sert pas l'exigence n'est pas un choix, c'est un refus."
+        },
+        "option_b": {
+          "adequation": 3,
+          "competence": 4,
+          "cout_de_sortie": 3,
+          "maturite": 2,
+          "_lecture": "Maturite 2 : ce n'est pas la maturite de l'outil qui est en cause, c'est celle du PATRON. Le projet l'a deja essaye et l'a paye (BUG-L4-14). Un patron dont on connait le mode de defaillance et qu'on rejoue quand meme n'est pas mature, il est temeraire."
+        },
+        "option_c": {
+          "adequation": 5,
+          "competence": 4,
+          "cout_de_sortie": 4,
+          "maturite": 4,
+          "_lecture": "Competence 4 et non 5 : un middleware de route parametre est du Laravel ordinaire, deja ecrit cinq fois ici — mais le choix de l'alias devient un point de vigilance permanent, et cela se paie en revue, pas en apprentissage."
+        },
+        "arbitrage": "Les scores ne sont pas proches (C = 17, A = 16 mais adequation 1, B = 12). MEME S'ILS L'AVAIENT ETE, l'ordre securite > fiabilite > performance > delai > esthetique tranche dans le meme sens : B ouvre un vecteur nomme, A laisse deux MUST non servis et pousse la consolidation cote client, hors de toute Policy."
+      },
+
+      "decision": "OPTION C.\n\nCE QUE dev-backend DOIT IMPLEMENTER, POINT PAR POINT, ET RIEN DE PLUS.\n\n(1) Modules\\Core\\Http\\Middleware\\ModuleActifSurLePerimetre, alias 'module.consolide'. Signature handle(Request, Closure, string $module). Corps, dans cet ordre exact :\n   - $utilisateur = $request->user() ; si ce n'est pas une instance de Modules\\Core\\Models\\Utilisateur, abort(404) — et NON un $next() permissif comme le garde defensif de ContexteFiliale : ce middleware-ci porte le filtre 1, son mode d'echec est le 404, jamais le laisser-passer ;\n   - $perimetre = $utilisateur->perimetreDeSupervision() — CETTE METHODE ET AUCUNE AUTRE. Pas filialesAutorisees(), pas perimetreCommercial(), pas $utilisateur->filiale_id, pas l'en-tete X-Filiale-Id qui n'est PAS LU DU TOUT ici ;\n   - si $perimetre === [] : abort(404) ;\n   - $actives = $this->activationModule->filialesActives($perimetre, $module) ; si $actives === [] : abort(404) ;\n   - return $next($request). LE MIDDLEWARE NE STOCKE RIEN DANS LA REQUETE. Voir (4) pour la raison, qui n'est pas un detail.\n\n(2) Modules\\Core\\Services\\ActivationModule::filialesActives(array $filialeIds, string $module): array — NOUVELLE methode, list<int>, INTERSECTION de $filialeIds avec les filiales ou $module est actif. UNE SEULE REQUETE SQL AU PLUS, quel que soit le nombre de filiales : un whereIn sur core.module_filiale, jamais une boucle sur estActif(). LES CLES DE CACHE RESTENT « module:{filialeId}:{module} », IDENTIQUES a celles d'estActif(), et l'invalidation reste EXACTEMENT celle de definir() (Cache::forget de la meme cle, dans la meme transaction) : il ne doit exister qu'UNE SEULE voie d'invalidation, sans quoi une desactivation de module cesserait d'etre immediate (CA-18, ET-P06) et le defaut serait attribue au cache alors qu'il serait dans la cle. estActif() N'EST PAS MODIFIEE.\n\n(3) routes/api.php : DEUX groupes de routes nouveaux, l'un ['auth:sanctum', 'module.consolide:suivi', 'contexte.filiale'] portant GET /api/v1/suivi/tableaux-de-bord/groupe, l'autre ['auth:sanctum', 'module.consolide:pilotage', 'contexte.filiale'] portant GET /api/v1/pilotage/previsions/groupe. L'ORDRE DES TROIS MIDDLEWARES EST LE MEME QU'AILLEURS et n'est pas negociable. AUCUNE AUTRE ROUTE ne rejoint ces groupes, ni en L7 ni apres.\n\n(4) LE PERIMETRE EFFECTIF EST RESOLU PAR LE SERVICE, PAS PAR LE MIDDLEWARE, ET C'EST DELIBERE. Modules\\Core\\Services\\PerimetreDeConsolidation::resoudre(Utilisateur $u, string $module): list<int> rend perimetreDeSupervision() INTERSECTE avec ActivationModule::filialesActives(). Le service est appele DANS le controleur/service de consolidation, donc APRES contexte.filiale. RAISON, ET ELLE EST LE POINT LE PLUS SUBTIL DE CET ADDENDUM : le middleware s'execute AVANT contexte.filiale ; s'il stockait sa liste dans la requete, un X-Filiale-Id fourni par le client retrecirait ensuite les ensembles de l'utilisateur SANS retrecir la liste stockee, et le service consoliderait sur un perimetre PLUS LARGE que le contexte autorise. Ce serait un ELARGISSEMENT par la porte de derriere, introduit par le correctif lui-meme. En relisant perimetreDeSupervision() apres coup, le service herite AUTOMATIQUEMENT de tout retrecissement fait par ContexteFiliale. Le surcout est nul : la methode est memoisee par instance (ADR-L1-03) et filialesActives() est servie par le cache.\n\n(5) CHAQUE AGREGAT DES DEUX SERVICES DE CONSOLIDATION PORTE UN whereIn('<table>.filiale_id', $perimetreEffectif) EXPLICITE, EN PLUS du Global Scope, JAMAIS A SA PLACE. AUCUN withoutGlobalScope (cliquet a 1, ComptesDetenus:32, inchange). RAISON MESUREE, PAS THEORIQUE : core.filiale est de nature ::Structure, donc son Global Scope lit filialesAutorisees() — qui, pour un compte cumulant admin_groupe et dirigeant_groupe, vaut TOUTES LES FILIALES DU GROUPE. Sans le whereIn explicite, la ligne « par filiale » de la consolidation deborderait du perimetre de supervision. C'est la reedition exacte du defaut mesure par ADR-L1-11 (total=7 au lieu de 2), sur l'ecran d'un directeur general.\n\n(6) X-Filiale-Id RETRECIT LA CONSOLIDATION, ET C'EST DESORMAIS LA REGLE ECRITE. ARCHI-L7 affirmait le contraire ; l'affirmation est RETIREE. En-tete absent -> consolidation sur tout le perimetre : c'est ainsi, et seulement ainsi, que EF-12.3 et EF-P8.4 sont servis. En-tete present et dans le perimetre -> consolidation sur cette seule filiale, ce qui est le comportement de ContexteFiliale regle 5, INCHANGE. En-tete forge -> 403 et journalisation, ContexteFiliale regle 4, INCHANGE. Aucune exception, aucun `if` sur le nom de la route, aucun contournement : l'en-tete ne peut toujours JAMAIS elargir, il peut seulement retrecir, et sur ces deux routes le client qui veut le groupe ne l'envoie pas.\n\n(7) PRESCRIPTION SEPARABLE, A EXECUTER MAIS DISSOCIABLE DU RESTE — Modules\\Core\\Models\\Utilisateur::filialesAutorisees(), branche dirigeant_groupe (lignes 186-191) : remplacer la requete PerimetreSupervision::query()->where(...)->pluck(...) par un appel a $this->perimetreDeSupervision(). Les deux expressions sont STRICTEMENT equivalentes a l'interieur du `if ($this->hasRole('dirigeant_groupe'))` — meme table, meme filtre, meme colonne — et l'appel partage alors la memoisation au lieu de relire. POURQUOI C'EST ICI : sans cette de-duplication, le nouveau middleware appelle perimetreDeSupervision() puis le Global Scope appelle filialesAutorisees(), et core.perimetre_supervision est lue DEUX FOIS sur le chemin de consolidation — j'AGGRAVERAIS BUG-L1-12 sur les deux routes les plus lourdes du lot, alors qu'ARCHI-L7 s'engage a « ne pas aggraver ». Avec elle, BUG-L1-12 se ferme sur les deux chemins a la fois. JE N'AI PAS MESURE CET EFFET, je le deduis de la lecture : dev-backend COMPTE les lectures de core.perimetre_supervision avant et apres, et REMONTE les deux chiffres. Si la mesure contredit la deduction, c'est la deduction qui tombe.",
+
+      "justification_besoin": "EF-12.3 et EF-P8.4 sont DEUX MUST du cahier des charges, et aucun mecanisme existant ne les sert : c'est la seule exigence qui autorise a toucher quoi que ce soit dans cette zone. Le CHOIX entre les trois options est tranche par la SECURITE, premier rang de registre.json : option C est la seule qui laisse le controle de licence a sa place dans la chaine des trois filtres (docs/securite-droits.md lignes 3-4, RGL1-02, CA-18), la seule qui borne le relachement a un ensemble de routes ENUMERABLE PAR COMMANDE, et la seule qui n'exige aucune modification des deux middlewares portant CLAUDE.md regle 2. En second rang, la FIABILITE confirme : l'empreinte SHA-256 des deux classes gelees transforme « on n'y a pas touche » d'une promesse en un fait verifiable, ce que BUG-L4-14 a montre indispensable.",
+
+      "ce_que_404_protege_exactement": "POURQUOI 404 ET PAS 403, JUSQU'AU PERIMETRE VIDE — le raisonnement complet, parce qu'il decide d'un ecart avec API-L7.\n\nLe filtre 1 repond a UNE question : « ce module est-il vendu a qui demande ? ». Il y repond AVANT le perimetre et AVANT le role. Sa reponse negative est 404 et jamais 403, sans quoi elle distinguerait « ce module n'existe pas » de « il existe mais ne vous est pas vendu » — deux produits vendus separement, OWASP A01.\n\nAvec l'option C, la question devient « ce module est-il actif sur AU MOINS UNE des filiales que cet appelant supervise ? ». Trois consequences, toutes voulues :\n  - INSTALLATION PILOCOM SEUL : aucune filiale n'a 'suivi' actif, donc l'intersection est vide, donc 404 sur /suivi/tableaux-de-bord/groupe. La propriete anti-oracle est INTEGRALEMENT preservee, et elle est prouvee par T1 ci-dessous, vu rouge.\n  - PERIMETRE DE SUPERVISION VIDE (dirigeant_groupe sans ligne dans core.perimetre_supervision) : 404. API-L7 promettait 200 avec par_filiale = []. JE TRANCHE POUR 404, et voici pourquoi le confort d'API-L7 ne pese pas assez : rendre 200 obligerait le middleware a LAISSER PASSER SANS AVOIR PU VERIFIER LE MODULE NULLE PART. En installation Pilocom seul, un dirigeant au perimetre vide verrait alors la route /suivi/... repondre 200 — une route d'un produit non vendu, visible. C'est precisement l'oracle qu'on ferme. Le confort de l'utilisateur perd contre la securite, premier rang. Le 200 avec par_filiale = [] reste ATTEIGNABLE et reste publie : il survient quand le perimetre est non vide mais que ?filiale_id ou X-Filiale-Id l'a reduit a un ensemble sans donnee.\n  - APPELANT NON DIRIGEANT (admin_groupe, dg_filiale, responsable_commercial, commercial) : perimetreDeSupervision() rend [] par construction (Utilisateur.php ligne 226, `if (! $this->hasRole('dirigeant_groupe')) return []`), donc 404. API-L7 publiait 403. LE 404 FUIT STRICTEMENT MOINS et il arrive plus tot dans la chaine. Ce n'est pas un affaiblissement, c'est une reduction de surface — mais c'est un ECART AVEC UN CONTRAT PUBLIE, et il doit etre repercute plutot que decouvert en recette.\n\nCE QUI N'EST PAS PROTEGE PAR CE 404, ET QUE JE DIS PLUTOT QUE DE LE TAIRE : un dirigeant_groupe dont le perimetre contient au moins une filiale avec le module actif apprend, par le contenu de par_filiale[], LESQUELLES de SES filiales ont le module. Ce n'est pas une fuite : il est le dirigeant de ces filiales, GET /moi expose deja modules_actifs, et l'information ne traverse aucune frontiere de cloisonnement.",
+
+      "consequences_acceptees": [
+        "UNE CLASSE DE MIDDLEWARE DE PLUS, definitivement. Elle vivra aussi longtemps que les deux routes de consolidation. Elle doit etre couverte a 100 % (c'est un filtre de securite, pas un service de calcul) et figurer dans docs/securite-droits.md § 1 au meme titre que ModuleActif.",
+        "LE 403 DE CAUSE (1) DISPARAIT DES DEUX ROUTES DE CONSOLIDATION. API-L7 doit etre amende. Tant qu'il ne l'est pas, deux contrats decrivent ces routes et un seul dit ce qui sera observe.",
+        "UN PERIMETRE DE SUPERVISION VIDE REND 404 ET NON 200. C'est un changement de contrat assume, motive par l'oracle de licence, et il doit etre dit a la MOA — pas parce qu'elle doit l'arbitrer, mais parce qu'un directeur general qui recoit un 404 appellera le support.",
+        "TableauDeBordPolicy::voirGroupe() reste OBLIGATOIRE (endpoints_de_L7_sans_policy = 0) mais devient une defense en profondeur dont aucune branche de refus n'est observable en HTTP. SON TEST DE REFUS RESTE, en test unitaire de Policy, et la revue n'a pas le droit de la retirer au motif qu'elle est « morte ».",
+        "DEUX CABLAGES POUR UNE REGLE. ActivationModule reste l'exemplaire unique de la regle ; le jour ou un troisieme cablage sera demande, c'est le signe qu'il faut unifier, et cet ADR devra etre repris.",
+        "LE MECANISME NE COUVRE PAS LA CONSOLIDATION D'UN admin_groupe. C'est voulu, conforme a la matrice du CDC section 6 et a ADR-L1-11 (absence d'octroi, ensemble vide, element neutre). Si la MOA veut un jour qu'un admin_groupe consolide, ce n'est PAS un reglage : c'est un octroi de droit commercial a un role qui n'en a aucun, et cela se decide en SPEC.",
+        "JE N'AI PAS MESURE le nombre de requetes SQL des deux routes : elles n'existent pas. Le budget de 20 requetes d'ARCHI-L7 reste SUPPOSE, il le dit lui-meme, et dev-backend doit le mesurer et le remonter."
+      ]
+    }
+  ],
+
+  "contraintes_perf": {
+    "_avertissement": "TOUT CE BLOC EST DEDUIT DE LA LECTURE DU CODE. JE N'AI RIEN MESURE ICI : les deux routes n'existent pas encore. Chaque chiffre est donc une PREVISION a confronter, pas un constat. dev-backend mesure et remonte ; si le reel diverge, c'est ce bloc qui est corrige par addendum, pas le code qui est tordu pour tenir une prevision.",
+
+    "budget_inchange": "GET /suivi/tableaux-de-bord/groupe et GET /pilotage/previsions/groupe restent a 5 000 ms pour dix filiales (ET-P03 et ET-03, MUST, qui concordent) et a 20 requetes (ARCHI-L7 requetes_max_tableau_de_bord, SUPPOSE et dit tel). Cet addendum ne relache aucun de ces deux budgets.",
+
+    "cout_ajoute_par_le_mecanisme": {
+      "lecture_de_core_module_filiale": "UNE requete au plus, cache froid, CONSTANTE EN N (1 comme 10 filiales). ZERO sur cache chaud (5 minutes, cles inchangees). C'est le seul cout SQL reellement ajoute.",
+      "lecture_de_core_perimetre_supervision": "ZERO REQUETE AJOUTEE SI LA PRESCRIPTION (7) EST APPLIQUEE. Le middleware appelle perimetreDeSupervision(), qui memoise ; le Global Scope appelle ensuite filialesAutorisees(), qui reutilise la memoisation au lieu de relire. SANS la prescription (7), le compte passe de 1 a 2 sur ce chemin et j'aggraverais BUG-L1-12. C'est la raison, et la seule, pour laquelle une ligne de Utilisateur.php est touchee.",
+      "double_resolution_middleware_puis_service": "VOULUE, ET GRATUITE. Le middleware doit trancher AVANT contexte.filiale (l'ordre des trois filtres n'est pas negociable) ; le service doit relire APRES, pour heriter d'un eventuel retrecissement par X-Filiale-Id. Les deux lectures portent sur des valeurs memoisees par instance (ADR-L1-03) et sur un cache : le cout est de deux appels de methode, pas de deux requetes. LA REDONDANCE EST LE PRIX DE LA CORRECTION, et elle est faible."
+    },
+
+    "ce_qui_pourrait_couter_cher_et_qui_est_ferme_d_avance": [
+      "UNE BOUCLE SUR estActif() : dix filiales, cache froid, dix requetes — la moitie du budget de 20 pour un controle de licence. Ferme par filialesActives() et par le seuil requetes_sql_d_activation_pour_N_filiales, dont la verification est une EGALITE entre 1 filiale et 10, pas un plafond.",
+      "UNE RESOLUTION DE PERIMETRE PAR FILIALE dans les agregats : dix lectures de core.perimetre_supervision pour dix filiales. Ferme par la regle d'ARCHI-L7 deja posee — le perimetre est resolu UNE FOIS, au debut, et la liste des filiale_id est passee a CHACUN des agregats.",
+      "UN N+1 SUR LES LIGNES par_filiale : un agregat par filiale au lieu d'un GROUP BY. Ferme par l'invariant d'egalite d'ET-P03, repris ici sans changement — le nombre de requetes doit etre IDENTIQUE pour 1 filiale et pour 10. UN ECART DE UN REJETTE LE LOT."
+    ],
+
+    "effet_sur_les_51_routes_existantes": "NUL, ET C'EST VERIFIABLE PLUTOT QUE DECLARE. Aucune de ces routes ne traverse le code ajoute : le nouveau middleware n'est pose sur aucune d'elles (CTRL-L7-B2 et B3), filialesActives() n'est appelee par aucune d'elles, PerimetreDeConsolidation non plus. La SEULE ligne partagee est la prescription (7) dans filialesAutorisees(), qui remplace une requete par une lecture memoisee EQUIVALENTE : elle ne peut qu'en retirer, jamais en ajouter. Les 983 tests existants sont le filet, et aucun d'eux ne doit etre modifie."
+  },
+
+  "preuve_par_inversion": {
+    "_regle": "AUCUN DES QUATRE TESTS CI-DESSOUS N'EST RECEVABLE S'IL N'A PAS ETE VU ROUGE. La procedure est la meme pour les quatre : (1) ecrire le test, (2) NEUTRALISER le mecanisme exactement comme decrit dans 'inversion', (3) LANCER et CONSIGNER LA SORTIE REELLE — le test DOIT echouer, et echouer POUR LA RAISON ATTENDUE, pas pour une erreur de fixture, (4) restaurer le mecanisme, (5) relancer et consigner le vert. Un test qui reste VERT a l'etape 3 ne prouve rien et doit etre REECRIT : il ne touche pas le mecanisme qu'il pretend verifier. PRECEDENT DU PROJET : la fuite de BUG-L4-14 n'a ete ETABLIE qu'en retirant le correctif et en constatant 200 au lieu de 404 ; c'est cette procedure, et pas une autre, qui a ferme le bug.",
+
+    "T1": {
+      "nom": "ORACLE DE LICENCE — en installation « Pilocom seul », la consolidation suivi n'existe pas",
+      "exigence": "RGL1-02, CA-18, ET-P06, ADR-L7-11 ce_que_404_protege_exactement",
+      "mise_en_place": "Un dirigeant_groupe, perimetre_supervision = [A, B]. core.module_filiale : 'suivi' INACTIF sur A ET sur B (et, dans une seconde variante, LIGNE ABSENTE — RGL1-02 : une ligne absente vaut inactive). 'pilotage' actif.",
+      "attendu": "GET /api/v1/suivi/tableaux-de-bord/groupe SANS X-Filiale-Id rend 404. Corps : l'enveloppe 404 ordinaire, AUCUN code metier, AUCUNE mention de module. Et GET /api/v1/pilotage/previsions/groupe rend 200 sur le meme compte — ce qui prouve que le 404 vient du module et non du compte.",
+      "inversion": "Dans ModuleActifSurLePerimetre::handle, remplacer la branche `if ($actives === []) abort(404);` par un `return $next($request);` inconditionnel.",
+      "ce_qu_il_faut_observer_pour_conclure_a_une_violation": "LE TEST DOIT PASSER DE 404 A 200. Un 200 ici est la definition meme de l'oracle de licence : une route d'un produit non vendu qui repond. S'il reste 404 apres neutralisation, c'est qu'un AUTRE mecanisme rend le 404 — il faut trouver lequel et recommencer, car ce n'est alors pas ce middleware qui protege."
+    },
+
+    "T2": {
+      "nom": "CLOISONNEMENT — la consolidation ne deborde pas du perimetre de supervision",
+      "exigence": "CLAUDE.md regle 2, RGL0-05, CA-04, ET-06",
+      "mise_en_place": "Trois filiales A, B, C dans le groupe, module actif sur les trois. Un dirigeant_groupe, perimetre_supervision = [A] SEULE. Des pistes, activites et devis existent dans A, dans B et dans C, en nombres DIFFERENTS et connus.",
+      "attendu": "par_filiale[] contient UNE ligne, celle de A. Les totaux valent EXACTEMENT ceux de A, et pas la somme de A+B+C. AUCUN identifiant de B ni de C n'apparait nulle part dans la reponse, y compris dans un libelle.",
+      "inversion": "Retirer le whereIn('filiale_id', $perimetreEffectif) EXPLICITE d'UN SEUL agregat — celui qui alimente par_filiale — en laissant le Global Scope en place.",
+      "ce_qu_il_faut_observer_pour_conclure_a_une_violation": "L'APPARITION D'UNE LIGNE B OU C, OU UN TOTAL SUPERIEUR A CELUI DE A. ATTENTION, PIEGE A NE PAS RATER : pour un dirigeant_groupe PUR, le Global Scope suffit et le test peut rester VERT apres inversion — ce qui ne prouve PAS que le whereIn est inutile, mais que ce compte-la n'est pas le bon temoin. C'EST T3 QUI EST LE VRAI TEMOIN DU whereIn EXPLICITE. T2 doit donc etre lance AVEC LES DEUX COMPTES, et le rapport consigne les deux sorties."
+    },
+
+    "T3": {
+      "nom": "NON-CONTAMINATION — un compte cumulant admin_groupe et dirigeant_groupe ne consolide que sur ce qu'il supervise",
+      "exigence": "ADR-L1-11 (defaut MESURE en L1 : total=7 au lieu de 2), CDC section 6, cas limite n.7 de SPEC-L1",
+      "mise_en_place": "Groupe de trois filiales A, B, C, module actif sur les trois. UN SEUL compte portant admin_groupe ET dirigeant_groupe, perimetre_supervision = [A] SEULE. Donnees dans les trois filiales, en nombres differents et connus. C'EST LE TEST LE PLUS IMPORTANT DES QUATRE : il reproduit exactement la configuration qui a produit le defaut le plus cher du projet.",
+      "attendu": "par_filiale[] contient UNE ligne, A. Les totaux sont ceux de A seule. Le compte voit par ailleurs les trois filiales sur les routes de STRUCTURE (filialesAutorisees() est inchangee, US-12 l'exige) — CE CONTRASTE FAIT PARTIE DE L'ASSERTION : le test verifie les DEUX, sans quoi il ne distingue pas « cloisonne » de « casse ».",
+      "inversion": "DEUX INVERSIONS INDEPENDANTES, ET IL FAUT LES DEUX. (a) Dans PerimetreDeConsolidation::resoudre, remplacer perimetreDeSupervision() par filialesAutorisees(). (b) Restaurer (a), puis retirer le whereIn explicite de l'agregat par_filiale.",
+      "ce_qu_il_faut_observer_pour_conclure_a_une_violation": "DANS LES DEUX CAS : l'apparition de B et de C, et des totaux egaux a A+B+C. L'inversion (a) prouve que c'est le BON ENSEMBLE qui est lu ; l'inversion (b) prouve que le whereIn EXPLICITE sert reellement a quelque chose, parce que le Global Scope de core.filiale (nature ::Structure) lit filialesAutorisees() et laisserait donc passer les trois. SI (b) RESTE VERTE, le whereIn explicite est du folklore et il faut comprendre pourquoi avant de le garder."
+    },
+
+    "T4": {
+      "nom": "PORTEE DU RELACHEMENT — aucune route non consolidee n'en beneficie",
+      "exigence": "Exigence 1 de la mission : le mecanisme n'elargit le perimetre QUE la ou la consolidation est demandee",
+      "mise_en_place": "Le meme dirigeant_groupe que T2, perimetre = [A], module actif sur A, SANS X-Filiale-Id.",
+      "attendu": "GET /api/v1/suivi/tableaux-de-bord/groupe rend 200. ET, SUR LE MEME COMPTE ET LA MEME REQUETE SANS EN-TETE : GET /api/v1/suivi/actions, GET /api/v1/suivi/articles, GET /api/v1/pilotage/pipeline, GET /api/v1/suivi/tableaux-de-bord/equipe et GET /api/v1/suivi/tableaux-de-bord/commercial rendent TOUTES 404 — comportement d'AUJOURD'HUI, inchange, parce qu'elles restent sous le middleware mono-filiale. CINQ ROUTES TEMOINS AU MOINS, choisies dans LES DEUX modules.",
+      "inversion": "Poser 'module.consolide:suivi' a la place de 'module:suivi' sur le groupe de routes de L3.",
+      "ce_qu_il_faut_observer_pour_conclure_a_une_violation": "LES ROUTES TEMOINS PASSENT DE 404 A 200. C'est la demonstration que le relachement est REEL et qu'il est BORNE : si les temoins repondaient deja 200 avant l'inversion, le relachement aurait deja fui. CE TEST EST LE PENDANT EXECUTABLE DE CTRL-L7-B2 : l'un compte les routes, l'autre constate le comportement. LES DEUX SONT EXIGES — CTRL-L7-B2 verrait un alias mal pose, T4 verrait un middleware mal ecrit, et aucun ne voit ce que l'autre voit."
+    },
+
+    "T5_non_regression": {
+      "nom": "LES 983 TESTS EXISTANTS, SANS UN SEUL MODIFIE",
+      "attendu": "php artisan test rend un nombre de tests SUPERIEUR a 983, tous verts, et `git diff --stat` sur tests/ ne montre AUCUNE ligne SUPPRIMEE ni MODIFIEE dans un fichier de test anterieur a cette mission — uniquement des fichiers AJOUTES.",
+      "pourquoi_c_est_une_assertion_et_pas_une_formalite": "Un test existant qu'on modifie pour le faire passer est la facon la plus courante de faire disparaitre une regression de securite sans la corriger. La contrainte porte sur le DIFF, pas sur la couleur."
+    }
+  },
+
+  "amendements_a_ARCHI_L7": [
+    {
+      "cible": "standards.en_tete_de_contexte_sur_les_routes_de_consolidation",
+      "action": "REMPLACER integralement par standards.en_tete_de_contexte_sur_les_routes_de_consolidation du present addendum.",
+      "motif": "Le texte d'ARCHI-L7 contient trois affirmations dont deux seulement peuvent etre vraies ensemble. C'est ma faute, et elle est nommee dans le contexte d'ADR-L7-11."
+    },
+    {
+      "cible": "seuils_qualite._requetes_max_resolution_perimetre",
+      "action": "REMPLACER la phrase « les routes de consolidation ne sont pas restreintes par X-Filiale-Id, voir standards.en_tete_de_contexte_sur_les_routes_de_consolidation » par : « les routes de consolidation SONT restreintes par X-Filiale-Id comme les autres ; le client qui veut le groupe ne l'envoie pas. L7 traverse donc bien le chemin de BUG-L1-12, et la prescription (7) d'ADR-L7-11 le ferme sur ce chemin. »",
+      "motif": "L'argument « L7 ne traverse pas ce chemin » tombe avec le renversement ci-dessus. Le laisser en l'etat laisserait croire BUG-L1-12 hors de portee de L7 alors qu'il y est traite."
+    },
+    {
+      "cible": "adr[]",
+      "action": "AJOUTER ADR-L7-11 tel qu'il figure dans ce fichier. ARCHI-L7 passe de 10 a 11 ADR.",
+      "motif": "Un ADR non inscrit dans le contrat de reference sera defait par le premier arrivant."
+    }
+  ],
+
+  "amendements_a_API_L7": [
+    {
+      "cible": "paths./suivi/tableaux-de-bord/groupe.get.description et paths./pilotage/previsions/groupe.get.description",
+      "action": "REMPLACER l'AVERTISSEMENT BLOQUANT (« LIRE ECART-L7-01 AVANT DE CODER CETTE ROUTE ») par le mecanisme tranche : groupe de routes dedie, middleware 'module.consolide:<m>', perimetre = perimetreDeSupervision() INTERSECTE filiales ou le module est actif, whereIn explicite sur chaque agregat, et la regle d'en-tete renversee.",
+      "motif": "L'avertissement a joue son role : il a fait remonter l'arbitrage au bon endroit. Le laisser apres l'arbitrage ferait hesiter dev-backend devant un point tranche."
+    },
+    {
+      "cible": "paths./suivi/tableaux-de-bord/groupe.get.responses.403 (cause 1) — et son equivalent pilotage",
+      "action": "RETIRER la cause (1). LE CODE REELLEMENT OBSERVE EST 404 pour tout appelant qui n'est pas dirigeant_groupe — admin_groupe, dg_filiale, responsable_commercial et commercial compris — parce que perimetreDeSupervision() rend [] pour eux et que le middleware de module s'execute AVANT la Policy. LA CAUSE (2) SURVIT SANS CHANGEMENT : X-Filiale-Id hors perimetre rend 403 et est journalise, ContexteFiliale etant inchange.",
+      "motif": "Un contrat qui publie un code jamais rendu est un contrat qui ment, meme quand il ment dans le sens sur. Et le 404 est ici la BONNE reponse : il fuit strictement moins qu'un 403 et il arrive plus tot dans la chaine."
+    },
+    {
+      "cible": "paths./suivi/tableaux-de-bord/groupe.get.responses.200.description — et son equivalent pilotage",
+      "action": "AMENDER : « UN PERIMETRE DE SUPERVISION VIDE REND 404, ET NON 200 » — le middleware de module ne peut pas verifier l'activation sur un ensemble vide, et le laisser passer rendrait une route de produit non vendu visible en installation mono-produit. LE 200 AVEC par_filiale = [] RESTE PUBLIE ET RESTE ATTEIGNABLE : perimetre NON vide, mais vide apres intersection avec ?filiale_id, ou reduit par X-Filiale-Id a une filiale sans donnee.",
+      "motif": "Le confort d'un message parlant perd contre la fermeture d'un oracle de licence — securite avant fiabilite, premier rang de l'ordre de priorite."
+    },
+    {
+      "cible": "components.parameters.FilialeContexte, sur les deux chemins de consolidation UNIQUEMENT",
+      "action": "AMENDER la description : sur ces deux routes, X-Filiale-Id RETRECIT la consolidation a la filiale designee. LE CLIENT QUI VEUT LE GROUPE NE L'ENVOIE PAS. La restriction fine se fait par ?filiale_id, qui est INTERSECTE et ne rend jamais 403.",
+      "motif": "C'est la seule chose que dev-frontend doit retenir de tout cet addendum, et elle doit etre a l'endroit ou il la cherchera."
+    },
+    {
+      "cible": "x-ecarts-constates.ECART-L7-01",
+      "action": "MARQUER TRANCHE, renvoyer vers ADR-L7-11, et consigner l'issue retenue : NI (1), NI (2) SEULE, NI (3) SEULE — une quatrieme, qui combine l'esprit de (2) et de (3) SANS TOUCHER AUCUN MIDDLEWARE EXISTANT. L'analyse des trois issues etait juste ; il lui manquait l'observation que le blocage (b) n'en est un que si le client envoie l'en-tete.",
+      "motif": "Un ecart qu'on laisse ouvert apres arbitrage se fait re-arbitrer."
+    }
+  ],
+
+  "confirmations_d_ecarts": [
+    {
+      "id": "ECART-L7-03",
+      "verdict": "CONFIRME SANS RESERVE. Modules\\Core\\Services\\LectureNotification, marquerLue() et marquerToutesLues(), producteur du 409 'notification_deja_lue'. CLAUDE.md interdit la logique metier dans un controleur et la regle du code d'erreur exige qu'un code nomme son producteur : API-L7 a comble un manque d'ARCHI-L7, il ne l'a pas contourne.",
+      "point_a_trancher_qu_API_L7_a_signale": "Le seuil ecrivains_de_core_notification ne compte que les INSERTIONS et ne verrait donc pas un UPDATE. JE LE LAISSE TEL QUEL, et c'est une decision : le seuil protege l'invariant « une seule source d'EMISSION » (ADR-L7-01), pas « une seule source d'ECRITURE ». Elargir la commande aux UPDATE ferait remonter LectureNotification, qui est legitime, et le seuil crierait au loup des sa premiere execution — BUG-L6-03, cinquieme occurrence. LE SEUIL RESTE A UN ECRIVAIN AU SENS OU IL EST MESURE, et son libelle doit dire EMISSION et non ECRITURE."
+    },
+    {
+      "id": "ECART-L7-04",
+      "verdict": "CONFIRME SANS RESERVE. Modules\\Core\\Services\\DeviseDeConsolidation::exigerPerimetreHomogene(), dans core, consomme par les deux services de consolidation. Le raisonnement d'ARB-L7-10 est le mien et je le reprends mot pour mot : calculable a partir de core seul, donc un exemplaire dans core.",
+      "precision_ajoutee_par_cet_addendum": "LE CONTROLE DE DEVISE PORTE SUR LE PERIMETRE EFFECTIF, c'est-a-dire APRES l'intersection avec les filiales ou le module est actif ET apres ?filiale_id. SANS CETTE PRECISION, une filiale en devise etrangere qui N'EST PAS dans le perimetre consolide ferait echouer en 409 une consolidation parfaitement homogene — un refus sur une filiale qui n'entre meme pas dans le calcul. Le cout reel est nul aujourd'hui (tout le groupe est en XOF, ADR-L0-06), mais un 409 injustifiable est un defaut qui ne se diagnostique pas."
+    }
+  ],
+
+  "ambiguites_moa_a_trancher": [
+    {
+      "id": "AMB-L7-A11",
+      "objet": "Que doit voir un dirigeant_groupe dont le perimetre melange des filiales AVEC et SANS le module ?",
+      "cas_concret": "Perimetre = [A, B]. Le CRM ('suivi') a ete vendu a A, pas a B. La consolidation groupe du CRM doit-elle couvrir A seule, ou A et B ?",
+      "ce_que_j_ai_decide_EN_ATTENDANT": "A SEULE. Le perimetre effectif est INTERSECTE avec les filiales ou le module est actif.",
+      "pourquoi_je_tranche_sans_attendre": "Parce que la decision par defaut doit etre la PLUS ETROITE. Inclure B reviendrait a livrer le reporting consolide du CRM sur une filiale qui ne l'a pas achete — une question de licence, pas de technique. Un retrecissement ne fuit jamais ; un elargissement, si. On peut elargir plus tard sur decision MOA ; on ne peut pas defaire une donnee deja montree.",
+      "ce_que_la_MOA_doit_confirmer_OU_INFIRMER": "Que la consolidation CRM d'un groupe ne porte QUE sur les filiales ayant achete le CRM. SI ELLE INFIRME, le changement est LOCALISE : PerimetreDeConsolidation::resoudre cesse d'intersecter avec filialesActives() — UNE LIGNE — et le middleware garde son role d'anti-oracle inchange. AUCUNE URGENCE : le defaut par defaut est le sur.",
+      "bloquant": false
+    },
+    {
+      "id": "AMB-L7-A12",
+      "objet": "Un dirigeant_groupe dont core.perimetre_supervision est VIDE recevra 404 sur les deux ecrans de consolidation.",
+      "ce_que_j_ai_decide": "404, pour la raison ecrite dans ADR-L7-11 ce_que_404_protege_exactement : laisser passer un perimetre vide obligerait le filtre de module a ne rien verifier du tout.",
+      "ce_que_la_MOA_doit_SAVOIR_plutot_que_trancher": "Ce n'est pas un arbitrage metier, c'est une consequence de securite. Mais un directeur general qui recoit 404 appellera le support et le support cherchera un defaut de route. IL FAUT DONC QUE LE SUPPORT SACHE, et que l'attribution d'un perimetre de supervision figure dans la procedure de creation d'un compte dirigeant_groupe. C'est une consigne d'exploitation, pas un correctif.",
+      "bloquant": false
+    },
+    {
+      "id": "AMB-L7-A13",
+      "objet": "admin_groupe ne consolidera jamais, sur aucun des deux ecrans.",
+      "ce_que_j_ai_decide": "Confirme et rendu STRUCTUREL : le middleware le refuse en 404 avant meme la Policy, parce que perimetreDeSupervision() rend [] pour lui.",
+      "justification": "Matrice du CDC section 6 et ADR-L1-11 : admin_groupe est une ABSENCE D'OCTROI commercial, ensemble vide, element NEUTRE de l'union. C'est deja le droit en vigueur, cet addendum ne fait que le rendre mecanique au lieu de declaratif.",
+      "ce_que_la_MOA_doit_savoir": "Si elle veut un jour qu'un administrateur groupe voie la consolidation, CE N'EST PAS UN REGLAGE : c'est l'octroi d'un droit commercial a un role qui n'en a aucun, cela se decide en SPEC et cela remet en cause ADR-L1-11. La reponse d'exploitation immediate est de donner AUSSI le role dirigeant_groupe a cette personne, avec un perimetre explicite — le cumul est prevu par le CDC et fonctionne.",
+      "bloquant": false
+    }
+  ],
+
+  "fichiers_a_modifier": {
+    "_regle": "CETTE LISTE EST FERMEE. Un fichier qui n'y figure pas et qui apparait dans le diff de la mission d'execution est un ecart a justifier en revue.",
+    "crees": [
+      "app/Modules/Core/Http/Middleware/ModuleActifSurLePerimetre.php",
+      "app/Modules/Core/Services/PerimetreDeConsolidation.php",
+      "tests/Feature/Core/ModuleActifSurLePerimetreTest.php  (T1, T4, et les quatre branches du middleware)",
+      "tests/Feature/Core/PerimetreDeConsolidationTest.php   (T3, non-contamination)",
+      "tests/Feature/Suivi/TableauDeBordGroupeTest.php       (T2 cote suivi)",
+      "tests/Feature/Pilotage/PrevisionGroupeTest.php        (T2 cote pilotage)"
+    ],
+    "modifies": [
+      "bootstrap/app.php — UNE ligne : l'alias 'module.consolide'. AUCUNE autre.",
+      "routes/api.php — DEUX groupes de routes nouveaux, UNE route chacun. Les groupes existants ne sont pas touches.",
+      "app/Modules/Core/Services/ActivationModule.php — UNE methode ajoutee, filialesActives(). estActif(), definir(), activer(), desactiver(), modulesActifsPour() et la cle de cache : INCHANGEES.",
+      "app/Modules/Core/Models/Utilisateur.php — prescription (7) d'ADR-L7-11, branche dirigeant_groupe de filialesAutorisees(), lignes 186-191. AUCUNE autre ligne."
+    ],
+    "interdits_en_ecriture": [
+      "app/Modules/Core/Http/Middleware/ModuleActif.php      — empreinte 80b1fcf3f7c0ab74188b550e29f1dcbfe96224b36475292819c9a9120396ccd7",
+      "app/Modules/Core/Http/Middleware/ContexteFiliale.php  — empreinte d33f787d888fab4bb779c31aab6c5a5c56a4e6fcd82ec3876017ca7e4e04bf9d",
+      "app/Modules/Core/Models/Scopes/FiltragePerimetreFiliale.php",
+      "app/Modules/Core/Contracts/ExposeFilialesAutorisees.php — le contrat n'est PAS etendu",
+      "tout fichier de tests/ anterieur a cette mission — voir T5"
+    ]
+  },
+
+  "criteres_d_acceptation_de_la_mission_d_execution": [
+    "CTRL-L7-A rend les DEUX empreintes publiees, a l'identique. C'est le premier critere et il se verifie en trois secondes.",
+    "CTRL-L7-B2 rend EXACTEMENT 2, et CTRL-L7-B3 rend EXACTEMENT 2 sur les deux chemins nommes.",
+    "CTRL-L7-B1 rend une valeur SUPERIEURE OU EGALE a 51 — jamais inferieure.",
+    "CTRL-L7-C rend 0. CTRL-L7-E rend EXACTEMENT UNE ligne, ComptesDetenus.php:32.",
+    "T1, T2, T3 et T4 ont ete VUS ROUGE avant d'etre verts, et LA SORTIE REELLE DES CINQ INVERSIONS est consignee dans le rapport de mission — code HTTP observe, lignes, valeurs. Sans ces sorties, la mission est REJETEE quelle que soit la couleur finale.",
+    "T5 : le nombre de tests est superieur a 983, tous verts, et le diff de tests/ ne contient AUCUNE ligne supprimee ou modifiee dans un fichier anterieur.",
+    "composer analyse rend 0 erreur (Larastan niveau 6, memory_limit 256M — BUG-L4-06). ./vendor/bin/pint --test passe.",
+    "La couverture de ModuleActifSurLePerimetre et de PerimetreDeConsolidation est de 100 %, lignes ET branches.",
+    "Le nombre de requetes SQL des deux routes est MESURE et REMONTE, avec 1 filiale et avec 10, et l'EGALITE entre les deux est etablie. Si le reel depasse 20 sans qu'aucun N+1 n'existe, c'est le seuil qui est corrige par addendum, pas le code qui est tordu.",
+    "Les lectures de core.perimetre_supervision sur une route de consolidation sont MESUREES avant et apres la prescription (7), et LES DEUX CHIFFRES sont remontes — y compris s'ils contredisent ma deduction.",
+    "AUCUNE migration, AUCUNE table, AUCUNE colonne : `ls database/migrations/*/` rend la meme liste qu'avant."
+  ],
+
+  "dette_assumee": [
+    {
+      "objet": "API-L7 decrit, sur les deux routes de consolidation, des codes HTTP qui ne seront pas observes",
+      "raison": "Le tech-lead n'a pas le droit d'ecrire dans un contrat d'API deja publie ; la repercussion appartient a l'agent qui tient API-L7.",
+      "consequence": "Tant que l'amendement n'est pas applique, dev-frontend lira 403 la ou il observera 404, et un dirigeant au perimetre vide lira 200 la ou il observera 404. Deux documents decriraient ces routes et un seul dirait la verite.",
+      "date": "2026-09-24",
+      "echeance": "AVANT que dev-backend n'ouvre la mission d'execution de L7."
+    },
+    {
+      "objet": "DEUX MIDDLEWARES DE MODULE POUR UNE SEULE QUESTION",
+      "raison": "L'ordre des trois filtres n'est pas negociable et le filtre 1 mono-filiale ne sait pas repondre pour un compte groupe. Unifier les deux en un seul middleware parametre aurait exige de modifier ModuleActif, donc de toucher un filtre de securite sous 51 routes — le cout que cet addendum a precisement refuse de payer.",
+      "consequence": "Un developpeur peut poser le mauvais alias. Le filet est CTRL-L7-B2 (chiffre a 2) et T4 (comportement des routes temoins), pas la vigilance. La REGLE, elle, reste en un seul exemplaire dans ActivationModule : si les deux middlewares se mettent un jour a diverger sur la regle et non sur le cablage, cette decision devra etre reprise.",
+      "date": "2026-09-24",
+      "echeance": "Revue a la prochaine occasion de toucher ModuleActif — pas avant : un refactoring de filtre de securite sans besoin qui le porte serait exactement la faute que ce contrat interdit."
+    },
+    {
+      "objet": "TableauDeBordPolicy::voirGroupe() devient une defense en profondeur non observable en HTTP",
+      "raison": "Le middleware refuse en 404, avant la Policy, tout appelant dont perimetreDeSupervision() est vide — c'est-a-dire tout appelant qui n'est pas dirigeant_groupe.",
+      "consequence": "Aucune branche de refus de cette Policy ne se constate par un appel HTTP. ELLE RESTE OBLIGATOIRE (endpoints_de_L7_sans_policy = 0) et SON TEST UNITAIRE DE REFUS RESTE. La revue n'a pas le droit de la retirer au motif qu'elle serait morte : elle est le filet du jour ou quelqu'un deplacera la route.",
+      "date": "2026-09-24",
+      "echeance": "Permanent — a reverifier a chaque revue de Policy."
+    },
+    {
+      "objet": "BUG-L1-12 n'est ferme que SUR LE CHEMIN DE CONSOLIDATION, et seulement si la prescription (7) est appliquee",
+      "raison": "Le defaut mesure a 2 vit sur le chemin X-Filiale-Id de L1. La prescription (7) partage la memoisation entre filialesAutorisees() et perimetreDeSupervision(), ce qui le ferme partout ou les deux sont appelees dans la meme requete — mais je ne l'ai PAS MESURE, je le DEDUIS de la lecture du code.",
+      "consequence": "Si la mesure de dev-backend montre que le compte reste a 2, BUG-L1-12 reste ouvert et cet addendum n'y aura rien change. Ce serait une deduction fausse de ma part, et elle devra etre ecrite comme telle, pas effacee.",
+      "date": "2026-09-24",
+      "echeance": "Mesure exigee dans le rapport de la mission d'execution."
+    },
+    {
+      "objet": "Les budgets de 20 requetes et de 5 000 ms restent SUPPOSES",
+      "raison": "Les deux routes n'existent pas ; ARCHI-L7 le disait deja de son propre seuil.",
+      "consequence": "Une consolidation de dix filiales pourrait depasser l'un des deux sans qu'aucun N+1 n'existe. LA REGLE EST ECRITE D'AVANCE : c'est alors le SEUIL qui est corrige par addendum, jamais le code qu'on tord pour tenir un chiffre invente.",
+      "date": "2026-09-24",
+      "echeance": "Fin de la mission d'execution de L7."
+    }
+  ],
+
+  "_verification": {
+    "commande_de_validation": "node ~/.claude/equipe/outils/valider-contrat.mjs ARCHI .claude/orchestration/contrats/ARCHI-L7-ADDENDUM.json",
+    "resultat": "CONFORME",
+    "_ce_que_cette_conformite_NE_prouve_PAS": "Ce validateur ne controle QUE la presence et la non-vacuite de six cles : stack, standards, seuils_qualite, modele_donnees, conventions, adr. Il ne lit pas une ligne du contenu, il ne verifie aucun chiffre, il ne sait pas si la decision est juste. CE QUI PROUVE QUELQUE CHOSE, dans ce contrat, ce sont les six commandes de _commandes_de_verification que j'ai LANCEES sur le depot le 24/09/2026 et dont j'ai publie la sortie reelle — et, apres la mission d'execution, les cinq inversions vues rouge.",
+    "audit_de_schema": "node ~/.claude/equipe/outils/auditer-schema.mjs .claude/orchestration/contrats/ARCHI-L7-ADDENDUM.json — SORTIE REELLE, RAPPORTEE ET NON RESUMEE : « 8 anomalie(s) : 0 bloquante(s), 8 avertissement(s) », code de sortie 0. AUCUNE cle etrangere sans index, aucune entite a volume eleve sans index, aucun volume non declare : les trois causes bloquantes sont toutes a zero.",
+    "les_huit_avertissements_un_par_un": "SIX sont des cibles de cle etrangere non recopiees — core.utilisateur (x4) et core.filiale (x2). C'est VOULU : recopier ces deux tables ici creerait deux descriptions concurrentes d'une meme table, et ARCHI-L1 fait foi. Meme choix, meme sortie, qu'ARCHI-L1-ADDENDUM et ARCHI-L4-ADDENDUM (5 avertissements de la meme famille le 23/09/2026).\n\nLES DEUX AUTRES SONT UN FAUX POSITIF DE L'OUTIL, ET JE LE DIS PLUTOT QUE DE TORDRE LE FICHIER POUR LE FAIRE DISPARAITRE : « utilisateur_id + filiale_id » et « filiale_id + module » sont des UNICITES COMPOSITES ; auditer-schema.mjs lit chaque entree de unicite[] comme UN NOM DE COLONNE (ligne 88) et ne trouve evidemment pas de colonne portant ce nom. Les deux index existent bel et bien en base, sur les colonnes qui existent bel et bien (migrations 2026_09_15_000016 et 000017, lues aujourd'hui). MEME FAMILLE QUE BUG-L6-03 : un controle qui signale une violation inexistante. Je ne recris PAS le modele pour verdir l'outil — le modele est juste, l'outil est approximatif sur les unicites composites, et c'est l'outil qui est partage et hors de mon perimetre d'ecriture.",
+    "ce_qui_reste_a_prouver_et_que_ce_fichier_ne_prouve_pas": "La justesse de la decision ne sera etablie que par les cinq inversions de preuve_par_inversion, VUES ROUGE, avec leur sortie reelle consignee. Tant qu'elles ne sont pas lancees, cet addendum est un raisonnement appuye sur six commandes de constat — pas une demonstration."
+  }
+}
