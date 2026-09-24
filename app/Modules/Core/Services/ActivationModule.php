@@ -50,6 +50,70 @@ class ActivationModule
     }
 
     /**
+     * ARCHI-L7-ADDENDUM, ADR-L7-11 decision (2) — INTERSECTION de
+     * $filialeIds avec les filiales ou $module est actif, en AU PLUS UNE
+     * requete SQL sur core.module_filiale, quel que soit le nombre de
+     * filiales (seuils_qualite.requetes_sql_d_activation_pour_N_filiales = 1,
+     * ET-P03 plafonne a 10). JAMAIS une boucle sur estActif() : dix
+     * filiales en cache froid couteraient dix requetes, la moitie du budget
+     * de 20 pour un simple controle de licence.
+     *
+     * MEMES CLES DE CACHE QUE estActif() (« module:{filialeId}:{module} »)
+     * ET MEME VOIE D'INVALIDATION (definir()) : aucune cle nouvelle n'est
+     * introduite, une desactivation reste donc immediate (CA-18, ET-P06)
+     * sur ce chemin comme sur l'autre.
+     *
+     * @param  list<int>  $filialeIds
+     * @return list<int>
+     */
+    public function filialesActives(array $filialeIds, string $module): array
+    {
+        if ($filialeIds === []) {
+            return [];
+        }
+
+        $cles = [];
+
+        foreach ($filialeIds as $filialeId) {
+            $cles[$filialeId] = $this->cle($filialeId, $module);
+        }
+
+        $enCache = Cache::many(array_values($cles));
+
+        $manquantes = [];
+
+        foreach ($cles as $filialeId => $cle) {
+            if (! array_key_exists($cle, $enCache) || $enCache[$cle] === null) {
+                $manquantes[] = $filialeId;
+            }
+        }
+
+        if ($manquantes !== []) {
+            // UNE SEULE requete SQL pour TOUTES les filiales manquantes du
+            // cache : whereIn, jamais un value() par filiale.
+            $actives = ModuleFiliale::query()
+                ->whereIn('filiale_id', $manquantes)
+                ->where('module', $module)
+                ->where('actif', true)
+                ->pluck('filiale_id')
+                ->all();
+
+            $activesIndex = array_flip($actives);
+
+            foreach ($manquantes as $filialeId) {
+                $valeur = array_key_exists($filialeId, $activesIndex);
+                Cache::put($cles[$filialeId], $valeur, now()->addMinutes(self::DUREE_CACHE_MINUTES));
+                $enCache[$cles[$filialeId]] = $valeur;
+            }
+        }
+
+        return array_values(array_filter(
+            $filialeIds,
+            fn (int $filialeId): bool => (bool) ($enCache[$cles[$filialeId]] ?? false),
+        ));
+    }
+
+    /**
      * US-15, CA-13 — modules actifs a exposer sur GET /moi. Un compte
      * groupe (filiale_id null) n'a pas de filiale a interroger.
      *

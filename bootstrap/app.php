@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Modules\Core\Http\Middleware\ContexteFiliale;
 use Modules\Core\Http\Middleware\ModuleActif;
+use Modules\Core\Http\Middleware\ModuleActifSurLePerimetre;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -48,6 +49,11 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'module' => ModuleActif::class,
             'contexte.filiale' => ContexteFiliale::class,
+            // ARCHI-L7-ADDENDUM, ADR-L7-11 decision (1) — cablage
+            // MULTI-filiale de la MEME regle d'activation, reserve aux DEUX
+            // routes de consolidation (CTRL-L7-B2 = 2). ModuleActif
+            // ci-dessus reste INCHANGE AU BIT PRES (CTRL-L7-A).
+            'module.consolide' => ModuleActifSurLePerimetre::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

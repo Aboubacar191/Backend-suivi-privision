@@ -31,10 +31,12 @@ use Modules\Suivi\Policies\LigneDevisPolicy;
 use Modules\Suivi\Policies\ModeleEditionPolicy;
 use Modules\Suivi\Policies\SolutionExistantePolicy;
 use Modules\Suivi\Policies\SpectrePolicy;
+use Modules\Suivi\Policies\TableauDeBordPolicy;
 use Modules\Suivi\Policies\ValidationDevisPolicy;
 use Modules\Suivi\Services\ChargePortefeuille;
 use Modules\Suivi\Services\ComptesDetenus;
 use Modules\Suivi\Services\SpectreDecisionProvider;
+use Modules\Suivi\Services\TableauDeBord;
 
 /**
  * Point d'entree du module suivi (app/Modules/Suivi) — CRM Groupe.
@@ -121,5 +123,10 @@ class SuiviServiceProvider extends ServiceProvider
         // sur la classe de SERVICE (aucun modele Eloquent dedie n'existe
         // pour cette vue agregee) : Gate::policy() n'exige pas un modele.
         Gate::policy(ChargePortefeuille::class, ChargePortefeuillePolicy::class);
+
+        // ARCHI-L7-ADDENDUM, ADR-L7-11 — meme patron : aucun modele Eloquent
+        // dedie pour la vue de consolidation GET /suivi/tableaux-de-bord/
+        // groupe. endpoints_de_L7_sans_policy = 0.
+        Gate::policy(TableauDeBord::class, TableauDeBordPolicy::class);
     }
 }

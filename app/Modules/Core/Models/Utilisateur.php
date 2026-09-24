@@ -184,10 +184,19 @@ class Utilisateur extends Authenticatable implements ExposeFilialesAutorisees
         }
 
         if ($this->hasRole('dirigeant_groupe')) {
-            $filiales = array_merge($filiales, PerimetreSupervision::query()
-                ->where('utilisateur_id', $this->getKey())
-                ->pluck('filiale_id')
-                ->all());
+            // ARCHI-L7-ADDENDUM, ADR-L7-11 decision (7) — appelle
+            // perimetreDeSupervision() au lieu de relire
+            // core.perimetre_supervision : STRICTEMENT EQUIVALENT a
+            // l'interieur de ce `if` (meme table, meme filtre, meme
+            // colonne), et l'appel partage desormais la memoisation de
+            // perimetreDeSupervision() au lieu de relire la table une
+            // seconde fois. SANS cette de-duplication, Modules\Core\Http\
+            // Middleware\ModuleActifSurLePerimetre (qui appelle
+            // perimetreDeSupervision()) suivi du Global Scope (qui appelle
+            // filialesAutorisees()) liraient core.perimetre_supervision
+            // DEUX FOIS sur le chemin de consolidation, aggravant
+            // BUG-L1-12 sur les deux routes les plus lourdes du lot.
+            $filiales = array_merge($filiales, $this->perimetreDeSupervision());
         }
 
         if ($this->filiale_id !== null && $this->hasAnyRole(['commercial', 'responsable_commercial', 'dg_filiale'])) {

@@ -501,25 +501,39 @@ class HypothesesHttpTest extends TestCase
     }
 
     /**
-     * dirigeant_groupe, X-Filiale-Id fourni. MESURE, PAS SUPPOSEE : DEUX
-     * lectures de core.perimetre_supervision, et non une seule.
+     * dirigeant_groupe, X-Filiale-Id fourni. MESURE, PAS SUPPOSEE : UNE
+     * SEULE lecture de core.perimetre_supervision.
      *
-     * ECART SIGNALE AU RAPPORT DE LIVRAISON, PAS ABSORBE : ARCHI-L6
-     * seuils_qualite.requetes_max_resolution_perimetre le dit lui-meme —
-     * « RESERVE HONNETE reconduite de L3 et L5 : BUG-L1-12 (ouvert) mesure 2
-     * sur le chemin X-Filiale-Id. Je ne declare pas ce seuil tenu sur ce
-     * chemin. » Cause racine, HORS PERIMETRE de la mission L6c (Core/L1,
-     * jamais touche ici) : Utilisateur::filialesAutorisees() et
-     * Utilisateur::perimetreDeSupervision() sont DEUX CACHES MEMOISES
-     * DISTINCTS, chacun executant SA PROPRE requete sur
-     * core.perimetre_supervision. Modules\Core\Http\Middleware\ContexteFiliale
-     * appelle filialesAutorisees() (requete 1) pour verifier l'appartenance
-     * au perimetre AVANT de retrecir ; Utilisateur::restreindreFilialesAutoriseesA()
-     * appelle ENSUITE perimetreDeSupervision() pour la premiere fois
-     * (requete 2, cache encore froid). Ce test FIGE la mesure reelle plutot
-     * que de pretendre un invariant que le code ne tient pas sur ce chemin.
+     * SEUIL DESORMAIS TENU SUR CE CHEMIN. seuils_qualite
+     * .requetes_max_resolution_perimetre = 1 (ARCHI-L1, reconduit par
+     * ARCHI-L3 a ARCHI-L6 avec une « RESERVE HONNETE » tant que BUG-L1-12
+     * restait ouvert) n'est plus une cible : il est mesure a 1 ici.
+     * BUG-L1-12 — « declare non negociable, mesure a 2 sur le chemin
+     * X-Filiale-Id » — est CLOS sur ce chemin. Verifie par QA-L1-12
+     * (iteration 1) : 1 en execution isolee comme dans la suite complete.
+     *
+     * CE TEST A CHANGE DE NATURE : il ne fige plus un ecart constate, il
+     * GARDE la non-regression. S'il rend 2, la duplication est REVENUE et
+     * BUG-L1-12 se rouvre — ne pas ajuster l'attendu, chercher la cause.
+     *
+     * MECANISME QUI L'A FERMEE, pour ne pas le rechercher : la duplication
+     * venait de DEUX CACHES MEMOISES DISTINCTS lisant chacun la meme table.
+     * Sur ce chemin, Modules\Core\Http\Middleware\ContexteFiliale appelle
+     * filialesAutorisees() (via VerifiePerimetre::dansLePerimetre) pour
+     * verifier l'appartenance au perimetre AVANT de retrecir, puis
+     * Utilisateur::restreindreFilialesAutoriseesA() appelle
+     * perimetreDeSupervision() — deux caches froids, donc deux SELECT.
+     * La mission L7c (ARCHI-L7-ADDENDUM, ADR-L7-11 decision (7)) a fait
+     * appeler perimetreDeSupervision() par la branche 'dirigeant_groupe' de
+     * Utilisateur::filialesAutorisees() au lieu d'y relire la table :
+     * changement AU NIVEAU DU MODELE, donc global, et non limite aux deux
+     * routes de consolidation qu'il visait. Le premier des deux appels
+     * chauffe desormais le cache de l'autre. REGRESSION A SURVEILLER :
+     * toute reintroduction d'une lecture directe de PerimetreSupervision
+     * dans filialesAutorisees() (ou dans tout appelant place avant le
+     * retrecissement) ramene le compte a 2.
      */
-    public function test_lectures_de_perimetre_supervision_sur_le_suivi_de_periode_mesurees_a_deux(): void
+    public function test_lectures_de_perimetre_supervision_sur_le_suivi_de_periode_tenues_a_une(): void
     {
         [$responsable, $jeuId] = $this->creerJeuBrouillon();
 
@@ -544,7 +558,7 @@ class HypothesesHttpTest extends TestCase
 
         DB::disableQueryLog();
 
-        $this->assertSame(2, $lectures, 'BUG-L1-12 (ouvert) : mesure a 2 sur le chemin X-Filiale-Id, non a 1. Si ce test rend 1, BUG-L1-12 est clos et ce commentaire est perime.');
+        $this->assertSame(1, $lectures, 'GARDE-FOU DE NON-REGRESSION (BUG-L1-12, clos). seuils_qualite.requetes_max_resolution_perimetre = 1 est TENU sur le chemin X-Filiale-Id : core.perimetre_supervision doit etre lue EXACTEMENT UNE FOIS par requete HTTP. Si ce test rend 2, la duplication est revenue : la branche dirigeant_groupe de Utilisateur::filialesAutorisees() relit la table au lieu de deleguer a perimetreDeSupervision() (ARCHI-L7-ADDENDUM, ADR-L7-11 decision (7)) — ContexteFiliale resout alors le perimetre deux fois, une fois pour verifier l appartenance, une fois pour retrecir. Corriger la cause, jamais l attendu.');
     }
 
     /**

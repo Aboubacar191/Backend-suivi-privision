@@ -32,6 +32,8 @@ use Modules\Pilotage\Policies\GrilleScoringPolicy;
 use Modules\Pilotage\Policies\JeuHypothesesPolicy;
 use Modules\Pilotage\Policies\LigneOffrePolicy;
 use Modules\Pilotage\Policies\ProbabiliteHistoriquePolicy;
+use Modules\Pilotage\Policies\TableauDeBordPolicy;
+use Modules\Pilotage\Services\TableauDeBord;
 
 /**
  * Point d'entree du module pilotage (app/Modules/Pilotage) — Pilocom.
@@ -98,6 +100,11 @@ class PilotageServiceProvider extends ServiceProvider
         Gate::policy(Evaluation::class, EvaluationPolicy::class);
         Gate::policy(ProbabiliteHistorique::class, ProbabiliteHistoriquePolicy::class);
         Gate::policy(JeuHypotheses::class, JeuHypothesesPolicy::class);
+
+        // ARCHI-L7-ADDENDUM, ADR-L7-11 — meme patron : aucun modele Eloquent
+        // dedie pour la vue de consolidation GET /pilotage/previsions/groupe.
+        // endpoints_de_L7_sans_policy = 0.
+        Gate::policy(TableauDeBord::class, TableauDeBordPolicy::class);
     }
 
     /**

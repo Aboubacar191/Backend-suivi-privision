@@ -28,6 +28,7 @@ use Modules\Pilotage\Http\Controllers\HypothesesController;
 use Modules\Pilotage\Http\Controllers\LigneOffreController;
 use Modules\Pilotage\Http\Controllers\PipelineController;
 use Modules\Pilotage\Http\Controllers\PisteEnAttenteEntreeController;
+use Modules\Pilotage\Http\Controllers\PrevisionsController;
 use Modules\Pilotage\Http\Controllers\ProbabiliteController;
 use Modules\Pilotage\Http\Controllers\SuiviPeriodeController;
 use Modules\Suivi\Http\Controllers\ActionSuiviController;
@@ -40,6 +41,7 @@ use Modules\Suivi\Http\Controllers\LigneDevisController;
 use Modules\Suivi\Http\Controllers\PdfDevisController;
 use Modules\Suivi\Http\Controllers\SpectrePisteController;
 use Modules\Suivi\Http\Controllers\SpectreTiersController;
+use Modules\Suivi\Http\Controllers\TableauDeBordController;
 use Modules\Suivi\Http\Controllers\ValidationDevisController;
 use Modules\Suivi\Http\Controllers\VersionDevisController;
 
@@ -378,4 +380,29 @@ Route::prefix('v1/pilotage')->middleware(['auth:sanctum', 'module:pilotage', 'co
     Route::post('/cascade/simuler', [CascadeController::class, 'simuler']);
 
     Route::get('/suivi-periode', [SuiviPeriodeController::class, 'show']);
+});
+
+/*
+|--------------------------------------------------------------------------
+| L7 : consolidation multi-filiales (mission L7c, ARCHI-L7-ADDENDUM,
+| ADR-L7-11)
+|--------------------------------------------------------------------------
+|
+| DEUX groupes DEDIES, chacun UNE SEULE route, portant le middleware NOUVEAU
+| 'module.consolide:<module>' (Modules\Core\Http\Middleware\
+| ModuleActifSurLePerimetre) EN PREMIER — jamais 'module:<module>'. Les
+| middlewares 'module' et 'contexte.filiale' des groupes ci-dessus restent
+| INCHANGES AU BIT PRES (CTRL-L7-A). AUCUNE autre route ne rejoint ces deux
+| groupes, ni en L7 ni apres, sans un nouvel addendum
+| (CTRL-L7-B2 = 2, CTRL-L7-B3 = 2).
+|
+| X-Filiale-Id RETRECIT la consolidation sur ces deux routes (regle
+| renversee par ADR-L7-11) : le client qui veut le groupe ne l'envoie pas.
+*/
+Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module.consolide:suivi', 'contexte.filiale'])->group(function (): void {
+    Route::get('/tableaux-de-bord/groupe', [TableauDeBordController::class, 'groupe']);
+});
+
+Route::prefix('v1/pilotage')->middleware(['auth:sanctum', 'module.consolide:pilotage', 'contexte.filiale'])->group(function (): void {
+    Route::get('/previsions/groupe', [PrevisionsController::class, 'groupe']);
 });
