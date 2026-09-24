@@ -264,6 +264,32 @@ case "$commande" in
         export APP_ENV=testing
         export LARAVEL_PARALLEL_TESTING=1
         export TEST_TOKEN="$jeton"
+        # BUG-L7-05 (docs/dette-bugs.md) : "php artisan test" delegue
+        # l'execution reelle a un DEUXIEME processus PHP tout neuf
+        # (NunoMaduro\Collision\...\TestCommand::binary(), via
+        # Symfony\Component\Process -> vendor/pestphp/pest/bin/pest), qui
+        # repart du php.ini par defaut -- un "-d memory_limit=..." pose sur
+        # cette commande ne lui parvient jamais (verifie : plante encore a
+        # 134217728 octets, soit 128 Mo, avec "-d memory_limit=256M"). Seul
+        # un fichier ini SUPPLEMENTAIRE herite par les deux processus via
+        # PHP_INI_SCAN_DIR fonctionne. Le separateur ("php -r
+        # 'echo PATH_SEPARATOR;'", ";" sous Windows, ":" ailleurs) est suivi
+        # d'un caractere final : il fait AJOUTER notre repertoire au
+        # repertoire de scan par defaut au lieu de le REMPLACER -- sans lui,
+        # un runner CI qui charge ses extensions (pdo_pgsql, redis, pcov)
+        # depuis un repertoire de scan les perdrait silencieusement.
+        # Valeur et mesure complete (encadrement 128M echoue / 136M passe) :
+        # docker/php/memoire-tests.ini.
+        # dir_ini_memoire : PHP natif Windows ne resout pas le chemin MSYS
+        # "/c/..." rendu par $racine -- "cygpath -w" le convertit en
+        # "C:\..." (present sur Git Bash/MSYS, donc sur ce poste ; absent en
+        # CI Linux, ou $racine POSIX est deja la forme attendue par le PHP
+        # natif du runner).
+        dir_ini_memoire="${racine}/docker/php"
+        if command -v cygpath >/dev/null 2>&1; then
+            dir_ini_memoire="$(cygpath -w "$dir_ini_memoire")"
+        fi
+        export PHP_INI_SCAN_DIR="${dir_ini_memoire}$(php -r 'echo PATH_SEPARATOR;')"
         if [ "$#" -eq 0 ]; then
             set -- php artisan test
         fi
