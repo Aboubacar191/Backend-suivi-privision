@@ -27,6 +27,7 @@ use Modules\Suivi\Policies\AffectationComptePolicy;
 use Modules\Suivi\Policies\ArticlePolicy;
 use Modules\Suivi\Policies\ChargePortefeuillePolicy;
 use Modules\Suivi\Policies\DemandeAttributionPolicy;
+use Modules\Suivi\Policies\ExportPolicy;
 use Modules\Suivi\Policies\LigneDevisPolicy;
 use Modules\Suivi\Policies\ModeleEditionPolicy;
 use Modules\Suivi\Policies\SolutionExistantePolicy;
@@ -35,6 +36,7 @@ use Modules\Suivi\Policies\TableauDeBordPolicy;
 use Modules\Suivi\Policies\ValidationDevisPolicy;
 use Modules\Suivi\Services\ChargePortefeuille;
 use Modules\Suivi\Services\ComptesDetenus;
+use Modules\Suivi\Services\ExportListe;
 use Modules\Suivi\Services\SpectreDecisionProvider;
 use Modules\Suivi\Services\TableauDeBord;
 
@@ -128,5 +130,10 @@ class SuiviServiceProvider extends ServiceProvider
         // dedie pour la vue de consolidation GET /suivi/tableaux-de-bord/
         // groupe. endpoints_de_L7_sans_policy = 0.
         Gate::policy(TableauDeBord::class, TableauDeBordPolicy::class);
+
+        // L7e — x-exports « suivi » (EF-14.2). Meme patron : aucun modele
+        // Eloquent dedie pour les cinq exports, un export n'autorise pas UNE
+        // ligne mais TOUT UN ECRAN.
+        Gate::policy(ExportListe::class, ExportPolicy::class);
     }
 }

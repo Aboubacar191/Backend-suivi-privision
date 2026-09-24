@@ -24,6 +24,7 @@ use Modules\Pilotage\Http\Controllers\BaremeEntreeController;
 use Modules\Pilotage\Http\Controllers\CascadeController;
 use Modules\Pilotage\Http\Controllers\EntreePipelineController;
 use Modules\Pilotage\Http\Controllers\EvaluationController;
+use Modules\Pilotage\Http\Controllers\ExportController as PilotageExportController;
 use Modules\Pilotage\Http\Controllers\GrilleScoringController;
 use Modules\Pilotage\Http\Controllers\HypothesesController;
 use Modules\Pilotage\Http\Controllers\LigneOffreController;
@@ -39,6 +40,7 @@ use Modules\Suivi\Http\Controllers\ArticleController;
 use Modules\Suivi\Http\Controllers\ChargePortefeuilleController;
 use Modules\Suivi\Http\Controllers\CouvertureController;
 use Modules\Suivi\Http\Controllers\DemandeAttributionController;
+use Modules\Suivi\Http\Controllers\ExportController;
 use Modules\Suivi\Http\Controllers\LigneDevisController;
 use Modules\Suivi\Http\Controllers\PdfDevisController;
 use Modules\Suivi\Http\Controllers\SpectrePisteController;
@@ -340,6 +342,19 @@ Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module:suivi', 'contexte
     Route::get('/tableaux-de-bord/commercial', [TableauDeBordController::class, 'commercial']);
     Route::get('/tableaux-de-bord/equipe', [TableauDeBordController::class, 'equipe']);
     Route::get('/indicateurs', [TableauDeBordController::class, 'indicateurs']);
+
+    // Lot L7e (mission L7e) — x-exports « suivi » d'API-L7.json (EF-14.2,
+    // ADR-L7-04, ARB-L7-07). CINQ ROUTES EXPLICITES, jamais une route a
+    // segment variable. NON PUBLIEES DANS 'paths' d'API-L7.json (decision
+    // ecrite, ARB-L7-07) mais REELLEMENT SOUS module:suivi -> contexte.
+    // filiale, EXACTEMENT comme le reste du groupe : 404 en installation
+    // « Pilocom seul », jamais 403 ; aucune route signee, aucun fichier
+    // ecrit sur disque (ADR-L7-04).
+    Route::get('/exports/prospects', [ExportController::class, 'prospects']);
+    Route::get('/exports/pistes', [ExportController::class, 'pistes']);
+    Route::get('/exports/activites', [ExportController::class, 'activites']);
+    Route::get('/exports/actions', [ExportController::class, 'actions']);
+    Route::get('/exports/devis', [ExportController::class, 'devis']);
 });
 
 /*
@@ -422,6 +437,15 @@ Route::prefix('v1/pilotage')->middleware(['auth:sanctum', 'module:pilotage', 'co
     Route::get('/tableaux-de-bord/responsable', [PilotageTableauDeBordController::class, 'responsable']);
     Route::get('/tableaux-de-bord/direction', [PilotageTableauDeBordController::class, 'direction']);
     Route::get('/evolution-mensuelle', [PilotageTableauDeBordController::class, 'evolutionMensuelle']);
+
+    // Lot L7e (mission L7e) — x-exports « pilotage » d'API-L7.json
+    // (EF-P8.6, ADR-L7-04, ARB-L7-07). TROIS ROUTES EXPLICITES. MEME
+    // GROUPE que le reste du module pilotage : module:pilotage EN PREMIER
+    // (404 en installation « CRM seul », jamais 403), contexte.filiale
+    // ENSUITE.
+    Route::get('/exports/pipeline', [PilotageExportController::class, 'pipeline']);
+    Route::get('/exports/cascade', [PilotageExportController::class, 'cascade']);
+    Route::get('/exports/suivi-mensuel', [PilotageExportController::class, 'suiviMensuel']);
 });
 
 /*

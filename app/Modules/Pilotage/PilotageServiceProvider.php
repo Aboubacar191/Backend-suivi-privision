@@ -28,11 +28,13 @@ use Modules\Pilotage\Models\ProbabiliteHistorique;
 use Modules\Pilotage\Policies\BaremeEntreePolicy;
 use Modules\Pilotage\Policies\EntreePipelinePolicy;
 use Modules\Pilotage\Policies\EvaluationPolicy;
+use Modules\Pilotage\Policies\ExportPolicy;
 use Modules\Pilotage\Policies\GrilleScoringPolicy;
 use Modules\Pilotage\Policies\JeuHypothesesPolicy;
 use Modules\Pilotage\Policies\LigneOffrePolicy;
 use Modules\Pilotage\Policies\ProbabiliteHistoriquePolicy;
 use Modules\Pilotage\Policies\TableauDeBordPolicy;
+use Modules\Pilotage\Services\ExportPilotage;
 use Modules\Pilotage\Services\TableauDeBord;
 
 /**
@@ -105,6 +107,10 @@ class PilotageServiceProvider extends ServiceProvider
         // dedie pour la vue de consolidation GET /pilotage/previsions/groupe.
         // endpoints_de_L7_sans_policy = 0.
         Gate::policy(TableauDeBord::class, TableauDeBordPolicy::class);
+
+        // L7e — x-exports « pilotage » (EF-P8.6). Meme patron : aucun modele
+        // Eloquent dedie pour les trois exports.
+        Gate::policy(ExportPilotage::class, ExportPolicy::class);
     }
 
     /**
