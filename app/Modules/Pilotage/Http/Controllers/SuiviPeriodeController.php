@@ -11,6 +11,7 @@ use Modules\Pilotage\Http\Resources\SuiviPeriodeResource;
 use Modules\Pilotage\Models\CascadeCalculee;
 use Modules\Pilotage\Models\SuiviPeriode;
 use Modules\Pilotage\Services\CalculRythme;
+use Modules\Pilotage\Services\CycleVieJeuHypotheses;
 
 /**
  * API-L6 tag « Suivi de periode » — GET /pilotage/suivi-periode
@@ -31,6 +32,7 @@ class SuiviPeriodeController extends ControllerAbstrait
     public function __construct(
         private readonly CalculRythme $calculRythme,
         private readonly ResolveurParametreFiliale $parametres,
+        private readonly CycleVieJeuHypotheses $cycleVie,
     ) {}
 
     /**
@@ -42,7 +44,7 @@ class SuiviPeriodeController extends ControllerAbstrait
             'jeu_id' => ['sometimes', 'integer', 'min:1'],
         ]);
 
-        $jeu = $this->resoudreJeuPourLecture($donnees['jeu_id'] ?? null);
+        $jeu = $this->resoudreJeuPourLecture($this->cycleVie, $donnees['jeu_id'] ?? null);
 
         $this->authorize('view', $jeu);
 

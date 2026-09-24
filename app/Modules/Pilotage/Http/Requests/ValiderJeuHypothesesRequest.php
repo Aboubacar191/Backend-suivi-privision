@@ -11,8 +11,8 @@ use Illuminate\Validation\Validator;
  * D'AUTRE : un 'commentaire' ou un 'motif' (AMB-L6-02) est un 422 DE FORME.
  *
  * AUCUN 422 METIER ICI : le seul code metier de cette operation,
- * 'periode_chevauchante', est jete par le controleur (voir
- * HypothesesController et son commentaire de gap de livraison).
+ * 'periode_chevauchante', est jete par Modules\Pilotage\Services\
+ * CycleVieJeuHypotheses::valider() (ARB-L6-02, ARB-L6-03, FIX-L6-08).
  */
 class ValiderJeuHypothesesRequest extends FormRequest
 {

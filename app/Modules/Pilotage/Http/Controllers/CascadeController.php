@@ -15,6 +15,7 @@ use Modules\Pilotage\Models\JeuHypotheses;
 use Modules\Pilotage\Models\LigneOffre;
 use Modules\Pilotage\Models\RepartitionCommercial;
 use Modules\Pilotage\Services\CalculCascade;
+use Modules\Pilotage\Services\CycleVieJeuHypotheses;
 
 /**
  * API-L6 tag « Cascade » — GET /pilotage/cascade, POST /pilotage/cascade/simuler
@@ -30,7 +31,10 @@ class CascadeController extends ControllerAbstrait
 {
     use ResoutJeuHypotheses;
 
-    public function __construct(private readonly CalculCascade $calculCascade) {}
+    public function __construct(
+        private readonly CalculCascade $calculCascade,
+        private readonly CycleVieJeuHypotheses $cycleVie,
+    ) {}
 
     /**
      * docs/api.md ligne 141 — GET /pilotage/cascade ?jeu_id. La cascade
@@ -43,7 +47,7 @@ class CascadeController extends ControllerAbstrait
             'jeu_id' => ['sometimes', 'integer', 'min:1'],
         ]);
 
-        $jeu = $this->resoudreJeuPourLecture($donnees['jeu_id'] ?? null);
+        $jeu = $this->resoudreJeuPourLecture($this->cycleVie, $donnees['jeu_id'] ?? null);
 
         $this->authorize('view', $jeu);
 

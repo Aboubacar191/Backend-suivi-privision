@@ -13,6 +13,8 @@ use Modules\Pilotage\Models\LigneOffre;
 use Modules\Pilotage\Models\RepartitionCommercial;
 use Modules\Pilotage\Models\RepartitionMensuelle;
 use Modules\Pilotage\Services\AgregatJeuHypotheses;
+use Modules\Pilotage\Services\CalculCascade;
+use Modules\Pilotage\Services\EnregistrementCascade;
 use Modules\Pilotage\Services\RevisionJeuHypotheses;
 use Tests\Support\CreeLesRoles;
 use Tests\TestCase;
@@ -39,7 +41,7 @@ class RevisionJeuHypothesesTest extends TestCase
 
         $this->creeLesRoles();
 
-        $this->service = new RevisionJeuHypotheses(new AgregatJeuHypotheses);
+        $this->service = new RevisionJeuHypotheses(new AgregatJeuHypotheses(new EnregistrementCascade(new CalculCascade)));
 
         $groupe = Groupe::factory()->create();
         $this->filiale = Filiale::factory()->for($groupe)->create();

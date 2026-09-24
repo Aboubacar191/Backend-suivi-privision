@@ -236,7 +236,7 @@
     }
   ],
   "_lot_precedent": "L0 — CLOS et VALIDE, voir cloture_L0 en fin de fichier",
-  "mis_a_jour_le": "2026-09-23",
+  "mis_a_jour_le": "2026-09-24",
   "noeuds": {
     "S1": {
       "nom": "SPEC",
@@ -794,7 +794,7 @@
       }
     },
     "L6": {
-      "statut": "EN_COURS",
+      "statut": "VALIDE",
       "depend_de": [
         "L5"
       ],
@@ -876,19 +876,53 @@
           "JeuHypothesesPolicy",
           "job/commande planifiee"
         ]
+      },
+      "cloture": {
+        "date": "2026-09-24",
+        "tests": "957 verts",
+        "portes": "composer analyse 0 erreur · Pint passed",
+        "livre": "6 tables + btree_gist + 4 triggers de gel · services de calcul, cascade, cycle de vie · job et commande planifiee · Policy · couche HTTP des 8 operations",
+        "preuves_marquantes": [
+          "Les CINQ lignes de reference de la cascade reproduites exactement, ecart d'arrondi RG-P18 = 0.0875.",
+          "EF-P7.9 : la simulation ne persiste rien — 5 lignes avant, 5 apres, avec assertion que le compte de depart est NON NUL.",
+          "L'invariant de performance est l'EGALITE, pas le plafond : 12/12 requetes a 3 et 24 mois sur la cascade, 11/11 sur le suivi de periode.",
+          "Trois tests creent un jeu HORS HTTP : l'invariant « tout jeu a une cascade » ne depend plus de l'appelant."
+        ],
+        "dettes_fermees": [
+          "BUG-L6-01",
+          "BUG-L6-05",
+          "BUG-L6-07",
+          "BUG-L6-08",
+          "BUG-L5-03",
+          "BUG-L4-06",
+          "BUG-L6-04"
+        ],
+        "dettes_reportees": [
+          "BUG-L6-02 (PisteFactory, porteur d'une autre filiale)",
+          "BUG-L6-03 (seuil ARCHI-L5 qui crie au loup)",
+          "BUG-L6-06 (commiter plus tot)",
+          "BUG-L1-12 (perimetre_supervision lue 2 fois)",
+          "BUG-L4-13 (deux dependances hors conteneur)",
+          "BUG-L4-02",
+          "BUG-L4-03",
+          "BUG-L4-08",
+          "BUG-L4-12",
+          "BUG-L5-01",
+          "BUG-L5-02"
+        ],
+        "_note": "L5 et L6 livrent Pilocom VENDABLE SEUL (docs/lots.md ligne 19). C'est atteint."
       }
     },
     "L7": {
-      "statut": "EN_ATTENTE",
+      "statut": "PRET",
       "depend_de": [
         "L4",
         "L6"
       ],
-      "perimetre": "tableaux de bord, consolidation, exports, notifications",
-      "pre_requis": [
-        "Passe de coherence sur docs/architecture.md : il a deja decrit deux fois un comportement que le dictionnaire de donnees interdit",
-        "Reserves R-01 (preferences de notification, EF-13.6) a trancher avec la MOA"
-      ]
+      "perimetre": "Tableaux de bord, consolidation, exports, notifications (docs/lots.md ligne 15).",
+      "noeud_courant": "ARCHI-L7 — tech-lead. Aucun contrat L7 n'existe.",
+      "blocage_pressenti": "core.notification N'EST TOUJOURS PAS MIGREE. L4 s'est interdit d'inventer la table ; ARCHI-L6 a reconduit la decision en renvoyant explicitement a L7. LE RENVOI S'ARRETE ICI : L7 est le lot ou les notifications sont dues, pour suivi ET pilotage. La reserve R-01 (EF-13.6, preferences de notification par utilisateur) est liee et TOUJOURS OUVERTE — sans elle, le canal serait choisi A LA PLACE de l'utilisateur.",
+      "acquis_a_reutiliser": "Le suivi de periode JOURNALISE deja ses transitions dans le canal pilotage, et ARCHI-L6 nomme cette ligne comme LE POINT D'ACCROCHE de L7."
     },
     "L8": {
       "statut": "EN_ATTENTE",

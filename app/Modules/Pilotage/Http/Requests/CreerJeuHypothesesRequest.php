@@ -19,9 +19,8 @@ use Modules\Pilotage\Models\LigneOffre;
  * taux/parts/poids, doublons dans les tableaux, existence et appartenance a
  * la filiale de ligne_offre_id, champs prohibes. Les SEPT codes AVEC 'code'
  * (sommes a 100 %, mois manquants, ligne inactive, commercial hors filiale,
- * periode trop longue) sont jetes par Modules\Pilotage\Services\
- * AgregatJeuHypotheses::creer() ou par le controleur (ARB-L6-04 —
- * periode_trop_longue N'EST PAS ici, voir HypothesesController).
+ * periode trop longue) sont TOUS jetes par Modules\Pilotage\Services\
+ * AgregatJeuHypotheses::creer() (ARB-L6-04, FIX-L6-08).
  *
  * 'statut', 'valide_par', 'valide_at', 'filiale_id', 'revision_de_id',
  * 'created_by', 'updated_by' NE SONT PAS ACCEPTES (ADR-L6-04, ECART-L6-02).

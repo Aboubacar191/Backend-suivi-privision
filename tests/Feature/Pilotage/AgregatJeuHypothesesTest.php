@@ -8,12 +8,15 @@ use Modules\Core\Exceptions\DonneeInvalideMetier;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Groupe;
 use Modules\Core\Models\Utilisateur;
+use Modules\Pilotage\Models\CascadeCalculee;
 use Modules\Pilotage\Models\HypotheseLigne;
 use Modules\Pilotage\Models\JeuHypotheses;
 use Modules\Pilotage\Models\LigneOffre;
 use Modules\Pilotage\Models\RepartitionCommercial;
 use Modules\Pilotage\Models\RepartitionMensuelle;
 use Modules\Pilotage\Services\AgregatJeuHypotheses;
+use Modules\Pilotage\Services\CalculCascade;
+use Modules\Pilotage\Services\EnregistrementCascade;
 use Tests\Support\CreeLesRoles;
 use Tests\TestCase;
 
@@ -44,7 +47,7 @@ class AgregatJeuHypothesesTest extends TestCase
 
         $this->creeLesRoles();
 
-        $this->service = new AgregatJeuHypotheses;
+        $this->service = new AgregatJeuHypotheses(new EnregistrementCascade(new CalculCascade));
 
         $groupe = Groupe::factory()->create();
         $this->filiale = Filiale::factory()->for($groupe)->create();
@@ -284,6 +287,57 @@ class AgregatJeuHypothesesTest extends TestCase
         $this->assertCount(1, $lignesRestantes);
         $this->assertNotSame($premiereLigneId, $lignesRestantes->first()->getKey());
         $this->assertNull(HypotheseLigne::query()->find($premiereLigneId));
+    }
+
+    // -----------------------------------------------------------------
+    // FIX-L6-08 — PREUVES HORS HTTP. Avant ce deplacement, l'enchainement
+    // creation -> cascade et le controle de duree maximale vivaient dans
+    // HypothesesController : seul un appel HTTP les exercait, et aucun test
+    // ne verifiait qu'un appelant direct du service (commande, job, import)
+    // en beneficiait aussi. Ces deux tests appellent AgregatJeuHypotheses
+    // SANS PASSER PAR HTTP.
+    // -----------------------------------------------------------------
+
+    /**
+     * ARB-L6-06 : « TOUT jeu possede une cascade des sa creation » doit etre
+     * vrai pour TOUT appelant du service, pas seulement
+     * HypothesesController::store().
+     */
+    public function test_creer_enregistre_la_cascade_sans_passer_par_http(): void
+    {
+        $jeu = $this->service->creer($this->entete(), $this->lignesValides(), $this->repartitionMensuelleValide(), []);
+
+        $totalCascade = CascadeCalculee::query()
+            ->where('jeu_id', $jeu->getKey())
+            ->whereNull('ligne_offre_id')
+            ->first();
+
+        $this->assertNotNull($totalCascade, 'La cascade doit exister des la creation du jeu, meme sans passer par HTTP (ARB-L6-06).');
+        $this->assertSame(
+            2,
+            CascadeCalculee::query()->where('jeu_id', $jeu->getKey())->whereNotNull('ligne_offre_id')->count(),
+            'Une ligne de cascade par ligne d\'offre du jeu (deux lignes ici).'
+        );
+    }
+
+    /**
+     * ARB-L6-04 : le controle anticipe de la duree maximale de 24 mois doit
+     * s'appliquer pour TOUT appelant du service, avant meme d'atteindre la
+     * base — pas seulement lorsque la requete transite par
+     * HypothesesController::store().
+     */
+    public function test_creer_refuse_une_periode_de_plus_de_24_mois_sans_passer_par_http(): void
+    {
+        $entete = $this->entete();
+        $entete['date_debut'] = '2026-01-01';
+        $entete['date_fin'] = '2028-06-30';
+
+        try {
+            $this->service->creer($entete, $this->lignesValides(), $this->repartitionMensuelleValide(), []);
+            $this->fail('Une periode de plus de 24 mois aurait du etre refusee.');
+        } catch (DonneeInvalideMetier $exception) {
+            $this->assertSame('periode_trop_longue', $exception->codeMetier);
+        }
     }
 
     public function test_modifier_un_jeu_qui_nest_plus_brouillon_est_refuse(): void

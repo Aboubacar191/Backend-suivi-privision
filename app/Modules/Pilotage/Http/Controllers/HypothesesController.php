@@ -2,12 +2,9 @@
 
 namespace Modules\Pilotage\Http\Controllers;
 
-use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
 use Modules\Core\Contracts\ResolveurParametreFiliale;
-use Modules\Core\Exceptions\DonneeInvalideMetier;
 use Modules\Core\Http\Controllers\ControllerAbstrait;
 use Modules\Pilotage\Http\Controllers\Concerns\ResoutJeuHypotheses;
 use Modules\Pilotage\Http\Requests\CreerJeuHypothesesRequest;
@@ -20,7 +17,6 @@ use Modules\Pilotage\Models\SuiviPeriode;
 use Modules\Pilotage\Services\AgregatJeuHypotheses;
 use Modules\Pilotage\Services\CalculCascade;
 use Modules\Pilotage\Services\CycleVieJeuHypotheses;
-use Modules\Pilotage\Services\EnregistrementCascade;
 use Modules\Pilotage\Services\ValeursObservees;
 
 /**
@@ -29,27 +25,17 @@ use Modules\Pilotage\Services\ValeursObservees;
  * GET /pilotage/hypotheses/{id}/observe (EF-P6.1 a EF-P6.9, RG-P14, RG-P19,
  * RG-P20, ADR-L6-04, ADR-L6-05, ADR-L6-09).
  *
- * DEUX GAPS DE LIVRAISON COMBLES ICI, SIGNALES AU RAPPORT (services de L6
- * HORS PERIMETRE de la mission L6c, « livres, a utiliser tels quels ») :
- *
- * (1) Pilotage\Services\AgregatJeuHypotheses::creer() N'APPELLE PAS
- * EnregistrementCascade, alors qu'ARB-L6-06 l'exige (« TOUT jeu possede une
- * cascade des sa creation »). Sans cet appel, GET /pilotage/cascade sur un
- * jeu fraichement cree ne trouverait aucune ligne. Comble ICI par un second
- * appel explicite a Pilotage\Services\EnregistrementCascade::enregistrer()
- * — un service DEJA LIVRE, simplement appele depuis le controleur plutot
- * que depuis AgregatJeuHypotheses, sans modifier aucun fichier de service.
- *
- * (2) 'periode_trop_longue' (ARB-L6-04) et 'periode_chevauchante'
- * (ARB-L6-02, ARB-L6-03) n'ont AUCUN producteur dans les fichiers de service
- * livres (verifie par grep avant redaction : aucune occurrence dans
- * app/Modules/Pilotage/Services/). Ces deux codes sont donc jetes ICI,
- * dans le controleur, plutot que dans AgregatJeuHypotheses::creer() et
- * CycleVieJeuHypotheses::valider() comme les ADR le prescrivent — c'est un
- * ECART D'EMPLACEMENT assume, pas une invention de regle : le controle
- * anticipe reproduit exactement les bornes du CHECK/de la contrainte
- * d'exclusion deja poses en base par la migration, et l'interception du
- * SQLSTATE (23514, 23P01) reste le FILET, jamais laissee remonter en 500.
+ * CONTROLEUR MINCE (FIX-L6-08) : valide l'entree via sa FormRequest,
+ * autorise via la Policy, delegue TOUJOURS a un Service, rend une Resource.
+ * Les trois ecarts d'emplacement autrefois portes ici sont resorbes : (1)
+ * l'enchainement creation -> cascade vit desormais dans
+ * Pilotage\Services\AgregatJeuHypotheses::creer() (ARB-L6-06), ce qui rend
+ * l'invariant « tout jeu a une cascade » vrai quel que soit l'appelant, pas
+ * seulement HTTP ; (2) 'periode_trop_longue' (ARB-L6-04) est produit par
+ * AgregatJeuHypotheses::creer(), 'periode_chevauchante' (ARB-L6-02,
+ * ARB-L6-03) par Pilotage\Services\CycleVieJeuHypotheses::valider() ; (3)
+ * la resolution « jeu actif couvrant aujourd'hui » (ARB-L6-10) vit dans
+ * CycleVieJeuHypotheses::jeuActifCouvrant().
  */
 class HypothesesController extends ControllerAbstrait
 {
@@ -57,7 +43,6 @@ class HypothesesController extends ControllerAbstrait
 
     public function __construct(
         private readonly AgregatJeuHypotheses $agregat,
-        private readonly EnregistrementCascade $enregistrementCascade,
         private readonly CycleVieJeuHypotheses $cycleVie,
         private readonly ValeursObservees $valeursObservees,
         private readonly ResolveurParametreFiliale $parametres,
@@ -149,8 +134,6 @@ class HypothesesController extends ControllerAbstrait
         $utilisateur = $this->utilisateurCourant($request);
         $donnees = $request->validated();
 
-        $this->verifierDureeMaximale($donnees['date_debut'], $donnees['date_fin']);
-
         $entete = [
             'filiale_id' => $utilisateur->filiale_id,
             'libelle' => $donnees['libelle'],
@@ -168,15 +151,7 @@ class HypothesesController extends ControllerAbstrait
             $entete['scenario'] = $donnees['scenario'];
         }
 
-        $jeu = $this->traduireDureeExcessive(function () use ($entete, $donnees) {
-            $jeu = $this->agregat->creer($entete, $donnees['lignes'], $donnees['mensuel'], $donnees['commerciaux'] ?? []);
-
-            // GAP DE LIVRAISON (1), voir docblock de classe : ARB-L6-06 sans
-            // producteur dans AgregatJeuHypotheses::creer().
-            $this->enregistrementCascade->enregistrer($jeu);
-
-            return $jeu;
-        });
+        $jeu = $this->agregat->creer($entete, $donnees['lignes'], $donnees['mensuel'], $donnees['commerciaux'] ?? []);
 
         $jeu = $jeu->fresh(['lignes.ligneOffre', 'repartitionMensuelle', 'repartitionCommercial.utilisateur', 'valideur']);
 
@@ -213,11 +188,7 @@ class HypothesesController extends ControllerAbstrait
 
         $decision = $request->validated('decision');
 
-        if ($decision === 'approuve') {
-            $this->verifierAbsenceDeChevauchement($jeu);
-        }
-
-        $jeu = $this->traduireChevauchementSql(fn () => $this->cycleVie->valider($jeu, $this->utilisateurCourant($request), $decision));
+        $jeu = $this->cycleVie->valider($jeu, $this->utilisateurCourant($request), $decision);
 
         return (new JeuHypothesesResource($jeu))->response();
     }
@@ -247,102 +218,5 @@ class HypothesesController extends ControllerAbstrait
             'seuilEcart' => $seuilTexte,
             'valeurs' => $valeurs,
         ]))->response();
-    }
-
-    /**
-     * GAP DE LIVRAISON (2), voir docblock de classe — ARB-L6-04 :
-     * date_fin >= date_debut + 24 mois, verifie AVANT l'ecriture. Doublee
-     * en base par CHECK chk_jeu_hypotheses_duree_max (filet, jamais atteint
-     * si ce controle est correct).
-     */
-    private function verifierDureeMaximale(string $dateDebut, string $dateFin): void
-    {
-        $debut = Carbon::parse($dateDebut);
-        $fin = Carbon::parse($dateFin);
-
-        if ($fin->greaterThanOrEqualTo($debut->copy()->addMonths(24))) {
-            throw new DonneeInvalideMetier(
-                'periode_trop_longue',
-                "La periode du {$dateDebut} au {$dateFin} depasse la duree maximale de 24 mois (ADR-L6-04)."
-            );
-        }
-    }
-
-    /**
-     * FILET pour le controle ci-dessus : intercepte le SQLSTATE 23514
-     * (check_violation) du CHECK chk_jeu_hypotheses_duree_max, jamais laisse
-     * remonter en 500.
-     *
-     * @template TResultat
-     *
-     * @param  callable(): TResultat  $operation
-     * @return TResultat
-     */
-    private function traduireDureeExcessive(callable $operation): mixed
-    {
-        try {
-            return $operation();
-        } catch (QueryException $exception) {
-            if (($exception->errorInfo[0] ?? null) === '23514'
-                && str_contains($exception->getMessage(), 'chk_jeu_hypotheses_duree_max')) {
-                throw new DonneeInvalideMetier('periode_trop_longue', 'La periode depasse la duree maximale de 24 mois (ADR-L6-04).');
-            }
-
-            throw $exception;
-        }
-    }
-
-    /**
-     * GAP DE LIVRAISON (2), voir docblock de classe — ARB-L6-02, ARB-L6-03 :
-     * controle ANTICIPE de RG-P14, qui NOMME les dates du jeu en conflit
-     * dans le message. Exclut le jeu revise (revision_de_id) : il sera
-     * archive AVANT l'activation, dans la meme transaction
-     * (CycleVieJeuHypotheses::valider()), et ne compte donc pas comme un
-     * conflit persistant.
-     */
-    private function verifierAbsenceDeChevauchement(JeuHypotheses $jeu): void
-    {
-        $conflit = JeuHypotheses::query()
-            ->where('filiale_id', $jeu->filiale_id)
-            ->where('statut', 'actif')
-            ->where('id', '!=', $jeu->getKey())
-            ->when($jeu->revision_de_id !== null, fn ($requete) => $requete->where('id', '!=', $jeu->revision_de_id))
-            ->where('date_debut', '<=', $jeu->date_fin)
-            ->where('date_fin', '>=', $jeu->date_debut)
-            ->first();
-
-        if ($conflit !== null) {
-            throw new DonneeInvalideMetier(
-                'periode_chevauchante',
-                "La periode du jeu chevauche celle du jeu actif #{$conflit->id} ({$conflit->date_debut->toDateString()} au {$conflit->date_fin->toDateString()}) (RG-P14)."
-            );
-        }
-    }
-
-    /**
-     * FILET pour le controle ci-dessus : intercepte le SQLSTATE 23P01
-     * (exclusion_violation) de ex_jeu_hypotheses_periode_active — course
-     * entre deux activations concurrentes, cas rare que le controle
-     * anticipe ne peut pas voir.
-     *
-     * @template TResultat
-     *
-     * @param  callable(): TResultat  $operation
-     * @return TResultat
-     */
-    private function traduireChevauchementSql(callable $operation): mixed
-    {
-        try {
-            return $operation();
-        } catch (QueryException $exception) {
-            if (($exception->errorInfo[0] ?? null) === '23P01') {
-                throw new DonneeInvalideMetier(
-                    'periode_chevauchante',
-                    "La periode du jeu chevauche celle d'un autre jeu actif de la filiale (RG-P14)."
-                );
-            }
-
-            throw $exception;
-        }
     }
 }

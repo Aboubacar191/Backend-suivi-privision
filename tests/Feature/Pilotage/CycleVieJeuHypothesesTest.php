@@ -4,6 +4,7 @@ namespace Tests\Feature\Pilotage;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Modules\Core\Exceptions\ConflitDonnees;
+use Modules\Core\Exceptions\DonneeInvalideMetier;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Groupe;
 use Modules\Core\Models\Utilisateur;
@@ -163,5 +164,46 @@ class CycleVieJeuHypothesesTest extends TestCase
 
         $this->assertSame('archive', $ancien->statut);
         $this->assertSame('actif', $revision->statut);
+    }
+
+    /**
+     * FIX-L6-08 — PREUVE HORS HTTP : ARB-L6-02/03 ('periode_chevauchante')
+     * doit s'appliquer pour TOUT appelant de CycleVieJeuHypotheses::valider(),
+     * pas seulement lorsque la requete transite par HypothesesController.
+     * Avant ce deplacement, ce controle vivait dans le controleur : aucun
+     * test n'appelait le service directement pour le verifier.
+     */
+    public function test_valider_refuse_le_chevauchement_de_deux_jeux_actifs_sans_passer_par_http(): void
+    {
+        $premier = $this->creerJeuBrouillonAvecLignesCompletes();
+        $premier = $this->service->soumettre($premier);
+        $premier = $this->service->valider($premier, $this->dgFiliale, 'approuve');
+
+        $this->assertSame('actif', $premier->statut);
+
+        $second = JeuHypotheses::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'date_debut' => '2026-06-01',
+            'date_fin' => '2027-05-31',
+        ]);
+        $ligneOffre = LigneOffre::query()->create(['filiale_id' => $this->filiale->getKey(), 'libelle' => 'Conseil chevauchant']);
+        HypotheseLigne::query()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'jeu_id' => $second->getKey(),
+            'ligne_offre_id' => $ligneOffre->getKey(),
+            'part' => '1.0000',
+            'ticket_moyen' => 5_000_000,
+        ]);
+        $second = $this->service->soumettre($second);
+
+        $this->expectException(DonneeInvalideMetier::class);
+
+        try {
+            $this->service->valider($second, $this->dgFiliale, 'approuve');
+        } catch (DonneeInvalideMetier $exception) {
+            $this->assertSame('periode_chevauchante', $exception->codeMetier);
+
+            throw $exception;
+        }
     }
 }

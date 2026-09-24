@@ -2,6 +2,7 @@
 
 namespace Modules\Pilotage\Services;
 
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Modules\Core\Exceptions\ConflitDonnees;
@@ -27,9 +28,22 @@ use Modules\Pilotage\Models\RepartitionMensuelle;
  * fichiers_de_pilotage_autorises_a_supprimer = 2) — et seulement lorsque le
  * jeu parent est en 'brouillon', ce que le trigger trg_*_gel de la famille 2
  * (ADR-L6-05) verifie EN BASE independamment de ce service.
+ *
+ * ARB-L6-06, PRODUCTEUR : TOUT jeu possede une cascade des sa creation —
+ * creer() appelle EnregistrementCascade::enregistrer() DANS LA MEME
+ * transaction, ce qui rend l'invariant vrai quel que soit l'appelant (HTTP,
+ * commande, job, import), et non plus seulement depuis le controleur
+ * (FIX-L6-08, deplacement a comportement constant).
+ *
+ * ARB-L6-04, PRODUCTEUR DU CODE 'periode_trop_longue' : controle ANTICIPE de
+ * la duree maximale de 24 mois, AVANT toute ecriture — DOUBLE en base par le
+ * CHECK chk_jeu_hypotheses_duree_max, dont le SQLSTATE 23514 reste
+ * intercepte ICI comme FILET, jamais laisse remonter en 500 (FIX-L6-08).
  */
 final class AgregatJeuHypotheses
 {
+    public function __construct(private readonly EnregistrementCascade $enregistrementCascade) {}
+
     /**
      * @param  array<string, mixed>  $entete
      * @param  list<array{ligne_offre_id: int, part: string, ticket_moyen: int}>  $lignes
@@ -38,13 +52,47 @@ final class AgregatJeuHypotheses
      */
     public function creer(array $entete, array $lignes, array $repartitionMensuelle, array $repartitionCommercial): JeuHypotheses
     {
-        return DB::transaction(function () use ($entete, $lignes, $repartitionMensuelle, $repartitionCommercial): JeuHypotheses {
-            $jeu = JeuHypotheses::query()->create($entete);
+        $this->verifierDureeMaximale((string) $entete['date_debut'], (string) $entete['date_fin']);
 
-            $this->remplacerLignesFilles($jeu, $lignes, $repartitionMensuelle, $repartitionCommercial);
+        try {
+            return DB::transaction(function () use ($entete, $lignes, $repartitionMensuelle, $repartitionCommercial): JeuHypotheses {
+                $jeu = JeuHypotheses::query()->create($entete);
 
-            return $jeu->fresh(['lignes', 'repartitionMensuelle', 'repartitionCommercial']);
-        });
+                $this->remplacerLignesFilles($jeu, $lignes, $repartitionMensuelle, $repartitionCommercial);
+
+                // ARB-L6-06 : TOUT jeu possede une cascade des sa creation,
+                // ecrite DANS LA MEME transaction que l'agregat.
+                $this->enregistrementCascade->enregistrer($jeu);
+
+                return $jeu->fresh(['lignes', 'repartitionMensuelle', 'repartitionCommercial']);
+            });
+        } catch (QueryException $exception) {
+            if (($exception->errorInfo[0] ?? null) === '23514'
+                && str_contains($exception->getMessage(), 'chk_jeu_hypotheses_duree_max')) {
+                throw new DonneeInvalideMetier('periode_trop_longue', 'La periode depasse la duree maximale de 24 mois (ADR-L6-04).');
+            }
+
+            throw $exception;
+        }
+    }
+
+    /**
+     * ARB-L6-04 — controle ANTICIPE : date_fin >= date_debut + 24 mois,
+     * verifie AVANT l'ecriture. Doublee en base par CHECK
+     * chk_jeu_hypotheses_duree_max (filet, jamais atteint si ce controle est
+     * correct — intercepte dans creer()).
+     */
+    private function verifierDureeMaximale(string $dateDebut, string $dateFin): void
+    {
+        $debut = Carbon::parse($dateDebut);
+        $fin = Carbon::parse($dateFin);
+
+        if ($fin->greaterThanOrEqualTo($debut->copy()->addMonths(24))) {
+            throw new DonneeInvalideMetier(
+                'periode_trop_longue',
+                "La periode du {$dateDebut} au {$dateFin} depasse la duree maximale de 24 mois (ADR-L6-04)."
+            );
+        }
     }
 
     /**
