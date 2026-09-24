@@ -47,6 +47,18 @@ final class ParametresFilialeParDefaut implements ResolveurParametreFiliale
     private const DELAI_SCORE_PERIME_JOURS_PAR_DEFAUT = 30;
 
     /**
+     * docs/schema-donnees.md ligne 153 : delai_piste_dormante_jours, defaut
+     * 30 (RG-17, EF-13.4). L7d.
+     */
+    private const DELAI_PISTE_DORMANTE_JOURS_PAR_DEFAUT = 30;
+
+    /**
+     * docs/schema-donnees.md ligne 154 : delai_relance_avant_echeance_jours,
+     * defaut 3 (EF-2.6, EF-13.2). L7d.
+     */
+    private const DELAI_RELANCE_AVANT_ECHEANCE_JOURS_PAR_DEFAUT = 3;
+
+    /**
      * docs/schema-donnees.md ligne 164 : seuil_ecart_hypothese_pct, defaut
      * '10' — DIX POUR CENT (EF-P6.8). CHAINE, jamais un flottant.
      */
@@ -91,5 +103,15 @@ final class ParametresFilialeParDefaut implements ResolveurParametreFiliale
     public function delaiScorePerimeJours(int $filialeId): int
     {
         return self::DELAI_SCORE_PERIME_JOURS_PAR_DEFAUT;
+    }
+
+    public function delaiPisteDormanteJours(int $filialeId): int
+    {
+        return self::DELAI_PISTE_DORMANTE_JOURS_PAR_DEFAUT;
+    }
+
+    public function delaiRelanceAvantEcheanceJours(int $filialeId): int
+    {
+        return self::DELAI_RELANCE_AVANT_ECHEANCE_JOURS_PAR_DEFAUT;
     }
 }

@@ -99,6 +99,30 @@ final class ParametresFilialeEnBase implements ResolveurParametreFiliale
     }
 
     /**
+     * RG-17, EF-13.4 — L7d.
+     */
+    public function delaiPisteDormanteJours(int $filialeId): int
+    {
+        $valeur = $this->lire($filialeId, 'delai_piste_dormante_jours');
+
+        return $valeur === null
+            ? $this->repli->delaiPisteDormanteJours($filialeId)
+            : $this->lireEntier('delai_piste_dormante_jours', $valeur);
+    }
+
+    /**
+     * EF-2.6, EF-13.2 — L7d.
+     */
+    public function delaiRelanceAvantEcheanceJours(int $filialeId): int
+    {
+        $valeur = $this->lire($filialeId, 'delai_relance_avant_echeance_jours');
+
+        return $valeur === null
+            ? $this->repli->delaiRelanceAvantEcheanceJours($filialeId)
+            : $this->lireEntier('delai_relance_avant_echeance_jours', $valeur);
+    }
+
+    /**
      * Lecture unique par (filiale, cle), memoisee POUR LA DUREE DE LA
      * REQUETE (ADR-L6-08). Retourne la valeur textuelle brute telle que
      * stockee, ou null si aucune ligne n'existe pour cette filiale et cette

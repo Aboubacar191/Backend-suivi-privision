@@ -11,6 +11,7 @@ use Modules\Core\Http\Controllers\FilialeController;
 use Modules\Core\Http\Controllers\FonctionDecisionnelleController;
 use Modules\Core\Http\Controllers\ModuleFilialeController;
 use Modules\Core\Http\Controllers\MotifPerteController;
+use Modules\Core\Http\Controllers\NotificationController;
 use Modules\Core\Http\Controllers\OrigineContactController;
 use Modules\Core\Http\Controllers\PerimetreController;
 use Modules\Core\Http\Controllers\PisteController;
@@ -31,6 +32,7 @@ use Modules\Pilotage\Http\Controllers\PisteEnAttenteEntreeController;
 use Modules\Pilotage\Http\Controllers\PrevisionsController;
 use Modules\Pilotage\Http\Controllers\ProbabiliteController;
 use Modules\Pilotage\Http\Controllers\SuiviPeriodeController;
+use Modules\Pilotage\Http\Controllers\TableauDeBordController as PilotageTableauDeBordController;
 use Modules\Suivi\Http\Controllers\ActionSuiviController;
 use Modules\Suivi\Http\Controllers\AffectationCompteController;
 use Modules\Suivi\Http\Controllers\ArticleController;
@@ -225,6 +227,28 @@ Route::prefix('v1')->group(function (): void {
 
 /*
 |--------------------------------------------------------------------------
+| L7d : notifications (mission L7d) — API-L7.json fait foi
+|--------------------------------------------------------------------------
+|
+| SOUS auth:sanctum ET contexte.filiale SEUL — AUCUN middleware module: : les
+| notifications existent dans les trois modes de deploiement (CRM seul,
+| Pilocom seul, installation complete), les inscrire sous module:suivi ou
+| module:pilotage les rendrait invisibles a une filiale qui n'a achete que
+| l'autre produit. AUCUNE ROUTE DELETE (ADR-L7-06, seuil
+| routes_DELETE_sous_notifications = 0) : une notification se lit puis se
+| purge par la tache planifiee core:purger-notifications, elle ne se
+| supprime pas a la main. ->whereNumber('id') SUR LE SEUL CHEMIN A {id} DE
+| CE LOT : un {id} non numerique y est un 404, jamais un 500.
+*/
+Route::prefix('v1/notifications')->middleware(['auth:sanctum', 'contexte.filiale'])->group(function (): void {
+    Route::get('/', [NotificationController::class, 'index']);
+    Route::get('/compteur', [NotificationController::class, 'compteur']);
+    Route::post('/lues', [NotificationController::class, 'marquerToutesLues']);
+    Route::post('/{id}/lu', [NotificationController::class, 'marquerLu'])->whereNumber('id');
+});
+
+/*
+|--------------------------------------------------------------------------
 | Lot L3 : module suivi — portefeuilles (mission BACKEND-L3c1)
 |--------------------------------------------------------------------------
 |
@@ -308,6 +332,14 @@ Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module:suivi', 'contexte
     // genere (GET /api/v1/devis/{id}/pdf, nommee 'devis.pdf'), qui vit dans
     // core et hors de ce groupe (voir plus haut, x-livraison-pdf).
     Route::post('/devis/{id}/pdf', [PdfDevisController::class, 'generer'])->whereNumber('id');
+
+    // Lot L7d (mission L7d) — API-L7.json fait foi. Tableaux de bord de
+    // suivi (EF-12.1, EF-12.2) et indicateurs (EF-12.4). MEME GROUPE que le
+    // reste du module suivi : module:suivi EN PREMIER (404 en installation
+    // « Pilocom seul », jamais 403), contexte.filiale ENSUITE.
+    Route::get('/tableaux-de-bord/commercial', [TableauDeBordController::class, 'commercial']);
+    Route::get('/tableaux-de-bord/equipe', [TableauDeBordController::class, 'equipe']);
+    Route::get('/indicateurs', [TableauDeBordController::class, 'indicateurs']);
 });
 
 /*
@@ -380,6 +412,16 @@ Route::prefix('v1/pilotage')->middleware(['auth:sanctum', 'module:pilotage', 'co
     Route::post('/cascade/simuler', [CascadeController::class, 'simuler']);
 
     Route::get('/suivi-periode', [SuiviPeriodeController::class, 'show']);
+
+    // Lot L7d (mission L7d) — API-L7.json fait foi. Tableaux de bord de
+    // pilotage (EF-P8.1 a EF-P8.3) et evolution mensuelle (EF-P8.5). MEME
+    // GROUPE que le reste du module pilotage : module:pilotage EN PREMIER
+    // (404 en installation « CRM seul », jamais 403), contexte.filiale
+    // ENSUITE.
+    Route::get('/tableaux-de-bord/commercial', [PilotageTableauDeBordController::class, 'commercial']);
+    Route::get('/tableaux-de-bord/responsable', [PilotageTableauDeBordController::class, 'responsable']);
+    Route::get('/tableaux-de-bord/direction', [PilotageTableauDeBordController::class, 'direction']);
+    Route::get('/evolution-mensuelle', [PilotageTableauDeBordController::class, 'evolutionMensuelle']);
 });
 
 /*

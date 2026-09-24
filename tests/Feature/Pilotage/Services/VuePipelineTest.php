@@ -79,6 +79,16 @@ class VuePipelineTest extends TestCase
             {
                 return 30;
             }
+
+            public function delaiPisteDormanteJours(int $filialeId): int
+            {
+                return 30;
+            }
+
+            public function delaiRelanceAvantEcheanceJours(int $filialeId): int
+            {
+                return 3;
+            }
         };
 
         $this->service = new VuePipeline(new CalculProbabilite, new ValeurPiste($resolveur));

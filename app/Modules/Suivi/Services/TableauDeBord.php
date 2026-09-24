@@ -2,16 +2,21 @@
 
 namespace Modules\Suivi\Services;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Modules\Core\Contracts\ResolveurParametreFiliale;
 use Modules\Core\Models\Activite;
 use Modules\Core\Models\Devis;
+use Modules\Core\Models\Equipe;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Groupe;
 use Modules\Core\Models\Piste;
 use Modules\Core\Models\Utilisateur;
 use Modules\Core\Services\DeviseDeConsolidation;
+use Modules\Core\Services\IndicateursCommerciaux;
 use Modules\Core\Services\PerimetreDeConsolidation;
+use Modules\Suivi\Models\ActionSuivi;
 
 /**
  * ARCHI-L7 § structure_des_services_de_L7 (suivi), EF-12.3.
@@ -36,7 +41,417 @@ final class TableauDeBord
     public function __construct(
         private readonly PerimetreDeConsolidation $perimetreDeConsolidation,
         private readonly DeviseDeConsolidation $deviseDeConsolidation,
+        private readonly IndicateursCommerciaux $indicateursCommerciaux,
+        private readonly CouvertureDecisionnelle $couvertureDecisionnelle,
+        private readonly ResolveurParametreFiliale $parametres,
     ) {}
+
+    /**
+     * API-L7 operationId=tableauDeBordCommercialSuivi (EF-12.1). SOURCES
+     * FERMEES : core.piste ET core.affectation_piste (pistes par statut),
+     * suivi.action_suivi (les trois compteurs d'actions), core.activite
+     * (activites de la semaine), core.devis (devis en cours). AUCUNE SOURCE
+     * DE pilotage (ADR-L7-05).
+     *
+     * @param  array{du: string|null, au: string|null, type_activite_id: int|null, categorie_solution_id: int|null}  $filtres
+     * @return array<string, mixed>
+     */
+    public function commercial(Utilisateur $sujet, Filiale $filiale, array $filtres): array
+    {
+        $jourDeReference = Carbon::now();
+        $lundi = $jourDeReference->copy()->startOfWeek(Carbon::MONDAY);
+        $dimanche = $jourDeReference->copy()->startOfWeek(Carbon::MONDAY)->addDays(6)->endOfDay();
+
+        $pistesParStatut = $this->pistesParStatutPourCommercial($sujet, $filiale, $filtres);
+        $pistesTotal = array_sum(array_column($pistesParStatut, 'nombre'));
+
+        $actions = $this->compteursActions($sujet, $filiale, $jourDeReference, $lundi, $dimanche);
+        $activitesDeLaSemaine = $this->activitesDeLaSemaine($sujet, $filiale, $lundi, $dimanche, $filtres['type_activite_id']);
+        $montantDevisEnCours = $this->montantDevisEnCoursPourCommercial($sujet, $filiale, $filtres);
+
+        return [
+            'commercial' => ['id' => $sujet->getKey(), 'nom' => $sujet->nom, 'prenom' => $sujet->prenom],
+            'filiale' => $this->filialeResume($filiale),
+            'periode' => [
+                'du' => $filtres['du'],
+                'au' => $filtres['au'],
+                'jour_de_reference' => $jourDeReference->toDateString(),
+            ],
+            'pistes_par_statut' => $pistesParStatut,
+            'pistes_total' => $pistesTotal,
+            'actions' => $actions,
+            'activites_de_la_semaine' => $activitesDeLaSemaine,
+            'montant_devis_en_cours' => $montantDevisEnCours,
+        ];
+    }
+
+    /**
+     * API-L7 operationId=tableauDeBordEquipeSuivi (EF-12.2). PORTEE : soit
+     * UNE equipe (?equipe_id ou l'equipe du responsable_commercial), soit
+     * TOUTE LA FILIALE (dg_filiale/dirigeant_groupe sans ?equipe_id — auquel
+     * cas 'equipe' est null dans la reponse). ?equipe_id HORS PERIMETRE
+     * (une autre filiale) rend un ENSEMBLE VIDE, jamais une erreur : filtre
+     * sur equipe_id AND filiale_id ensemble suffit a l'exclure sans y
+     * penser plus.
+     *
+     * @param  array{equipe_id: int|null, commercial_id: int|null, du: string|null, au: string|null, type_activite_id: int|null, categorie_solution_id: int|null}  $filtres
+     * @return array<string, mixed>
+     */
+    public function equipe(Utilisateur $utilisateur, Filiale $filiale, array $filtres): array
+    {
+        $equipe = $this->resoudreEquipeCible($utilisateur, $filiale, $filtres['equipe_id']);
+
+        $membres = Utilisateur::query()
+            ->where('filiale_id', $filiale->getKey())
+            ->when($equipe !== null, fn ($requete) => $requete->where('equipe_id', $equipe->getKey()))
+            ->when($equipe === null && $filtres['equipe_id'] !== null, fn ($requete) => $requete->whereRaw('1 = 0'))
+            ->when($filtres['commercial_id'] !== null, fn ($requete) => $requete->where('id', $filtres['commercial_id']))
+            ->orderBy('id')
+            ->get(['id', 'nom', 'prenom']);
+
+        $membreIds = $membres->pluck('id')->all();
+
+        $activitesParCommercial = $this->activitesParCommercial($membres, $filiale, $filtres);
+        $activitesTotal = array_sum(array_map(fn (array $l): int => $l['total'], $activitesParCommercial));
+
+        $devisEmis = $this->devisEmisPourMembres($membreIds, $filiale, $filtres);
+        $pistesDormantes = $this->pistesDormantesPourMembres($membreIds, $filiale);
+
+        return [
+            'equipe' => $equipe === null ? null : ['id' => $equipe->getKey(), 'libelle' => $equipe->libelle],
+            'filiale' => $this->filialeResume($filiale),
+            'periode' => [
+                'du' => $filtres['du'],
+                'au' => $filtres['au'],
+                'jour_de_reference' => Carbon::now()->toDateString(),
+            ],
+            'activites_par_commercial' => $activitesParCommercial,
+            'activites_total' => $activitesTotal,
+            'devis_emis' => $devisEmis,
+            'pistes_dormantes' => $pistesDormantes,
+        ];
+    }
+
+    /**
+     * API-L7 operationId=consulterIndicateursCommerciaux (EF-12.4, Should).
+     * COMPOSE Modules\Core\Services\IndicateursCommerciaux (cinq
+     * indicateurs, core seul) et Modules\Suivi\Services\
+     * CouvertureDecisionnelle (le sixieme, suivi.spectre_piste) — DEUX
+     * SERVICES, JAMAIS une importation de Suivi par Core.
+     *
+     * @param  list<int>  $perimetreEffectif
+     * @param  array{equipe_id: int|null, commercial_id: int|null, du: string|null, au: string|null}  $filtres
+     * @return array<string, mixed>
+     */
+    public function indicateurs(array $perimetreEffectif, array $filtres): array
+    {
+        $cinq = $this->indicateursCommerciaux->calculer($perimetreEffectif, $filtres);
+        $couverture = $this->couvertureMoyenne($perimetreEffectif, $filtres);
+
+        return [
+            'periode' => [
+                'du' => $filtres['du'],
+                'au' => $filtres['au'],
+                'jour_de_reference' => Carbon::now()->toDateString(),
+            ],
+            'filiales_retenues' => count($perimetreEffectif),
+            ...$cinq,
+            'couverture_decisionnelle_moyenne' => $couverture,
+        ];
+    }
+
+    /**
+     * DECISION, ECRITE ICI POUR NE PAS ETRE DEVINEE : la moyenne des ratios
+     * PAR PISTE rendus par Modules\Suivi\Services\CouvertureDecisionnelle::
+     * pourPistes() (deja livre, jamais reecrit), sur les pistes NON
+     * ARCHIVEES du perimetre/des filtres. AUCUN PISTE SANS SPECTRE DEFINI
+     * N'ENTRE NI AU NUMERATEUR NI AU DENOMINATEUR (le service source les
+     * omet deja, RG-09).
+     *
+     * @param  list<int>  $perimetreEffectif
+     * @param  array{equipe_id: int|null, commercial_id: int|null, du: string|null, au: string|null}  $filtres
+     * @return array{valeur: string|null, numerateur: int, denominateur: int}
+     */
+    private function couvertureMoyenne(array $perimetreEffectif, array $filtres): array
+    {
+        if ($perimetreEffectif === []) {
+            return ['valeur' => null, 'numerateur' => 0, 'denominateur' => 0];
+        }
+
+        $pisteIds = Piste::query()
+            ->whereIn('filiale_id', $perimetreEffectif)
+            ->where('archive', false)
+            ->when($filtres['commercial_id'] !== null, fn ($requete) => $requete->where('porteur_id', $filtres['commercial_id']))
+            ->when($filtres['equipe_id'] !== null, fn ($requete) => $requete->whereHas(
+                'porteur',
+                fn ($sous) => $sous->where('equipe_id', $filtres['equipe_id'])
+            ))
+            ->when($filtres['du'] !== null, fn ($requete) => $requete->whereDate('created_at', '>=', $filtres['du']))
+            ->when($filtres['au'] !== null, fn ($requete) => $requete->whereDate('created_at', '<=', $filtres['au']))
+            ->pluck('id')
+            ->all();
+
+        if ($pisteIds === []) {
+            return ['valeur' => null, 'numerateur' => 0, 'denominateur' => 0];
+        }
+
+        $ratios = $this->couvertureDecisionnelle->pourPistes($pisteIds);
+
+        if ($ratios === []) {
+            return ['valeur' => null, 'numerateur' => 0, 'denominateur' => 0];
+        }
+
+        $sommeE4 = 0;
+
+        foreach ($ratios as $ratio) {
+            if (preg_match('/^(\d)\.(\d{4})$/', $ratio, $correspondances) !== 1) {
+                continue;
+            }
+
+            $sommeE4 += ((int) $correspondances[1]) * 10000 + (int) $correspondances[2];
+        }
+
+        $compte = count($ratios);
+        $dixMillemes = intdiv(2 * $sommeE4 + $compte, 2 * $compte);
+
+        return ['valeur' => sprintf('%d.%04d', intdiv($dixMillemes, 10000), $dixMillemes % 10000), 'numerateur' => $sommeE4, 'denominateur' => $compte];
+    }
+
+    /**
+     * @return array{id: int, code: string, raison_sociale: string, devise: string}
+     */
+    private function filialeResume(Filiale $filiale): array
+    {
+        return ['id' => $filiale->getKey(), 'code' => $filiale->code, 'raison_sociale' => $filiale->raison_sociale, 'devise' => $filiale->devise];
+    }
+
+    /**
+     * ?equipe_id ABSENT : l'equipe du responsable_commercial appelant (API-
+     * L7 EquipeIdFiltre) ; dg_filiale/dirigeant_groupe sans ?equipe_id ->
+     * null (« toutes »). ?equipe_id PRESENT : l'equipe DESIGNEE, SEULEMENT
+     * SI elle appartient a la filiale de contexte (sinon null, ce qui
+     * produit un ensemble vide dans equipe() — jamais un 403, RG-06 le
+     * reserve a X-Filiale-Id).
+     */
+    private function resoudreEquipeCible(Utilisateur $utilisateur, Filiale $filiale, ?int $equipeIdFiltre): ?Equipe
+    {
+        if ($equipeIdFiltre !== null) {
+            return Equipe::query()->where('filiale_id', $filiale->getKey())->find($equipeIdFiltre);
+        }
+
+        if ($utilisateur->hasRole('responsable_commercial') && $utilisateur->equipe_id !== null) {
+            return Equipe::query()->find($utilisateur->equipe_id);
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array{du: string|null, au: string|null, type_activite_id: int|null, categorie_solution_id: int|null}  $filtres
+     * @return list<array{statut: string, nombre: int}>
+     */
+    private function pistesParStatutPourCommercial(Utilisateur $sujet, Filiale $filiale, array $filtres): array
+    {
+        $lignes = Piste::query()
+            ->where('filiale_id', $filiale->getKey())
+            ->where('archive', false)
+            ->where(fn ($requete) => $this->contraintePorteurOuCoCommercial($requete, $sujet->getKey()))
+            ->when($filtres['categorie_solution_id'] !== null, fn ($requete) => $requete->whereHas(
+                'categoriesSolution',
+                fn ($sous) => $sous->where('categorie_solution_id', $filtres['categorie_solution_id'])
+            ))
+            ->when($filtres['du'] !== null, fn ($requete) => $requete->whereDate('created_at', '>=', $filtres['du']))
+            ->when($filtres['au'] !== null, fn ($requete) => $requete->whereDate('created_at', '<=', $filtres['au']))
+            ->selectRaw('statut, count(*) as nombre')
+            ->groupBy('statut')
+            ->toBase()
+            ->get();
+
+        return $lignes->map(fn ($ligne): array => ['statut' => $ligne->statut, 'nombre' => (int) $ligne->nombre])->values()->all();
+    }
+
+    /**
+     * @return array{en_retard: int, du_jour: int, de_la_semaine: int}
+     */
+    private function compteursActions(Utilisateur $sujet, Filiale $filiale, Carbon $jourDeReference, Carbon $lundi, Carbon $dimanche): array
+    {
+        $ligne = ActionSuivi::query()
+            ->where('filiale_id', $filiale->getKey())
+            ->where('responsable_id', $sujet->getKey())
+            ->whereIn('statut', ActionSuivi::STATUTS_OUVERTS)
+            ->selectRaw(
+                'count(*) filter (where echeance < ?) as en_retard, count(*) filter (where echeance = ?) as du_jour, count(*) filter (where echeance between ? and ?) as de_la_semaine',
+                [$jourDeReference->toDateString(), $jourDeReference->toDateString(), $lundi->toDateString(), $dimanche->toDateString()]
+            )
+            ->toBase()
+            ->first();
+
+        return [
+            'en_retard' => (int) ($ligne->en_retard ?? 0),
+            'du_jour' => (int) ($ligne->du_jour ?? 0),
+            'de_la_semaine' => (int) ($ligne->de_la_semaine ?? 0),
+        ];
+    }
+
+    private function activitesDeLaSemaine(Utilisateur $sujet, Filiale $filiale, Carbon $lundi, Carbon $dimanche, ?int $typeActiviteId): int
+    {
+        return (int) Activite::query()
+            ->where('filiale_id', $filiale->getKey())
+            ->where('auteur_id', $sujet->getKey())
+            ->whereBetween('date_heure', [$lundi, $dimanche])
+            ->when($typeActiviteId !== null, fn ($requete) => $requete->where('type_activite_id', $typeActiviteId))
+            ->count();
+    }
+
+    /**
+     * @param  array{du: string|null, au: string|null, type_activite_id: int|null, categorie_solution_id: int|null}  $filtres
+     */
+    private function montantDevisEnCoursPourCommercial(Utilisateur $sujet, Filiale $filiale, array $filtres): int
+    {
+        return (int) Devis::query()
+            ->where('filiale_id', $filiale->getKey())
+            ->whereIn('statut', ['en_validation', 'valide', 'emis'])
+            ->whereHas('piste', fn ($requete) => $requete->where(fn ($sous) => $this->contraintePorteurOuCoCommercial($sous, $sujet->getKey())))
+            ->when($filtres['categorie_solution_id'] !== null, fn ($requete) => $requete->whereHas(
+                'piste.categoriesSolution',
+                fn ($sous) => $sous->where('categorie_solution_id', $filtres['categorie_solution_id'])
+            ))
+            ->when($filtres['du'] !== null, fn ($requete) => $requete->whereDate('date_emission', '>=', $filtres['du']))
+            ->when($filtres['au'] !== null, fn ($requete) => $requete->whereDate('date_emission', '<=', $filtres['au']))
+            ->sum('total_ht');
+    }
+
+    /**
+     * RG-02, EF-7.2 — UNION porteur_id (colonne denormalisee) et
+     * co-commercial ACTIF (core.affectation_piste, role='co_commercial',
+     * date_fin NULL) : MEME PREDICAT que Modules\Core\Models\Piste::
+     * estCoCommercial(), applique EN SQL plutot qu'en memoire pour rester
+     * en UNE requete groupee.
+     */
+    /**
+     * @param  Builder<Piste>  $requete
+     * @return Builder<Piste>
+     */
+    private function contraintePorteurOuCoCommercial(Builder $requete, int $sujetId): Builder
+    {
+        return $requete->where('porteur_id', $sujetId)
+            ->orWhereExists(function ($sous) use ($sujetId): void {
+                $sous->selectRaw('1')
+                    ->from('core.affectation_piste')
+                    ->whereColumn('core.affectation_piste.piste_id', 'core.piste.id')
+                    ->where('core.affectation_piste.utilisateur_id', $sujetId)
+                    ->where('core.affectation_piste.role', 'co_commercial')
+                    ->whereNull('core.affectation_piste.date_fin');
+            });
+    }
+
+    /**
+     * @param  Collection<int, Utilisateur>  $membres
+     * @param  array{du: string|null, au: string|null, type_activite_id: int|null, categorie_solution_id: int|null}  $filtres
+     * @return list<array{commercial: array{id: int, nom: string, prenom: string}, total: int, par_type: list<array{type_activite: array{id: int, libelle: string}, nombre: int}>}>
+     */
+    private function activitesParCommercial(Collection $membres, Filiale $filiale, array $filtres): array
+    {
+        $membreIds = $membres->pluck('id')->all();
+
+        if ($membreIds === []) {
+            return [];
+        }
+
+        $lignes = Activite::query()
+            ->where('filiale_id', $filiale->getKey())
+            ->whereIn('auteur_id', $membreIds)
+            ->when($filtres['du'] !== null, fn ($requete) => $requete->whereDate('date_heure', '>=', $filtres['du']))
+            ->when($filtres['au'] !== null, fn ($requete) => $requete->whereDate('date_heure', '<=', $filtres['au']))
+            ->when($filtres['type_activite_id'] !== null, fn ($requete) => $requete->where('type_activite_id', $filtres['type_activite_id']))
+            ->join('core.type_activite', 'core.type_activite.id', '=', 'core.activite.type_activite_id')
+            ->selectRaw('core.activite.auteur_id, core.activite.type_activite_id, core.type_activite.libelle, count(*) as nombre')
+            ->groupBy('core.activite.auteur_id', 'core.activite.type_activite_id', 'core.type_activite.libelle')
+            ->get();
+
+        $parAuteur = $lignes->groupBy('auteur_id');
+
+        return $membres->map(function (Utilisateur $membre) use ($parAuteur): array {
+            $lignesDuMembre = $parAuteur->get($membre->getKey(), collect());
+
+            $parType = $lignesDuMembre->map(fn ($ligne): array => [
+                'type_activite' => ['id' => (int) $ligne->type_activite_id, 'libelle' => $ligne->libelle],
+                'nombre' => (int) $ligne->nombre,
+            ])->values()->all();
+
+            return [
+                'commercial' => ['id' => $membre->getKey(), 'nom' => $membre->nom, 'prenom' => $membre->prenom],
+                'total' => (int) $lignesDuMembre->sum('nombre'),
+                'par_type' => $parType,
+            ];
+        })->values()->all();
+    }
+
+    /**
+     * @param  list<int>  $membreIds
+     * @param  array{du: string|null, au: string|null}  $filtres
+     * @return array{nombre: int, montant_total_ht: int}
+     */
+    private function devisEmisPourMembres(array $membreIds, Filiale $filiale, array $filtres): array
+    {
+        if ($membreIds === []) {
+            return ['nombre' => 0, 'montant_total_ht' => 0];
+        }
+
+        $ligne = Devis::query()
+            ->where('filiale_id', $filiale->getKey())
+            ->whereNotNull('date_emission')
+            ->whereHas('piste', fn ($requete) => $requete->whereIn('porteur_id', $membreIds))
+            ->when($filtres['du'] !== null, fn ($requete) => $requete->whereDate('date_emission', '>=', $filtres['du']))
+            ->when($filtres['au'] !== null, fn ($requete) => $requete->whereDate('date_emission', '<=', $filtres['au']))
+            ->selectRaw('count(*) as nombre, coalesce(sum(total_ht), 0) as montant_total_ht')
+            ->toBase()
+            ->first();
+
+        return ['nombre' => (int) ($ligne->nombre ?? 0), 'montant_total_ht' => (int) ($ligne->montant_total_ht ?? 0)];
+    }
+
+    /**
+     * RG-17, EF-13.4 — SEUL LE NOMBRE EST RENDU (ARB-L7-04). Piste NON
+     * ARCHIVEE de statut 'qualification', 'en_cours', 'offre_emise' ou
+     * 'negociation' dont la derniere activite est anterieure de plus de
+     * seuil_jours au jour de reference, OU qui n'a aucune activite et dont
+     * la creation l'est.
+     *
+     * @param  list<int>  $membreIds
+     * @return array{nombre: int, seuil_jours: int}
+     */
+    private function pistesDormantesPourMembres(array $membreIds, Filiale $filiale): array
+    {
+        $seuilJours = $this->parametres->delaiPisteDormanteJours($filiale->getKey());
+        $limite = Carbon::now()->subDays($seuilJours);
+
+        if ($membreIds === []) {
+            return ['nombre' => 0, 'seuil_jours' => $seuilJours];
+        }
+
+        $nombre = Piste::query()
+            ->where('filiale_id', $filiale->getKey())
+            ->where('archive', false)
+            ->whereIn('porteur_id', $membreIds)
+            ->whereIn('statut', ['qualification', 'en_cours', 'offre_emise', 'negociation'])
+            ->where(function ($requete) use ($limite): void {
+                $requete->where(function ($sous) use ($limite): void {
+                    $sous->whereNotExists(function ($activites): void {
+                        $activites->selectRaw('1')->from('core.activite')->whereColumn('core.activite.piste_id', 'core.piste.id');
+                    })->where('created_at', '<', $limite);
+                })->orWhereExists(function ($activites) use ($limite): void {
+                    $activites->selectRaw('1')
+                        ->from('core.activite')
+                        ->whereColumn('core.activite.piste_id', 'core.piste.id')
+                        ->havingRaw('max(core.activite.date_heure) < ?', [$limite])
+                        ->groupBy('core.activite.piste_id');
+                });
+            })
+            ->count();
+
+        return ['nombre' => $nombre, 'seuil_jours' => $seuilJours];
+    }
 
     /**
      * @param  array{filiale_id: list<int>|null, du: string|null, au: string|null, type_activite_id: int|null}  $filtres

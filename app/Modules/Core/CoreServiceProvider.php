@@ -22,6 +22,7 @@ use Modules\Core\Models\FonctionDecisionnelle;
 use Modules\Core\Models\Groupe;
 use Modules\Core\Models\ModuleFiliale;
 use Modules\Core\Models\MotifPerte;
+use Modules\Core\Models\Notification;
 use Modules\Core\Models\OrigineContact;
 use Modules\Core\Models\Piste;
 use Modules\Core\Models\Tiers;
@@ -34,6 +35,7 @@ use Modules\Core\Policies\EquipePolicy;
 use Modules\Core\Policies\FilialePolicy;
 use Modules\Core\Policies\GroupePolicy;
 use Modules\Core\Policies\ModuleFilialePolicy;
+use Modules\Core\Policies\NotificationPolicy;
 use Modules\Core\Policies\PistePolicy;
 use Modules\Core\Policies\ReferentielPolicy;
 use Modules\Core\Policies\TiersPolicy;
@@ -163,6 +165,13 @@ class CoreServiceProvider extends ServiceProvider
         Gate::policy(Piste::class, PistePolicy::class);
         Gate::policy(Activite::class, ActivitePolicy::class);
         Gate::policy(Devis::class, DevisPolicy::class);
+
+        // ARCHI-L7 § standards.forme_imposee_des_policies_commerciales.
+        // la_policy_de_notification_est_l_exception_qui_confirme — seule
+        // Policy de L7 adossee a un modele Eloquent reel (les quatre autres,
+        // TableauDeBordPolicy et ExportPolicy de suivi et de pilotage, sont
+        // enregistrees sur leur classe de Service).
+        Gate::policy(Notification::class, NotificationPolicy::class);
     }
 
     /**

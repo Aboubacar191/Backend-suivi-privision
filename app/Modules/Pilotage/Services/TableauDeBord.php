@@ -4,7 +4,9 @@ namespace Modules\Pilotage\Services;
 
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Modules\Core\Contracts\ResolveurParametreFiliale;
 use Modules\Core\Models\Devis;
+use Modules\Core\Models\Equipe;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Groupe;
 use Modules\Core\Models\ParametreFiliale;
@@ -12,7 +14,11 @@ use Modules\Core\Models\Piste;
 use Modules\Core\Models\Utilisateur;
 use Modules\Core\Services\DeviseDeConsolidation;
 use Modules\Core\Services\PerimetreDeConsolidation;
+use Modules\Pilotage\Models\CascadeCalculee;
+use Modules\Pilotage\Models\EntreePipeline;
 use Modules\Pilotage\Models\JeuHypotheses;
+use Modules\Pilotage\Models\LigneOffre;
+use Modules\Pilotage\Models\RepartitionCommercial;
 use Modules\Pilotage\Models\SuiviPeriode;
 
 /**
@@ -49,7 +55,248 @@ final class TableauDeBord
     public function __construct(
         private readonly PerimetreDeConsolidation $perimetreDeConsolidation,
         private readonly DeviseDeConsolidation $deviseDeConsolidation,
+        private readonly VuePipeline $vuePipeline,
+        private readonly ScorePerime $scorePerime,
+        private readonly CalculRythme $calculRythme,
+        private readonly ResolveurParametreFiliale $parametres,
     ) {}
+
+    /**
+     * API-L7 operationId=tableauDeBordCommercialPilotage (EF-P8.1). SOURCES
+     * FERMEES (ADR-L6-03) : pilotage.entree_pipeline, pilotage.evaluation
+     * (via ScorePerime), pilotage.cascade_calculee, cote core uniquement
+     * core.piste, core.devis. AUCUNE TABLE DE suivi.
+     *
+     * @param  array{jeu_id: int|null, categorie_solution_id: int|null}  $filtres
+     * @return array<string, mixed>
+     */
+    public function commercial(Utilisateur $sujet, Filiale $filiale, JeuHypotheses $jeu, array $filtres): array
+    {
+        $jourDeReference = Carbon::now();
+
+        $pistesAuPipeline = $this->pistesAuPipelineIds($filiale, $sujet->getKey(), $filtres['categorie_solution_id']);
+        $vue = $this->vuePipeline->composer(Piste::query()->whereIn('id', $pistesAuPipeline)->get(['id']));
+        $scoresPerimes = $this->scorePerime->compterDansPipeline($filiale->getKey(), $pistesAuPipeline);
+
+        $parLigneOffre = $this->lignesPerformanceOffre($filiale, $jeu, $sujet->getKey(), $filtres['categorie_solution_id']);
+
+        $rythmeRequis = $this->rythmeRequisPourCommercial($sujet, $filiale, $jeu, $jourDeReference);
+
+        return [
+            'commercial' => ['id' => $sujet->getKey(), 'nom' => $sujet->nom, 'prenom' => $sujet->prenom],
+            'filiale' => $this->filialeResume($filiale),
+            'jeu' => $this->jeuResume($jeu),
+            'jour_de_reference' => $jourDeReference->toDateString(),
+            'pipeline' => [
+                'pistes' => count($pistesAuPipeline),
+                'brut' => $vue['totaux']['pipeline_brut'],
+                'pondere' => $vue['totaux']['pipeline_pondere'],
+            ],
+            'scores_perimes' => $scoresPerimes,
+            'rythme_requis' => $rythmeRequis,
+            'par_ligne_offre' => $parLigneOffre,
+        ];
+    }
+
+    /**
+     * API-L7 operationId=tableauDeBordResponsablePilotage (EF-P8.2).
+     * AGREGATION GROUPEE PAR COMMERCIAL EN UNE REQUETE (ScorePerime::
+     * compterParPorteur, VuePipeline sur l'ensemble puis regroupement en
+     * memoire) : jamais une requete par membre.
+     *
+     * @param  array{jeu_id: int|null, equipe_id: int|null, commercial_id: int|null, categorie_solution_id: int|null}  $filtres
+     * @return array<string, mixed>
+     */
+    public function responsable(Utilisateur $utilisateur, Filiale $filiale, JeuHypotheses $jeu, array $filtres): array
+    {
+        $equipe = $this->resoudreEquipeCible($utilisateur, $filiale, $filtres['equipe_id']);
+
+        $membres = Utilisateur::query()
+            ->where('filiale_id', $filiale->getKey())
+            ->when($equipe !== null, fn ($requete) => $requete->where('equipe_id', $equipe->getKey()))
+            ->when($equipe === null && $filtres['equipe_id'] !== null, fn ($requete) => $requete->whereRaw('1 = 0'))
+            ->when($filtres['commercial_id'] !== null, fn ($requete) => $requete->where('id', $filtres['commercial_id']))
+            ->orderBy('id')
+            ->get(['id', 'nom', 'prenom', 'equipe_id']);
+
+        $membreIds = $membres->pluck('id')->all();
+
+        $pistesAuPipeline = Piste::query()
+            ->where('filiale_id', $filiale->getKey())
+            ->whereNotIn('statut', ['gagnee', 'perdue', 'abandonnee', 'veille'])
+            ->when($membreIds !== [], fn ($requete) => $requete->whereIn('porteur_id', $membreIds), fn ($requete) => $requete->whereRaw('1 = 0'))
+            ->when($filtres['categorie_solution_id'] !== null, fn ($requete) => $requete->whereHas(
+                'categoriesSolution',
+                fn ($sous) => $sous->where('categorie_solution_id', $filtres['categorie_solution_id'])
+            ))
+            ->whereExists(static function ($sous): void {
+                $sous->selectRaw('1')->from('pilotage.entree_pipeline')->whereColumn('pilotage.entree_pipeline.piste_id', 'core.piste.id');
+            })
+            ->get(['id', 'porteur_id']);
+
+        $pisteIds = $pistesAuPipeline->pluck('id')->all();
+        $vue = $this->vuePipeline->composer($pistesAuPipeline);
+
+        $ligneParPiste = $vue['lignes'];
+        $porteurParPiste = $pistesAuPipeline->pluck('porteur_id', 'id');
+
+        $pipelineParPorteur = [];
+
+        foreach ($ligneParPiste as $ligne) {
+            $porteurId = (int) $porteurParPiste->get($ligne['piste_id']);
+            $pipelineParPorteur[$porteurId]['pistes'] = ($pipelineParPorteur[$porteurId]['pistes'] ?? 0) + 1;
+            $pipelineParPorteur[$porteurId]['brut'] = ($pipelineParPorteur[$porteurId]['brut'] ?? 0) + $ligne['valeur_piste'];
+            $pipelineParPorteur[$porteurId]['pondere'] = ($pipelineParPorteur[$porteurId]['pondere'] ?? 0) + $ligne['ca_pondere'];
+        }
+
+        $caSigneParPorteur = $this->caSigneParPorteur($filiale, $membreIds);
+        $scores = $this->scorePerime->compterParPorteur($filiale->getKey(), $pisteIds);
+        $repartition = RepartitionCommercial::query()->where('jeu_id', $jeu->getKey())->get()->keyBy('utilisateur_id');
+
+        $parCommercial = $membres->map(function (Utilisateur $membre) use ($pipelineParPorteur, $caSigneParPorteur, $scores, $repartition, $jeu): array {
+            $pipeline = $pipelineParPorteur[$membre->getKey()] ?? ['pistes' => 0, 'brut' => 0, 'pondere' => 0];
+            $ligneRepartition = $repartition->get($membre->getKey());
+            $partObjectif = $ligneRepartition?->part;
+            $objectifCa = $partObjectif === null ? null : CalculCascade::demiSup($jeu->objectif_ca * CalculCascade::enDixMilliemes($partObjectif), 10000);
+            $caSigne = $caSigneParPorteur[$membre->getKey()] ?? 0;
+
+            return [
+                'commercial' => ['id' => $membre->getKey(), 'nom' => $membre->nom, 'prenom' => $membre->prenom],
+                'part_objectif' => $partObjectif,
+                'objectif_ca' => $objectifCa,
+                'ca_signe' => $caSigne,
+                'ecart_absolu' => $objectifCa === null ? null : $caSigne - $objectifCa,
+                'pipeline' => [
+                    'pistes' => $pipeline['pistes'],
+                    'brut' => $pipeline['brut'],
+                    'pondere' => $pipeline['pondere'],
+                ],
+                'scores_perimes' => ['nombre' => $scores['par_porteur'][$membre->getKey()] ?? 0, 'seuil_jours' => $scores['seuil_jours']],
+            ];
+        })->values()->all();
+
+        $totaux = [
+            'pistes' => array_sum(array_map(fn (array $l): int => $l['pipeline']['pistes'], $parCommercial)),
+            'brut' => array_sum(array_map(fn (array $l): int => $l['pipeline']['brut'], $parCommercial)),
+            'pondere' => array_sum(array_map(fn (array $l): int => $l['pipeline']['pondere'], $parCommercial)),
+        ];
+
+        return [
+            'equipe' => $equipe === null ? null : ['id' => $equipe->getKey(), 'libelle' => $equipe->libelle],
+            'filiale' => $this->filialeResume($filiale),
+            'jeu' => $this->jeuResume($jeu),
+            'jour_de_reference' => Carbon::now()->toDateString(),
+            'totaux' => $totaux,
+            'par_commercial' => $parCommercial,
+        ];
+    }
+
+    /**
+     * API-L7 operationId=tableauDeBordDirectionPilotage (EF-P8.3). LES
+     * GRANDEURS FIGEES SONT LUES dans pilotage.suivi_periode et pilotage.
+     * cascade_calculee, JAMAIS RECALCULEES (ca_signe cumule, statut). SEUL
+     * par_ligne_offre MELE du LU (objectif_ligne, pipeline_requis) et du
+     * DERIVE A LA LECTURE (pipeline_brut/pondere, ca_signe) — ADR-L7-03
+     * classe ces grandeurs parmi les vingt-trois derivees, jamais stockees
+     * pour elles-memes.
+     *
+     * @param  array{jeu_id: int|null, categorie_solution_id: int|null}  $filtres
+     * @return array<string, mixed>
+     */
+    public function direction(Filiale $filiale, JeuHypotheses $jeu, array $filtres): array
+    {
+        $jourDeReference = Carbon::now();
+        $moisCourant = $jourDeReference->copy()->startOfMonth()->toDateString();
+
+        $caSigneCumule = (int) (SuiviPeriode::query()
+            ->where('jeu_id', $jeu->getKey())
+            ->where('mois', '<=', $moisCourant)
+            ->sum('ca_signe'));
+
+        $suiviMoisCourant = SuiviPeriode::query()->where('jeu_id', $jeu->getKey())->where('mois', $moisCourant)->first();
+
+        $ecartAbsolu = $caSigneCumule - $jeu->objectif_ca;
+        $caRestant = $jeu->objectif_ca - $caSigneCumule;
+        $pipelinePondereCourant = (int) ($suiviMoisCourant->pipeline_pondere ?? 0);
+
+        return [
+            'filiale' => $this->filialeResume($filiale),
+            'jeu' => $this->jeuResume($jeu),
+            'jour_de_reference' => $jourDeReference->toDateString(),
+            'objectif_ca' => $jeu->objectif_ca,
+            'ca_signe' => $caSigneCumule,
+            'ecart_absolu' => $ecartAbsolu,
+            'ecart_relatif' => $this->ecartRelatif($ecartAbsolu, $jeu->objectif_ca),
+            'couverture_pipeline' => [
+                'pipeline_pondere' => $pipelinePondereCourant,
+                'ca_restant' => $caRestant,
+                'ratio' => $this->ratioNonBorne($pipelinePondereCourant, $caRestant),
+            ],
+            'statut_courant' => $suiviMoisCourant->statut ?? null,
+            'par_ligne_offre' => $this->lignesPerformanceOffre($filiale, $jeu, null, $filtres['categorie_solution_id']),
+        ];
+    }
+
+    /**
+     * API-L7 operationId=consulterEvolutionMensuelle (EF-P8.5). LIT
+     * pilotage.suivi_periode et pilotage.repartition_mensuelle, N'ECRIT PAS,
+     * NE RECALCULE PAS. OBJECTIF MENSUEL = jeu.objectif_ca REPARTI PAR LE
+     * POIDS DU MOIS, ARRONDI DEMI-SUPERIEUR (RG-P18 ne s'applique qu'aux
+     * VOLUMES, pas a un objectif reparti). LE null SE PROPAGE A TOUS LES
+     * MOIS SUIVANTS DE LA SERIE CUMULEE (ARB-L7-08) des qu'un mois n'a pas
+     * d'instantane.
+     *
+     * @return array<string, mixed>
+     */
+    public function evolutionMensuelle(Filiale $filiale, JeuHypotheses $jeu): array
+    {
+        $repartition = $jeu->repartitionMensuelle()->orderBy('mois')->get();
+        $suiviParMois = SuiviPeriode::query()->where('jeu_id', $jeu->getKey())->get()->keyBy(
+            fn (SuiviPeriode $ligne): string => $ligne->mois->toDateString()
+        );
+
+        $objectifCumule = 0;
+        $caSigneCumule = 0;
+        $cumulRompu = false;
+        $mois = [];
+
+        foreach ($repartition as $ligneRepartition) {
+            $poidsE4 = CalculCascade::enDixMilliemes($ligneRepartition->poids);
+            $objectifMensuel = CalculCascade::demiSup($jeu->objectif_ca * $poidsE4, 10000);
+            $objectifCumule += $objectifMensuel;
+
+            $suivi = $suiviParMois->get($ligneRepartition->mois->toDateString());
+
+            if ($suivi === null) {
+                $cumulRompu = true;
+            }
+
+            if (! $cumulRompu) {
+                $caSigneCumule += $suivi->ca_signe;
+            }
+
+            $caSigneCumuleRendu = $cumulRompu ? null : $caSigneCumule;
+            $ecartCumule = $caSigneCumuleRendu === null ? null : $caSigneCumuleRendu - $objectifCumule;
+
+            $mois[] = [
+                'mois' => $ligneRepartition->mois->toDateString(),
+                'objectif_mensuel' => $objectifMensuel,
+                'objectif_cumule' => $objectifCumule,
+                'ca_signe_mensuel' => $suivi->ca_signe ?? null,
+                'ca_signe_cumule' => $caSigneCumuleRendu,
+                'ecart_cumule' => $ecartCumule,
+                'ecart_relatif_cumule' => $this->ecartRelatif($ecartCumule, $objectifCumule),
+                'pipeline_pondere' => $suivi->pipeline_pondere ?? null,
+            ];
+        }
+
+        return [
+            'filiale' => $this->filialeResume($filiale),
+            'jeu' => $this->jeuResume($jeu),
+            'jour_de_reference' => Carbon::now()->toDateString(),
+            'mois' => $mois,
+        ];
+    }
 
     /**
      * @param  array{filiale_id: list<int>|null, categorie_solution_id: int|null}  $filtres
@@ -367,5 +614,272 @@ final class TableauDeBord
             ->where('mois', $moisCourant)
             ->get()
             ->keyBy('filiale_id');
+    }
+
+    /**
+     * @return array{id: int, code: string, raison_sociale: string, devise: string}
+     */
+    private function filialeResume(Filiale $filiale): array
+    {
+        return ['id' => $filiale->getKey(), 'code' => $filiale->code, 'raison_sociale' => $filiale->raison_sociale, 'devise' => $filiale->devise];
+    }
+
+    /**
+     * API-L7 schema JeuResume — SOUS-ENSEMBLE STRICT de JeuHypothesesResource
+     * (API-L6), memes noms, memes types.
+     *
+     * @return array{id: int, libelle: string, date_debut: string, date_fin: string, objectif_ca: int, scenario: string, statut: string}
+     */
+    private function jeuResume(JeuHypotheses $jeu): array
+    {
+        return [
+            'id' => $jeu->getKey(),
+            'libelle' => $jeu->libelle,
+            'date_debut' => $jeu->date_debut->toDateString(),
+            'date_fin' => $jeu->date_fin->toDateString(),
+            'objectif_ca' => $jeu->objectif_ca,
+            'scenario' => $jeu->scenario,
+            'statut' => $jeu->statut,
+        ];
+    }
+
+    /**
+     * API-L7 schema Ratio — NON BORNE A 1, contrairement a IndicateurTaux.
+     * null quand le denominateur est nul OU NEGATIF (objectif deja atteint
+     * ou depasse : une couverture d'un reste a faire nul n'a pas de sens,
+     * API-L7 CouverturePipeline.ca_restant).
+     */
+    private function ratioNonBorne(int $numerateur, int $denominateur): ?string
+    {
+        if ($denominateur <= 0) {
+            return null;
+        }
+
+        $dixMillemes = CalculCascade::demiSup($numerateur * 10000, $denominateur);
+
+        return sprintf('%d.%04d', intdiv($dixMillemes, 10000), $dixMillemes % 10000);
+    }
+
+    /**
+     * MEME REGLE QUE Modules\Suivi\Services\TableauDeBord::
+     * resoudreEquipeCible() (recopiee, isolation des modules oblige : ce
+     * service NE PEUT PAS reference Modules\Suivi).
+     */
+    private function resoudreEquipeCible(Utilisateur $utilisateur, Filiale $filiale, ?int $equipeIdFiltre): ?Equipe
+    {
+        if ($equipeIdFiltre !== null) {
+            return Equipe::query()->where('filiale_id', $filiale->getKey())->find($equipeIdFiltre);
+        }
+
+        if ($utilisateur->hasRole('responsable_commercial') && $utilisateur->equipe_id !== null) {
+            return Equipe::query()->find($utilisateur->equipe_id);
+        }
+
+        return null;
+    }
+
+    /**
+     * RG-P10, EF-P5.8 — pistes AU PIPELINE (entree_pipeline PLUS statut hors
+     * {gagnee, perdue, abandonnee, veille}), optionnellement restreintes a
+     * UN porteur et/ou UNE categorie de solution.
+     *
+     * @return list<int>
+     */
+    private function pistesAuPipelineIds(Filiale $filiale, ?int $porteurId, ?int $categorieSolutionId): array
+    {
+        return Piste::query()
+            ->where('filiale_id', $filiale->getKey())
+            ->whereNotIn('statut', ['gagnee', 'perdue', 'abandonnee', 'veille'])
+            ->when($porteurId !== null, fn ($requete) => $requete->where('porteur_id', $porteurId))
+            ->when($categorieSolutionId !== null, fn ($requete) => $requete->whereHas(
+                'categoriesSolution',
+                fn ($sous) => $sous->where('categorie_solution_id', $categorieSolutionId)
+            ))
+            ->whereExists(static function ($sous): void {
+                $sous->selectRaw('1')->from('pilotage.entree_pipeline')->whereColumn('pilotage.entree_pipeline.piste_id', 'core.piste.id');
+            })
+            ->pluck('id')
+            ->all();
+    }
+
+    /**
+     * API-L7 schema LignePerformanceOffre — BORNE PAR CONSTRUCTION : autant
+     * de lignes que la filiale a de lignes d'offre. objectif_ligne et
+     * pipeline_requis SONT LUS de pilotage.cascade_calculee (FIGES, jamais
+     * recalcules) ; pipeline_brut, pipeline_pondere et ca_signe SONT
+     * DERIVES A LA LECTURE (ADR-L7-03), optionnellement restreints a UN
+     * porteur (tableau de bord commercial) — filiale entiere si $porteurId
+     * est null (tableau de bord de direction). 'couverture' = pipeline_
+     * pondere / (objectif_ligne - ca_signe), MEME DEFINITION que
+     * CouverturePipeline au niveau filiale, appliquee ICI a l'echelle de la
+     * ligne — DECISION ECRITE ICI POUR NE PAS ETRE DEVINEE (le contrat ne
+     * nomme pas le denominateur ; a confirmer, voir rapport de livraison).
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function lignesPerformanceOffre(Filiale $filiale, JeuHypotheses $jeu, ?int $porteurId, ?int $categorieSolutionId): array
+    {
+        $lignesOffre = LigneOffre::query()->where('filiale_id', $filiale->getKey())->orderBy('ordre')->get();
+
+        if ($lignesOffre->isEmpty()) {
+            return [];
+        }
+
+        $cascade = CascadeCalculee::query()
+            ->where('jeu_id', $jeu->getKey())
+            ->whereNotNull('ligne_offre_id')
+            ->get()
+            ->keyBy('ligne_offre_id');
+
+        $entrees = EntreePipeline::query()
+            ->whereHas('piste', function ($requete) use ($filiale, $porteurId, $categorieSolutionId): void {
+                $requete->where('filiale_id', $filiale->getKey())
+                    ->whereNotIn('statut', ['gagnee', 'perdue', 'abandonnee', 'veille']);
+
+                if ($porteurId !== null) {
+                    $requete->where('porteur_id', $porteurId);
+                }
+
+                if ($categorieSolutionId !== null) {
+                    $requete->whereHas('categoriesSolution', fn ($sous) => $sous->where('categorie_solution_id', $categorieSolutionId));
+                }
+            })
+            ->get(['piste_id', 'ligne_offre_id']);
+
+        $ligneOffreParPiste = $entrees->pluck('ligne_offre_id', 'piste_id');
+        $pisteIdsAuPipeline = $entrees->pluck('piste_id')->all();
+
+        $pipelineParLigne = [];
+
+        if ($pisteIdsAuPipeline !== []) {
+            $vue = $this->vuePipeline->composer(Piste::query()->whereIn('id', $pisteIdsAuPipeline)->get(['id']));
+
+            foreach ($vue['lignes'] as $ligne) {
+                $ligneOffreId = $ligneOffreParPiste->get($ligne['piste_id']);
+
+                if ($ligneOffreId === null) {
+                    continue;
+                }
+
+                $pipelineParLigne[$ligneOffreId]['brut'] = ($pipelineParLigne[$ligneOffreId]['brut'] ?? 0) + $ligne['valeur_piste'];
+                $pipelineParLigne[$ligneOffreId]['pondere'] = ($pipelineParLigne[$ligneOffreId]['pondere'] ?? 0) + $ligne['ca_pondere'];
+            }
+        }
+
+        $caSigneParLigne = Devis::query()
+            ->where('filiale_id', $filiale->getKey())
+            ->where('statut', 'accepte')
+            ->whereHas('piste', function ($requete) use ($porteurId, $categorieSolutionId): void {
+                if ($porteurId !== null) {
+                    $requete->where('porteur_id', $porteurId);
+                }
+
+                if ($categorieSolutionId !== null) {
+                    $requete->whereHas('categoriesSolution', fn ($sous) => $sous->where('categorie_solution_id', $categorieSolutionId));
+                }
+            })
+            ->join('pilotage.entree_pipeline', 'pilotage.entree_pipeline.piste_id', '=', 'core.devis.piste_id')
+            ->selectRaw('pilotage.entree_pipeline.ligne_offre_id as ligne_offre_id, coalesce(sum(core.devis.total_ht), 0) as ca_signe')
+            ->groupBy('pilotage.entree_pipeline.ligne_offre_id')
+            ->toBase()
+            ->get()
+            ->keyBy('ligne_offre_id');
+
+        return $lignesOffre->map(function (LigneOffre $ligneOffre) use ($cascade, $pipelineParLigne, $caSigneParLigne): array {
+            $cascadeLigne = $cascade->get($ligneOffre->getKey());
+            $pipeline = $pipelineParLigne[$ligneOffre->getKey()] ?? ['brut' => 0, 'pondere' => 0];
+            $ligneCaSigne = $caSigneParLigne->get($ligneOffre->getKey());
+            $caSigne = (int) ($ligneCaSigne->ca_signe ?? 0);
+            $objectifLigne = $cascadeLigne?->objectif_ligne;
+            $caRestant = $objectifLigne === null ? null : $objectifLigne - $caSigne;
+
+            return [
+                'ligne_offre' => ['id' => $ligneOffre->getKey(), 'libelle' => $ligneOffre->libelle, 'actif' => $ligneOffre->actif],
+                'objectif_ligne' => $objectifLigne,
+                'pipeline_requis' => $cascadeLigne?->pipeline_requis,
+                'pipeline_brut' => $pipeline['brut'],
+                'pipeline_pondere' => $pipeline['pondere'],
+                'ca_signe' => $caSigne,
+                'couverture' => $caRestant === null ? null : $this->ratioNonBorne($pipeline['pondere'], $caRestant),
+            ];
+        })->values()->all();
+    }
+
+    /**
+     * RG-P16, docs/calculs.md § 5 — Modules\Pilotage\Services\CalculRythme,
+     * deja livre, jamais reecrit. requisTotal DE ca_signe EST la part du
+     * commercial sur jeu.objectif_ca (pilotage.repartition_commercial.part,
+     * NULL -> 0, EF-P6.4 n'etant qu'un Should) ; requisTotal DES QUATRE
+     * VOLUMES vient de la part du commercial appliquee AUX TOTAUX de
+     * cascade_calculee, MEME REGLE DE REPARTITION que le montant.
+     *
+     * @return array{mois_restants: int, ca_signe: int, affaires: int, offres_emises: int, rdv_effectues: int, pistes_qualifiees: int}
+     */
+    private function rythmeRequisPourCommercial(Utilisateur $sujet, Filiale $filiale, JeuHypotheses $jeu, Carbon $jourDeReference): array
+    {
+        $partLigne = RepartitionCommercial::query()->where('jeu_id', $jeu->getKey())->where('utilisateur_id', $sujet->getKey())->first();
+        $partE4 = $partLigne === null ? 0 : CalculCascade::enDixMilliemes($partLigne->part);
+
+        $totalCascade = CascadeCalculee::query()->where('jeu_id', $jeu->getKey())->whereNull('ligne_offre_id')->first();
+
+        $requisCaSigne = CalculCascade::demiSup($jeu->objectif_ca * $partE4, 10000);
+        $requisAffaires = $totalCascade === null ? 0 : CalculCascade::ceilDiv($totalCascade->affaires * $partE4, 10000);
+        $requisOffres = $totalCascade === null ? 0 : CalculCascade::ceilDiv($totalCascade->offres * $partE4, 10000);
+        $requisRdv = $totalCascade === null ? 0 : CalculCascade::ceilDiv($totalCascade->rdv_requis * $partE4, 10000);
+        $requisPistes = $totalCascade === null ? 0 : CalculCascade::ceilDiv($totalCascade->pistes_requises * $partE4, 10000);
+
+        $moisCourant = $jourDeReference->copy()->startOfMonth()->toDateString();
+        $realiseCaSigne = (int) (SuiviPeriode::query()->where('jeu_id', $jeu->getKey())->where('mois', '<=', $moisCourant)->sum('ca_signe'));
+        // REALISE DU COMMERCIAL LUI-MEME (jamais celui de la filiale) : les
+        // quatre volumes n'ont pas de decomposition par commercial en base
+        // (pilotage.suivi_periode est filiale-seule) — realise a 0 pour eux,
+        // DECISION ECRITE ICI (a confirmer, voir rapport de livraison).
+        $realiseCaSigneCommercial = $this->caSigneParPorteur($filiale, [$sujet->getKey()])[$sujet->getKey()] ?? 0;
+
+        $moisRestants = max(1, (int) Carbon::now()->startOfDay()->diffInMonths($jeu->date_fin->copy()->startOfDay(), false));
+
+        return [
+            'mois_restants' => $moisRestants,
+            'ca_signe' => $this->calculRythme->rythme($requisCaSigne, $realiseCaSigneCommercial, $jeu->date_fin),
+            'affaires' => $this->calculRythme->rythme($requisAffaires, 0, $jeu->date_fin),
+            'offres_emises' => $this->calculRythme->rythme($requisOffres, 0, $jeu->date_fin),
+            'rdv_effectues' => $this->calculRythme->rythme($requisRdv, 0, $jeu->date_fin),
+            'pistes_qualifiees' => $this->calculRythme->rythme($requisPistes, 0, $jeu->date_fin),
+        ];
+    }
+
+    /**
+     * RG-P15 — ca_signe (total_ht + recurrent x duree_comptabilisation) des
+     * devis ACCEPTES, GROUPE PAR porteur_id DE LA PISTE EN UNE SEULE
+     * REQUETE, jamais un appel par commercial.
+     *
+     * @param  list<int>  $porteurIds
+     * @return array<int, int>
+     */
+    private function caSigneParPorteur(Filiale $filiale, array $porteurIds): array
+    {
+        if ($porteurIds === []) {
+            return [];
+        }
+
+        $duree = $this->parametres->dureeComptabilisationMois($filiale->getKey());
+
+        $lignes = Devis::query()
+            ->where('filiale_id', $filiale->getKey())
+            ->where('statut', 'accepte')
+            ->whereHas('piste', fn ($requete) => $requete->whereIn('porteur_id', $porteurIds))
+            ->join('core.piste', 'core.piste.id', '=', 'core.devis.piste_id')
+            ->selectRaw('core.piste.porteur_id as porteur_id, coalesce(sum(core.devis.total_ht), 0) as total_ht, coalesce(sum(core.devis.total_recurrent_mensuel_ht), 0) as total_recurrent')
+            ->groupBy('core.piste.porteur_id')
+            ->toBase()
+            ->get();
+
+        $resultat = [];
+
+        foreach ($lignes as $ligne) {
+            $resultat[(int) $ligne->porteur_id] = (int) $ligne->total_ht + ((int) $ligne->total_recurrent * $duree);
+        }
+
+        return $resultat;
     }
 }

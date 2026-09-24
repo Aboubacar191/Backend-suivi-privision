@@ -82,4 +82,29 @@ interface ResolveurParametreFiliale
      * reevaluation. LU DANS LE PARAMETRE DE LA FILIALE, jamais code en dur.
      */
     public function delaiScorePerimeJours(int $filialeId): int;
+
+    /**
+     * ARCHI-L7 § _ce_qui_a_ete_MESURE_pour_ce_contrat point 25 — DEUX
+     * METHODES AJOUTEES PAR L7d, dont les CLES sont DEJA dans la liste
+     * blanche du dictionnaire (docs/schema-donnees.md ligne 153,
+     * chk_parametre_filiale_cle) : ce n'est donc PAS un ajout au schema.
+     * RG-17, EF-13.4 — delai, en jours, au-dela duquel une piste NON
+     * ARCHIVEE de statut 'qualification', 'en_cours', 'offre_emise' ou
+     * 'negociation' sans activite recente est comptee « dormante » par
+     * GET /suivi/tableaux-de-bord/equipe. LU DANS LE PARAMETRE DE LA
+     * FILIALE, jamais code en dur.
+     */
+    public function delaiPisteDormanteJours(int $filialeId): int;
+
+    /**
+     * ARCHI-L7 § _ce_qui_a_ete_MESURE_pour_ce_contrat point 25 — docs/
+     * schema-donnees.md ligne 154. EF-2.6, EF-13.2 — delai, en jours, avant
+     * l'echeance d'une action de suivi au-dela duquel une notification
+     * 'action_echeance_proche' est emise. HORS PERIMETRE DE L7d (les
+     * commandes planifiees d'emission ne sont pas de ce lot) : la methode
+     * est ajoutee ici parce que le contrat expose SEPT methodes et qu'il en
+     * manquait DEUX pour L7, mais elle n'a AUCUN appelant dans cette
+     * mission.
+     */
+    public function delaiRelanceAvantEcheanceJours(int $filialeId): int;
 }

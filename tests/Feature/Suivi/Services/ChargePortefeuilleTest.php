@@ -251,6 +251,16 @@ class ChargePortefeuilleTest extends TestCase
             {
                 return 30;
             }
+
+            public function delaiPisteDormanteJours(int $filialeId): int
+            {
+                return 30;
+            }
+
+            public function delaiRelanceAvantEcheanceJours(int $filialeId): int
+            {
+                return 3;
+            }
         });
 
         $commercial = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
