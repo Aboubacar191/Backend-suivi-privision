@@ -914,7 +914,7 @@
       }
     },
     "L7": {
-      "statut": "PRET",
+      "statut": "VALIDE",
       "depend_de": [
         "L4",
         "L6"
@@ -929,6 +929,20 @@
         "L7c": "VALIDE — consolidation, 5 inversions, BUG-L1-12 clos",
         "L7d": "PRET — les 11 operations HTTP restantes",
         "L7e": "EN_ATTENTE — les 8 exports (ADR-L7-04)"
+      },
+      "cloture": {
+        "date": "2026-09-24",
+        "tests": "1175 verts, 3603 assertions",
+        "portes": "composer analyse 0 erreur · Pint passed · composer audit sans avis — verifiees par moi",
+        "livre": "core.notification + ecrivain unique + purge · 14 emissions · 13 operations HTTP · middleware de consolidation · 8 exports XLSX",
+        "faits_marquants": [
+          "Les 11 operations avaient des PORTES VERTES et rendaient ONZE 500. Le seul signal etait le NOMBRE DE TESTS INCHANGE (1027 -> 1027) : PHPStan et Pint mesurent la forme, pas le comportement.",
+          "BUG-L1-12, ouvert depuis L1, CLOS par effet de bord — et sa fermeture est BORNEE A CE QUI A ETE MESURE : 52 couples chemin x role, le reste explicitement deduit.",
+          "Le blocage de consolidation etait un FAUX BLOCAGE A MOITIE : X-Filiale-Id RETRECIT, son absence donne le perimetre entier.",
+          "Les middlewares de securite de L1 n'ont pas bouge D'UN BIT, et leur empreinte SHA-256 le prouve.",
+          "Le budget d'export est TENU (4 737 ms < 5 000) : le chiffre alarmant additionnait le serveur et le re-decodage par le test."
+        ],
+        "dependances_ajoutees": "barryvdh/laravel-dompdf (L4) et openspout (L7) — les deux seules depuis L0, chacune validee par un ADR."
       }
     },
     "L8": {
@@ -936,7 +950,8 @@
       "depend_de": [
         "L7"
       ],
-      "perimetre": "recette, deploiement"
+      "perimetre": "Recette et deploiement.",
+      "_prealable": "Directive utilisateur : resorber les dettes ouvertes AVANT L8, une par une avec leur propre test."
     }
   },
   "chemin_critique_lots": "L4 (HTTP + PDF) -> L6 -> L7 -> L8 ; L5 parallelisable, suivi et pilotage ne se parlent pas",
@@ -999,5 +1014,12 @@
       "ce_que_je_fais": "Je consigne ici que ces quatre reserves sont PERIMEES, et docs/dette-bugs.md porte la fermeture avec sa portee exacte. Un lecteur qui tombe sur l'une d'elles doit trouver la contradiction ecrite quelque part, sinon il refera le travail.",
       "limite_assumee": "La fermeture est MESUREE sur 52 chemins et DEDUITE au-dela. Le contrefactuel n'a pas ete mesure : il aurait exige de modifier app/, interdit a l'auditeur."
     }
-  ]
+  ],
+  "resorption_dette": {
+    "statut": "EN_COURS",
+    "depart": "2026-09-24",
+    "ouvertes_au_depart": 20,
+    "_methode": "Une dette, un correctif, un test. Jamais de lot de corrections melangees : une regression doit rester attribuable.",
+    "_note": "BUG-L3-01 et BUG-L4-07 portaient « en correction » alors qu'ils etaient FAITS. Registre perime, meme defaut que BUG-L6-01 qui allait faire refaire une correction deja faite."
+  }
 }
