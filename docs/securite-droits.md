@@ -36,18 +36,44 @@ doit alors être commenté et justifié.
 Une Policy par modèle, enregistrée dans le `ServiceProvider` du module. Les méthodes
 suivent la matrice des droits des cahiers des charges (§ 6 CRM, § 9 Pilocom).
 
+> **`core.utilisateur` NE PORTE PAS DE COLONNE `role`.** Les rôles passent par
+> `spatie/laravel-permission`, et **un utilisateur peut en cumuler plusieurs**. Toute Policy
+> parcourt donc **chacun** des rôles portés et accorde si **au moins un** accorde —
+> `RolesCumules::unAuMoins()`. C'est la **forme exacte imposée**, reproduite ci-dessous depuis
+> `app/Modules/Core/Policies/PistePolicy.php`.
+>
+> **Pourquoi ce n'est pas un détail de style.** Un `match ($u->role)` mono-rôle rend l'accès
+> dépendant d'**un seul** rôle arbitraire. Sur un compte qui en cumule deux, **ajouter un rôle peut
+> alors RETIRER un accès** : c'est `BUG-L1-14`, un défaut **majeur** que ce projet a déjà payé une
+> fois. *(Corrigé le 24/09/2026 — `EC-03`. Le pseudo-code précédent était mono-rôle, omettait la
+> branche `admin_groupe`, omettait la garde `filiale_id !== null` et écrivait `relevedeLequipe`.)*
+
 ```php
-class PistePolicy {
-    public function view(User $u, Piste $p): bool {
-        return match ($u->role) {
-            'commercial'            => $p->porteur_id === $u->id || $p->estCoCommercial($u),
-            'responsable_commercial'=> $p->relevedeLequipe($u->equipe_id),
-            'dg_filiale'            => $p->filiale_id === $u->filiale_id,
-            'dirigeant_groupe'      => $u->superviseFiliale($p->filiale_id),
-            default                 => false,
-        };
+use Modules\Core\Policies\Concerns\RolesCumules;
+
+class PistePolicy
+{
+    public function view(Utilisateur $utilisateur, Piste $piste): bool
+    {
+        return RolesCumules::unAuMoins($utilisateur, fn (string $role): bool => match ($role) {
+            'commercial'             => $piste->porteur_id === $utilisateur->id
+                                        || $piste->estCoCommercial($utilisateur),
+            'responsable_commercial' => $piste->releveDeLequipe($utilisateur->equipe_id),
+            // La garde `!== null` est OBLIGATOIRE : un compte groupe a filiale_id NULL,
+            // et `null === null` accorderait l'acces sans la poser.
+            'dg_filiale'             => $utilisateur->filiale_id !== null
+                                        && $utilisateur->filiale_id === $piste->filiale_id,
+            'dirigeant_groupe'       => $utilisateur->superviseFiliale($piste->filiale_id),
+            // admin_groupe administre, il ne lit JAMAIS de donnee commerciale.
+            'admin_groupe'           => false,
+            default                  => false,
+        });
     }
-    public function update(User $u, Piste $p): bool { /* dirigeant : lecture seule */ }
+
+    // RG-06 : sur une methode d'ECRITURE, la branche 'dirigeant_groupe' est
+    // ABSENTE — son absence refuse par `default => false`, ce qui preserve la
+    // monotonie (ajouter un role n'enleve jamais un acces).
+    public function update(Utilisateur $utilisateur, Piste $piste): bool { /* ... */ }
 }
 ```
 
