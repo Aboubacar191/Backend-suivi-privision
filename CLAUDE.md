@@ -38,7 +38,7 @@ partagent un seul back-end et une seule base.
 ```
 app/Modules/{Core,Suivi,Pilotage}/
     Models/  Services/  Policies/  Http/{Controllers,Requests,Resources}/
-    Events/  Listeners/  Contracts/  Jobs/  Console/Commands/
+    Events/  Listeners/  Contracts/  Jobs/  Console/Commands/  Mail/
 database/migrations/{core,suivi,pilotage}/
 tests/{Unit,Feature}/{Core,Suivi,Pilotage}/
 ```
