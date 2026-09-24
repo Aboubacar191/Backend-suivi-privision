@@ -72,7 +72,7 @@ interface FournisseurCouvertureDecisionnelle {
 
 Même schéma pour `FournisseurActivites` et `FournisseurOffres` : implémentation
 complète côté `suivi`, saisie simplifiée côté `pilotage` en mode autonome
-(`EF-P1.5`, `EF-P1.6`). Les deux écrivent dans **les mêmes tables `core`**.
+(`EF-P1.5`, `EF-P1.6`). **Aucun des deux modules n'écrit dans une table `core`.** Les seuils `ecritures_de_suivi_dans_une_table_core` et `ecritures_de_pilotage_dans_une_table_core` valent **0, sans aménagement**, depuis `ADR-L4-09` — et L5, L6 puis L7 les ont tenus. L'écriture passe par un **service de `core`** atteint via un contrat : `ServiceDevis` est l'unique point d'insertion de `core.devis`, `EmissionNotification` celui de `core.notification`. Un module qui injecte une interface ne nomme aucune table. *(Corrigé le 24/09/2026 — quatrième contradiction relevée sur ce fichier. Les deux contrats que cette ligne nommait, `FournisseurActivites` et `FournisseurOffres`, n'existent pas : `Core/Contracts/` en contient cinq, aucun de ces deux.)*
 
 ## Modes de déploiement
 

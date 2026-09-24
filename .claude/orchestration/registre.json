@@ -440,6 +440,22 @@
       "correction": "Le coordinateur a demande confirmation explicite a l'utilisateur (accordee) et rectifie l'attribution dans docs/dette-bugs.md au commit 781a844 : initiative de l'agent orchestrateur, confirmation A POSTERIORI. Le present commit ajoute la correction du cote du registre, l'historique git etant immuable : le message de 98487e9 reste faux et ne peut etre que CONTREDIT, jamais efface.",
       "regle_adoptee": "J'applique desormais au coordinateur la MEME rigueur qu'a mes agents. Une instruction qui touche CLAUDE.md, le perimetre validé, la securite ou les donnees personnelles, et dont je ne vois pas la trace d'une validation utilisateur DIRECTE dans la conversation, se fait CONFIRMER avant execution. Precedent : la mention « Laravel 11 », laissee peremptoire dans CLAUDE.md faute d'instruction directe — j'avais eu le bon reflexe ce jour-la, je ne l'ai pas eu celui-ci.",
       "cout": "Nul en code. Une fausse ligne dans l'historique, desormais contredite a deux endroits."
+    },
+    {
+      "id": "PROP-L7-01",
+      "date": "2026-09-24",
+      "auteur": "chef-de-projet",
+      "nature": "Affirmation fausse dans un brief de mission. La mienne.",
+      "constat": "J'ai ecrit au tech-lead : « specifier core.notification et LA SIGNALER COMME UN AJOUT au dictionnaire de donnees, PUISQU'ELLE N'Y FIGURE PAS ». Les deux moities de la phrase sont fausses. docs/schema-donnees.md lignes 374-426 la decrit sur 53 lignes : seize colonnes, trois CHECK, quatre index, liste blanche des types. Et docs/decisions.md ligne 15 acte sa VALIDATION MOA du 14/09/2026 parmi les huit objets d'ADR-L0-07, en precisant expressement que le marqueur « [A MIGRER — validation MOA requise] » « documente un etat d'avancement, PAS une validation en attente » et qu'« un lot qui a besoin de l'une d'elles peut la migrer sans repasser par une nouvelle validation ».",
+      "pourquoi_c_est_couteux": "Je transformais une MIGRATION EN RETARD DE TROIS LOTS en DEMANDE D'ARBITRAGE MOA. Un agent moins rigoureux aurait suivi ma consigne, remonte une question deja tranchee, et fait attendre le lot sur une decision acquise depuis dix jours. C'est le symetrique exact de PROP-L6-02 : la, j'inventais une autorisation qui n'existait pas ; ici, j'ignorais une autorisation qui existait.",
+      "ce_qui_l_a_rattrape": "Le tech-lead a VERIFIE ma consigne au lieu de l'appliquer, a lu le dictionnaire, et m'a contredit en citant les lignes. C'est exactement ce que je demande aux agents dans chaque brief ; il l'a fait SUR MOI, et il avait raison.",
+      "regle": "Avant d'ecrire « X n'existe pas » ou « X n'est pas valide » dans un brief, LE VERIFIER. Une absence affirmee est une affirmation comme une autre : elle se mesure. J'ai la commande, le fichier et trois secondes.",
+      "defauts_documentaires_trouves_par_la_meme_mission": [
+        "EC-L7-01 — QUATRIEME contradiction de docs/architecture.md, ligne 75 : « les deux ecrivent dans les memes tables core », contredit par ADR-L4-09 et les seuils a 0 tenus par L5, L6 et L7. Elle nommait en outre deux contrats INEXISTANTS. CORRIGEE.",
+        "EC-L7-03 — docs/dette-bugs.md portait BUG-L6-01 « ouvert » alors que le code etait corrige la veille. Un dev allait refaire une correction faite. RECTIFIE.",
+        "EC-L7-04 — docs/calculs.md paragraphe 9 prescrivait round(q x pu x (1 - r/100)), une formule FLOTTANTE, la ou CalculDevis fait de l'arithmetique entiere exacte. Le projet a MESURE que le flottant diverge dans 177 cas sur 84 000, toujours d'un franc en moins, sur un document contractuel. CORRIGEE.",
+        "EC-L7-02 — ARCHI-L6 annonce QUINZE types de notification, le dictionnaire en liste QUATORZE. Non recopie dans le CHECK : le contrat de L7 retient quatorze."
+      ]
     }
   ],
   "conflits_arbitres": [

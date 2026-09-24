@@ -143,7 +143,12 @@ La valeur est **proposée**, jamais imposée.
 ## 9. Devis — `Suivi\Services\CalculDevis` (`RG-34`)
 
 ```
-ligne.total_ht = round(quantite * prix_unitaire_ht * (1 - remise_pct/100))
+ligne.total_ht = intdiv(2 * quantite_e2 * prix_unitaire_ht * (10000 - remise_pct_e2) + ARRONDI, ECHELLE)
+                 # ARITHMETIQUE ENTIERE EXACTE, jamais round() ni flottant (regle 6, ADR-L4-01).
+                 # Corrige le 24/09/2026 : la formule precedente s'ecrivait round(q * pu * (1 - r/100)),
+                 # ce qui invite a un calcul flottant. MESURE : le flottant diverge de l'exact dans
+                 # 177 cas sur 84 000 combinaisons realistes, TOUJOURS D'UN FRANC EN MOINS, sur un
+                 # document contractuel signe par un client. Voir Suivi\Services\CalculDevis.
 total_ht  = Σ lignes ponctuelles, après remise globale
 total_tva = Σ par taux de TVA distinct, arrondi par taux
 total_ttc = total_ht + total_tva
