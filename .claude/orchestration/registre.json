@@ -456,6 +456,16 @@
         "EC-L7-04 — docs/calculs.md paragraphe 9 prescrivait round(q x pu x (1 - r/100)), une formule FLOTTANTE, la ou CalculDevis fait de l'arithmetique entiere exacte. Le projet a MESURE que le flottant diverge dans 177 cas sur 84 000, toujours d'un franc en moins, sur un document contractuel. CORRIGEE.",
         "EC-L7-02 — ARCHI-L6 annonce QUINZE types de notification, le dictionnaire en liste QUATORZE. Non recopie dans le CHECK : le contrat de L7 retient quatorze."
       ]
+    },
+    {
+      "id": "PROP-L7-02",
+      "date": "2026-09-24",
+      "auteur": "chef-de-projet",
+      "nature": "Chiffre non mesure recopie dans un brief. Deuxieme occurrence en deux jours.",
+      "constat": "Mon brief L7a disait : « la table y est entierement specifiee : SEIZE COLONNES, trois CHECK, QUATRE INDEX ». Les comptes reels sont QUATORZE colonnes et CINQ index. J'ai recopie les chiffres d'ARCHI-L7 sans les compter, alors que le contrat SE CONTREDISAIT LUI-MEME : sa propre liste d'attributs en donnait quatorze.",
+      "recidive": "PROP-L7-01, la veille : j'affirmais que core.notification ne figurait pas au dictionnaire, ou elle occupe 53 lignes. Meme mecanisme — je transmets une donnee de seconde main comme un fait etabli.",
+      "ce_qui_a_limite_les_degats": "L'agent n'a PAS suivi mon chiffre : sa migration porte quatorze colonnes, conformes au dictionnaire qu'il a lu lui-meme. Mes briefs disent d'ailleurs de lire la source — il l'a fait. La consigne a mieux tenu que son auteur.",
+      "regle_renforcee": "Tout CHIFFRE que je transmets dans un brief doit etre MESURE PAR MOI, ou explicitement marque « annonce par <source>, a verifier ». Un nombre dans un brief a l'autorite d'un fait ; s'il vient d'un contrat non verifie, il propage l'erreur du contrat avec ma signature dessus."
     }
   ],
   "conflits_arbitres": [
