@@ -29,7 +29,7 @@ partagent un seul back-end et une seule base.
 
 ## Pile technique
 
-- PHP 8.3, Laravel 13.17, PostgreSQL 16, Redis (files + cache)
+- PHP 8.5, Laravel 13.17, PostgreSQL 16, Redis (files + cache)
 - Auth API : Laravel Sanctum · Droits : `spatie/laravel-permission`
 - Tests : Pest · Analyse statique : Larastan niveau 6 · Style : Laravel Pint
 
