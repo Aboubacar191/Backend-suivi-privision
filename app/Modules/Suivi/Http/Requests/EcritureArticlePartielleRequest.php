@@ -63,25 +63,44 @@ class EcritureArticlePartielleRequest extends FormRequest
 
             $article = $this->articleCible();
 
-            $prixHt = $this->has('prix_ht') ? (int) $this->input('prix_ht') : $article?->prix_ht;
-            $prixPlancher = $this->has('prix_plancher') ? $this->input('prix_plancher') : $article?->prix_plancher;
-
-            if ($prixPlancher !== null && $prixHt !== null && (int) $prixPlancher > (int) $prixHt) {
-                $validator->errors()->add('prix_plancher', 'Le prix plancher resultant ne peut pas depasser le prix HT resultant.');
-            }
-
-            $recurrentExistant = $article !== null && $article->recurrent;
-            $recurrent = $this->has('recurrent') ? $this->boolean('recurrent') : $recurrentExistant;
-            $periodicite = $this->has('periodicite') ? $this->input('periodicite') : $article?->periodicite;
-
-            if ($recurrent && $periodicite === null) {
-                $validator->errors()->add('periodicite', 'Un article recurrent doit avoir une periodicite (etat resultant).');
-            }
-
-            if (! $recurrent && $periodicite !== null) {
-                $validator->errors()->add('periodicite', 'Un article ponctuel ne peut pas avoir de periodicite (etat resultant).');
-            }
+            $this->validerCoherencePrixResultant($validator, $article);
+            $this->validerCoherencePeriodiciteResultante($validator, $article);
         });
+    }
+
+    /**
+     * Extrait de withValidator() : coherence prix_plancher <= prix_ht sur
+     * l'etat resultant (voir en-tete de classe). Isole pour rester sous les
+     * seuils de complexite (ARCHI-L0), comportement inchange.
+     */
+    private function validerCoherencePrixResultant(Validator $validator, ?Article $article): void
+    {
+        $prixHt = $this->has('prix_ht') ? (int) $this->input('prix_ht') : $article?->prix_ht;
+        $prixPlancher = $this->has('prix_plancher') ? $this->input('prix_plancher') : $article?->prix_plancher;
+
+        if ($prixPlancher !== null && $prixHt !== null && (int) $prixPlancher > (int) $prixHt) {
+            $validator->errors()->add('prix_plancher', 'Le prix plancher resultant ne peut pas depasser le prix HT resultant.');
+        }
+    }
+
+    /**
+     * Extrait de withValidator() : coherence recurrent/periodicite sur
+     * l'etat resultant (voir en-tete de classe). Isole pour rester sous les
+     * seuils de complexite (ARCHI-L0), comportement inchange.
+     */
+    private function validerCoherencePeriodiciteResultante(Validator $validator, ?Article $article): void
+    {
+        $recurrentExistant = $article !== null && $article->recurrent;
+        $recurrent = $this->has('recurrent') ? $this->boolean('recurrent') : $recurrentExistant;
+        $periodicite = $this->has('periodicite') ? $this->input('periodicite') : $article?->periodicite;
+
+        if ($recurrent && $periodicite === null) {
+            $validator->errors()->add('periodicite', 'Un article recurrent doit avoir une periodicite (etat resultant).');
+        }
+
+        if (! $recurrent && $periodicite !== null) {
+            $validator->errors()->add('periodicite', 'Un article ponctuel ne peut pas avoir de periodicite (etat resultant).');
+        }
     }
 
     private function articleId(): ?int

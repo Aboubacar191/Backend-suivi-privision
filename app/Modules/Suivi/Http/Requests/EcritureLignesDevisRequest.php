@@ -84,28 +84,40 @@ class EcritureLignesDevisRequest extends FormRequest
             }
 
             foreach ($lignes as $index => $ligne) {
-                if (! is_array($ligne)) {
-                    continue;
-                }
-
-                $ligneLibre = ! array_key_exists('article_id', $ligne) || $ligne['article_id'] === null;
-
-                if (! $ligneLibre) {
-                    continue;
-                }
-
-                if (! isset($ligne['designation']) || $ligne['designation'] === '') {
-                    $validator->errors()->add("lignes.{$index}.designation", 'Obligatoire pour une ligne libre, hors catalogue (EF-11.2).');
-                }
-
-                if (! array_key_exists('prix_unitaire_ht', $ligne) || $ligne['prix_unitaire_ht'] === null) {
-                    $validator->errors()->add("lignes.{$index}.prix_unitaire_ht", 'Obligatoire pour une ligne libre, hors catalogue (EF-11.2).');
-                }
-
-                if (! isset($ligne['taux_tva']) || $ligne['taux_tva'] === '') {
-                    $validator->errors()->add("lignes.{$index}.taux_tva", 'Obligatoire pour une ligne libre, hors catalogue (EF-11.2).');
+                if (is_array($ligne)) {
+                    $this->verifierLigneLibre($validator, $ligne, $index);
                 }
             }
         });
+    }
+
+    /**
+     * Extrait de withValidator() : sur une ligne LIBRE (article_id absent
+     * ou null), designation, prix_unitaire_ht et taux_tva deviennent
+     * obligatoires faute de source ou les copier (RG-30, EF-11.2). Isole
+     * pour rester sous les seuils de complexite (ARCHI-L0), comportement
+     * inchange.
+     *
+     * @param  array<string, mixed>  $ligne
+     */
+    private function verifierLigneLibre(Validator $validator, array $ligne, int|string $index): void
+    {
+        $ligneLibre = ! array_key_exists('article_id', $ligne) || $ligne['article_id'] === null;
+
+        if (! $ligneLibre) {
+            return;
+        }
+
+        if (! isset($ligne['designation']) || $ligne['designation'] === '') {
+            $validator->errors()->add("lignes.{$index}.designation", 'Obligatoire pour une ligne libre, hors catalogue (EF-11.2).');
+        }
+
+        if (! array_key_exists('prix_unitaire_ht', $ligne) || $ligne['prix_unitaire_ht'] === null) {
+            $validator->errors()->add("lignes.{$index}.prix_unitaire_ht", 'Obligatoire pour une ligne libre, hors catalogue (EF-11.2).');
+        }
+
+        if (! isset($ligne['taux_tva']) || $ligne['taux_tva'] === '') {
+            $validator->errors()->add("lignes.{$index}.taux_tva", 'Obligatoire pour une ligne libre, hors catalogue (EF-11.2).');
+        }
     }
 }

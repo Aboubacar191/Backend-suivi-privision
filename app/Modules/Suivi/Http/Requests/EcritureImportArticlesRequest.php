@@ -81,20 +81,48 @@ class EcritureImportArticlesRequest extends FormRequest
      */
     private function verifierElementDuLot(Validator $validator, array $article, int|string $index, string $mode, array &$referencesVues): void
     {
+        $this->verifierReferenceDuLot($validator, $article, $index, $mode, $referencesVues);
+        $this->verifierPeriodiciteDuLot($validator, $article, $index);
+        $this->verifierPrixDuLot($validator, $article, $index);
+    }
+
+    /**
+     * Extrait de verifierElementDuLot() : double a l'interieur du lot et,
+     * en mode creation_seule, collision hors concurrence avec la filiale.
+     * Isole pour rester sous les seuils de complexite (ARCHI-L0),
+     * comportement inchange.
+     *
+     * @param  array<string, mixed>  $article
+     * @param  array<string, bool>  $referencesVues
+     */
+    private function verifierReferenceDuLot(Validator $validator, array $article, int|string $index, string $mode, array &$referencesVues): void
+    {
         $reference = $article['reference'] ?? null;
 
-        if (is_string($reference)) {
-            if (isset($referencesVues[$reference])) {
-                $validator->errors()->add("articles.{$index}.reference", "La reference '{$reference}' est en double dans le lot soumis.");
-            }
-
-            $referencesVues[$reference] = true;
-
-            if ($mode === 'creation_seule' && Article::query()->where('reference', $reference)->exists()) {
-                $validator->errors()->add("articles.{$index}.reference", "La reference '{$reference}' existe deja dans cette filiale.");
-            }
+        if (! is_string($reference)) {
+            return;
         }
 
+        if (isset($referencesVues[$reference])) {
+            $validator->errors()->add("articles.{$index}.reference", "La reference '{$reference}' est en double dans le lot soumis.");
+        }
+
+        $referencesVues[$reference] = true;
+
+        if ($mode === 'creation_seule' && Article::query()->where('reference', $reference)->exists()) {
+            $validator->errors()->add("articles.{$index}.reference", "La reference '{$reference}' existe deja dans cette filiale.");
+        }
+    }
+
+    /**
+     * Extrait de verifierElementDuLot() : coherence recurrent/periodicite
+     * de l'element du lot. Isole pour rester sous les seuils de complexite
+     * (ARCHI-L0), comportement inchange.
+     *
+     * @param  array<string, mixed>  $article
+     */
+    private function verifierPeriodiciteDuLot(Validator $validator, array $article, int|string $index): void
+    {
         $recurrent = (bool) ($article['recurrent'] ?? false);
         $periodicite = $article['periodicite'] ?? null;
 
@@ -105,7 +133,17 @@ class EcritureImportArticlesRequest extends FormRequest
         if (! $recurrent && $periodicite !== null) {
             $validator->errors()->add("articles.{$index}.periodicite", 'Un article ponctuel ne peut pas avoir de periodicite.');
         }
+    }
 
+    /**
+     * Extrait de verifierElementDuLot() : coherence prix_plancher <=
+     * prix_ht de l'element du lot. Isole pour rester sous les seuils de
+     * complexite (ARCHI-L0), comportement inchange.
+     *
+     * @param  array<string, mixed>  $article
+     */
+    private function verifierPrixDuLot(Validator $validator, array $article, int|string $index): void
+    {
         $prixHt = $article['prix_ht'] ?? null;
         $prixPlancher = $article['prix_plancher'] ?? null;
 
