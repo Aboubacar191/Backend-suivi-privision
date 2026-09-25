@@ -124,8 +124,23 @@ jobs:
       # outil ne couvre (complexite_cyclomatique_max, longueur_fonction_max,
       # profondeur_imbrication_max). Bloquant, au meme titre que Pint et
       # Larastan.
+      #
+      # Corrige BUG-07 (QA-L0) : sans le "-d error_reporting=E_ALL &
+      # ~E_DEPRECATED" du script composer "phpmd", chaque appel emettait
+      # ~490 Ko de "Deprecated" (PHP 8.5) issus de phpmd/pdepend EUX-MEMES
+      # (vendor/), pas du code du projet, ce qui noyait les violations
+      # reelles (24 lignes utiles sur 2778, soit environ 1,3 % de signal).
+      # error_reporting agit au niveau du processus phpmd lui-meme --
+      # contrairement a "php artisan test" (BUG-L7-05), phpmd ne relance
+      # aucun sous-processus PHP : un "-d" sur la ligne de commande suffit,
+      # pas besoin de PHP_INI_SCAN_DIR. Seules les depreciations sont
+      # neutralisees ; toute autre categorie d'erreur (E_ERROR, E_WARNING)
+      # reste visible. Mesure avant/apres, memes 24 violations, memes
+      # fichiers et lignes, code de retour phpmd inchange (2 = violations
+      # trouvees, confirme par PHPMD\TextUI\Command::EXIT_VIOLATION, pas une
+      # erreur d'execution) : voir composer.json script "phpmd".
       - name: Porte 2 — complexite (phpmd)
-        run: ./vendor/bin/phpmd app text phpmd.xml
+        run: composer phpmd
 
       # ── PORTE 3 : suite de tests ───────────────────────────────────────────
       # pestphp/pest est installe (cf. bandeau en tete de fichier) ;

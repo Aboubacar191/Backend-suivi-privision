@@ -62,6 +62,9 @@
         "analyse": [
             "@php -d memory_limit=256M ./vendor/bin/phpstan analyse --no-progress"
         ],
+        "phpmd": [
+            "@php -d \"error_reporting=E_ALL & ~E_DEPRECATED\" ./vendor/bin/phpmd app text phpmd.xml"
+        ],
         "post-autoload-dump": [
             "Illuminate\\Foundation\\ComposerScripts::postAutoloadDump",
             "@php artisan package:discover --ansi"
