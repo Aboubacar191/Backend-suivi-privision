@@ -1,0 +1,60 @@
+# Ce que le contexte de build Docker ne doit JAMAIS voir.
+# `COPY . .` ne respecte pas .gitignore : sans ce fichier, tout ce qui traine
+# sur le poste (caches, logs, secrets locaux) entrerait dans l'image, meme
+# ce que git ignore deja.
+
+# Secrets et configuration locale : la configuration entre par variable
+# d'environnement au demarrage du conteneur, jamais par fichier copie.
+.env
+.env.*
+!.env.example
+auth.json
+
+# Historique et outillage du poste, sans valeur dans l'image.
+.git
+.gitignore
+.claude
+.github
+docs
+*.md
+!README.md
+
+# Dependances : reconstruites dans l'etape "vendor" du Dockerfile a partir
+# de composer.lock. Le vendor/ du poste peut contenir des paquets de
+# developpement (require-dev) : il ne doit jamais etre copie tel quel.
+vendor
+node_modules
+
+# Assets frontend : aucun asset construit n'est requis par ce backend API
+# (resources/js et resources/css ne sont que le squelette Laravel par
+# defaut, aucune vue ne les consomme -- routes/web.php ne sert que
+# "welcome"). Rien a construire, rien a copier.
+/public/build
+/public/hot
+/public/storage
+
+# Tests, qualite, CI : n'ont pas leur place dans une image de production.
+tests
+.phpunit.result.cache
+/.phpunit.cache
+phpunit.xml
+phpstan.neon
+phpmd.xml
+pdepend.xml
+/storage/framework/phpstan
+
+# Etat local genere, jamais reproductible ni desirable dans l'image.
+storage/app/qa-l1
+storage/app/qa-l1-iter2
+storage/logs/*.log
+storage/framework/cache/data/*
+storage/framework/sessions/*
+storage/framework/views/*
+storage/framework/testing/*
+!storage/**/.gitignore
+
+# IDE et divers.
+.idea
+.vscode
+.DS_Store
+Thumbs.db

@@ -1,0 +1,150 @@
+# Orchestration de PRODUCTION (et de recette, MEME fichier -- immutabilite :
+# le meme artefact traverse developpement/recette/production, voir Dockerfile).
+#
+# SEPARE de docker-compose.yml : celui-ci reste le fichier de DEVELOPPEMENT
+# (SPEC-L0/CA-01, CA-02), ne containerise que PostgreSQL et Redis et publie
+# leurs ports sur l'hote parce que l'application y tourne HORS conteneur
+# (php artisan sur le poste). Ici, l'application EST containerisee (image
+# construite par le Dockerfile de la racine, cf. mission DEVOPS-L8-DOCKER) :
+# la base et la file n'ont plus besoin d'etre joignables depuis l'hote, et
+# ne le sont PLUS -- reseau "interne" sans port publie, seul "web" est
+# atteignable depuis l'hote. Topologie calquee sur
+# ~/.claude/equipe/gabarits/docker-compose.yml (api/web/base/file), adaptee
+# a stack.backend du projet (PostgreSQL au lieu de MySQL, PHP-FPM + nginx
+# separes au lieu d'un seul service "api").
+#
+# NE PAS lancer ce fichier et docker-compose.yml en meme temps sous le meme
+# nom de projet Compose (les deux definissent des services "db"/"redis") :
+# utiliser `docker compose -f docker-compose.prod.yml -p crm-pilocom-prod ...`.
+#
+# PIEGE MESURE LE 25/09/2026, A NE JAMAIS CONTOURNER EN SILENCE : `docker
+# compose` charge AUTOMATIQUEMENT le fichier ".env" du repertoire courant
+# pour l'interpolation de CE fichier, meme quand on l'invoque avec
+# `-f docker-compose.prod.yml`. Comme .env (le fichier de DEVELOPPEMENT,
+# ignore par git) vit dans le meme repertoire, un lancement naif herite en
+# silence de ses valeurs -- MESURE : APP_DEBUG=true et un DB_PASSWORD de
+# developpement s'invitent dans l'interpolation sans qu'aucune variable ne
+# soit exportee a la main. C'est la MEME famille de defaut que BUG-16
+# (« l'environnement n'est pas celui qu'on croit »), ici sur le fichier de
+# production au lieu du port. Toujours invoquer avec
+# `--env-file <chemin-vers-un-fichier-dedie-a-la-recette-ou-prod>` : cette
+# option REMPLACE la source par defaut, elle ne s'y ajoute pas.
+#
+# Variables obligatoires en ${VAR:?} : le demarrage echoue immediatement
+# plutot que de tourner avec une configuration incomplete. C'est
+# deliberement l'INVERSE de l'asymetrie relevee par ARCHI-L8 (BUG-16) : sur
+# le poste, `php artisan migrate` lance nu ne detecte pas l'absence de
+# .env et part sur la config par defaut (DB_PORT 5432 au lieu de 5433).
+# Ici, aucune commande ne peut demarrer tant que Compose n'a pas deja
+# refuse : `docker compose run --rm app php artisan migrate` echoue AVANT
+# meme de lancer le conteneur si DB_DATABASE/DB_USERNAME/DB_PASSWORD/APP_KEY
+# manquent -- il n'existe pas de configuration implicite possible.
+#
+# Regle projet : jamais "latest" sur une image de base. Versions epinglees,
+# identiques a docker-compose.yml (postgres:16.6-alpine, redis:7.4-alpine).
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy     # attend la sonde, pas le demarrage du processus
+      redis:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:?APP_ENV est requis}
+      APP_KEY: ${APP_KEY:?APP_KEY est requis}
+      APP_DEBUG: ${APP_DEBUG:-false}
+      APP_URL: ${APP_URL:?APP_URL est requis}
+      # DB_HOST/DB_PORT fixes sur le nom de service interne : ce chemin ne
+      # peut PAS retomber sur le PostgreSQL natif d'un poste (BUG-16) -- il
+      # n'existe aucun defaut implicite ici, "db" n'existe que sur le
+      # reseau "interne" de CE fichier.
+      DB_CONNECTION: pgsql
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_DATABASE: ${DB_DATABASE:?DB_DATABASE est requis}
+      DB_USERNAME: ${DB_USERNAME:?DB_USERNAME est requis}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD est requis}
+      # predis, jamais phpredis : l'image ne porte PAS l'extension ext-redis
+      # (voir Dockerfile, section "extensions") -- predis/predis est une
+      # dependance composer.json "require", seul client Redis reellement
+      # exerce par ce projet (.env.example et .env.testing le fixent deja).
+      REDIS_CLIENT: predis
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      SESSION_DRIVER: redis
+      CACHE_STORE: redis
+      QUEUE_CONNECTION: redis
+      LOG_CHANNEL: stack
+    networks: [interne, exposition]
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@fsockopen('127.0.0.1', 9000) ? 0 : 1);"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+
+  web:
+    build:
+      context: ./docker/nginx
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-8080}:8080"       # seul service publie sur l'hote
+    networks: [exposition]
+
+  db:
+    image: postgres:16.6-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:?DB_DATABASE est requis}
+      POSTGRES_USER: ${DB_USERNAME:?DB_USERNAME est requis}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD est requis}
+    # Aucun port publie : la base n'est joignable que depuis le reseau
+    # interne. Un port publie ici donnerait a toute la machine hote un acces
+    # direct a la base -- exactement ce que le mode dev (docker-compose.yml)
+    # tolere UNIQUEMENT parce que l'application y tourne hors conteneur.
+    volumes:
+      - donnees_postgres_prod:/var/lib/postgresql/data
+    networks: [interne]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-crm_pilocom} -d ${DB_DATABASE:-crm_pilocom}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    # Aucun port publie, meme motif que "db".
+    volumes:
+      - donnees_redis_prod:/data
+    networks: [interne]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+networks:
+  # Deux reseaux : la base et la file ne sont joignables que par "app". Un
+  # reseau unique donnerait a chaque conteneur compromis un acces direct a
+  # la base. "app" est sur les deux : il consomme "interne" pour joindre
+  # db/redis, et "exposition" pour etre joint par "web" (fastcgi).
+  interne:
+    internal: true
+  exposition:
+
+volumes:
+  donnees_postgres_prod:
+  donnees_redis_prod:
