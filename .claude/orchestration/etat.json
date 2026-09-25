@@ -946,12 +946,21 @@
       }
     },
     "L8": {
-      "statut": "EN_ATTENTE",
+      "statut": "EN_COURS",
       "depend_de": [
         "L7"
       ],
       "perimetre": "Recette et deploiement.",
-      "_prealable": "Directive utilisateur : resorber les dettes ouvertes AVANT L8, une par une avec leur propre test."
+      "_prealable": "Directive utilisateur : resorber les dettes ouvertes AVANT L8, une par une avec leur propre test.",
+      "contrat": "ARCHI-L8.json livre (118 Ko, 15 clefs)",
+      "extension_de_perimetre": {
+        "date": "2026-09-25",
+        "origine": "Directive utilisateur DIRECTE.",
+        "objet": "Conteneuriser l'APPLICATION Laravel elle-meme : image de production, Dockerfile propre, separe du docker-compose.yml de developpement.",
+        "_ARCHI_L8_L_EXCLUAIT_EXPLICITEMENT": "Le contrat ecrit : « PAS de Docker pour l'application PHP : docker-compose.yml ne containerise que PostgreSQL et Redis, et c'est un choix documente depuis L0. Containeriser l'application au dernier lot changerait l'environnement d'execution APRES la recette, CE QUI INVALIDERAIT LA RECETTE. »",
+        "mon_arbitrage": "L'objection est SERIEUSE ET FONDEE, et elle ne s'oppose pas a la demande : elle en dicte L'ORDRE. La conteneurisation entre au perimetre, mais AVANT la recette et non apres. La recette s'executera alors sur l'environnement REELLEMENT LIVRE, et l'objection tombe entierement. Une extension de perimetre decidee par l'utilisateur n'est pas un oubli d'architecte : je la consigne comme telle, avec le motif qu'elle ecrase.",
+        "consequence_a_surveiller": "CA-01 est deja NON COUVERT selon ARCHI-L8 : « sur un poste sans base installee, docker compose up puis php artisan migrate reussissent » n'est exerce par RIEN. La conteneurisation doit le couvrir, pas l'aggraver."
+      }
     }
   },
   "chemin_critique_lots": "L4 (HTTP + PDF) -> L6 -> L7 -> L8 ; L5 parallelisable, suivi et pilotage ne se parlent pas",

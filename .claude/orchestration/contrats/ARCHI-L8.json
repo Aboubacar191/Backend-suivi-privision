@@ -1,0 +1,1356 @@
+{
+ "id": "ARCHI-L8",
+ "cible": "L8 — recette, jeux de donnees, documentation, deploiement (dernier lot du projet)",
+ "date": "2026-09-25",
+ "auteur": "tech-lead (architecte logiciel)",
+ "iteration": 1,
+ "_decision_en_une_phrase": "La recette de ce projet se prononce sur 28 criteres d'acceptation couverts, 9 non couverts et 1 perime — et sur ZERO critere pour les lots L3 a L7, qui n'en ont jamais eu ; le deploiement se verifie par une commande de pre-vol qui echoue fort, pas par un runbook ; les portes se cablent dans un ordre impose dont la premiere etape est de FAIRE TOURNER UNE FOIS une chaine d'integration qui n'a jamais ete executee.",
+ "_exigences_non_fonctionnelles_lues": [
+  "registre.json priorites_ordonnees : securite > fiabilite > performance > delai > esthetique. C'est la regle de departage de tous les arbitrages ci-dessous, et elle a tranche contre la performance deux fois (ADR-L8-07) et contre le delai une fois (ADR-L8-02).",
+  "docs/lots.md L8 : « Recette, jeux de donnees, documentation, deploiement », 8 a 12 j, aucun module. Lu par moi : c'est le seul lot du tableau qui ne porte AUCUN module — il ne livre donc aucune fonctionnalite, et toute demande fonctionnelle qui s'y glisserait est hors perimetre.",
+  "docs/tests.md § 5 « Garde-fous permanents » : Larastan niveau 6 et Pint bloquants en integration continue ; aucune requete N+1 sur les listes ; ET-P03 cascade d'une filiale de 500 pistes en moins de 3 s.",
+  "ET-03 (export 10 000 lignes < 5 000 ms), ET-12 (PDF 50 lignes < 5 000 ms), ET-P03 (< 3 s / 500 pistes) : les trois budgets chiffres du corpus que L7 a exerces. Deux sont gardes par une assertion, un ne l'est par rien (MESURE, ADR-L8-07).",
+  "ET-08 / loi ivoirienne n. 2013-450 (durees de conservation des donnees nominatives) contre ET-P10 (historisation sans purge) : arbitre le 14/09/2026 en faveur d'ET-P10, avec dette juridique explicitement datee « avant la mise en production (L8) ». C'est ce lot.",
+  "CLAUDE.md articles 1 a 6 (isolation suivi/pilotage, cloisonnement par filiale, autorisation cote serveur, pas de suppression physique, migration appliquee immuable, montants entiers) : non negociables, et la recette doit prouver chacun, pas le supposer.",
+  "architecture.md § Modes de deploiement : trois configurations vendables (CRM seul, Pilocom seul, les deux). Un deploiement qui installe le schema d'un module non achete est un defaut de licence, pas une commodite."
+ ],
+ "_ce_que_cette_decision_engage": [
+  "L'ingenieur-devops : l'ordre de cablage des portes (ADR-L8-04) est impose, y compris la contrainte que RIEN de nouveau ne se cable avant la premiere execution reelle de .github/workflows/integration.yml.",
+  "Le dev-backend : deux seeders nommes (ADR-L8-06), une commande de pre-vol a perimetre FERME de dix controles (ADR-L8-05), et l'interdiction d'ecrire une table ou une colonne en L8.",
+  "L'ingenieur-qa : le verdict de recette porte critere par critere sur la matrice recette_CA de ce contrat, et un critere non couvert se rapporte comme non couvert, jamais comme « couvert indirectement ».",
+  "Le chef-de-projet et la MOA : quatre points doivent etre DITS avant la mise en production (a_dire_avant_production). Deux sont des reserves que la MOA a elle-meme posees et qui n'ont jamais ete levees.",
+  "Moi : ce contrat s'adosse a ARCHI-L8-ADDENDUM.json (arbitrage du seuil longueur_fonction_max, ADR-L8-01) et NE LE REMPLACE PAS. Les seuils et controles CTRL-L8-A a CTRL-L8-E de l'addendum restent en vigueur a l'identique, et ce contrat les mesure a nouveau."
+ ],
+ "_adossement": {
+  "fichier": ".claude/orchestration/contrats/ARCHI-L8-ADDENDUM.json",
+  "relation": "L'addendum a tranche UN sujet : l'unite du seuil longueur_fonction_max (ADR-L8-01, lignes de code executable et non lignes physiques). Ce contrat-ci ne rouvre pas ce sujet, ne modifie aucune de ses valeurs, et REPREND ses cinq controles CTRL-L8-A a CTRL-L8-E en les relancant. Il numerote ses propres decisions a partir d'ADR-L8-02 pour qu'aucun identifiant ne collisionne.",
+  "ce_que_l_addendum_attendait_et_que_j_ai_verifie": "L'addendum ecrivait : « ATTENDU apres application de prescription_phpmd_xml : 6, exactement » puis « ATTENDU apres le refactor des 6 : 0 ». MESURE PAR MOI le 25/09/2026 : 0 ExcessiveMethodLength, 0 CyclomaticComplexity, 0 NPathComplexity, code de sortie 0. La sequence configuration -> refactor -> porte est donc arrivee a son terme, et c'est CE FAIT, et lui seul, qui autorise a cabler la porte phpmd (ADR-L8-04 etape 1)."
+ },
+ "_ce_que_j_ai_MESURE_le_25_09_2026": {
+  "_avertissement": "Toutes les mesures ci-dessous ont ete LANCEES par moi sur l'arbre de travail du 25/09/2026, HEAD = 86b12e6 plus six fichiers modifies non commites par un autre agent (app/Modules/Pilotage/Services/{ExportPilotage,SuiviDePeriode,TableauDeBord}.php, app/Modules/Suivi/Http/Controllers/ValidationDevisController.php, app/Modules/Suivi/Services/{CircuitValidationDevis,LigneDevis}.php). Ce sont exactement les six methodes du refactor de BUG-L8-01 : mes mesures de phpmd portent donc sur l'etat POST-refactor NON COMMITE. Si ces six fichiers ne sont pas commites tels quels, TOUTES les mesures phpmd ci-dessous sont a refaire.",
+  "portes_de_forme": [
+   {
+    "controle": "style",
+    "commande": "./vendor/bin/pint --test",
+    "resultat": "{\"tool\":\"pint\",\"result\":\"passed\"}",
+    "code_sortie": 0
+   },
+   {
+    "controle": "analyse statique",
+    "commande": "composer analyse",
+    "resultat": "{\"tool\":\"phpstan\",\"result\":\"passed\",\"errors\":0}",
+    "code_sortie": 0
+   },
+   {
+    "controle": "complexite et longueur",
+    "commande": "composer phpmd",
+    "resultat": "AUCUNE SORTIE — 0 ligne, 0 violation",
+    "code_sortie": 0,
+    "commentaire": "16 ExcessiveMethodLength et 8 violations de complexite le 25/09 au matin (addendum) -> 0 et 0 maintenant. La porte est VERTE pour la premiere fois du projet."
+   },
+   {
+    "controle": "complexite, exemptions rendues inoperantes",
+    "commande": "php -d \"error_reporting=E_ALL & ~E_DEPRECATED\" ./vendor/bin/phpmd app text phpmd.xml --strict",
+    "resultat": "0 ligne",
+    "code_sortie": 0,
+    "commentaire": "--strict fait REMONTER les noeuds portant @SuppressWarnings au lieu de les taire. Mesure a 0 aujourd'hui : l'ajouter a la porte ne coute rien aujourd'hui et rend une exemption future INOPERANTE au lieu de seulement detectable. Prescrit en ADR-L8-04."
+   },
+   {
+    "controle": "vulnerabilites",
+    "commande": "composer audit",
+    "resultat": "No security vulnerability advisories found.",
+    "code_sortie": 0
+   }
+  ],
+  "controles_repris_de_l_addendum": [
+   {
+    "id": "CTRL-L8-A",
+    "commande": "composer phpmd 2>&1 | grep -c ExcessiveMethodLength",
+    "attendu": 0,
+    "mesure": 0,
+    "verdict": "TENU"
+   },
+   {
+    "id": "CTRL-L8-B",
+    "commande": "composer phpmd",
+    "attendu": "code 0 apres refactor (l'addendum attendait ENCORE 2 avant refactor)",
+    "mesure": "code 0, sortie vide",
+    "verdict": "TENU"
+   },
+   {
+    "id": "CTRL-L8-C",
+    "commande": "grep -c 'ignore-whitespace' phpmd.xml",
+    "attendu": 1,
+    "mesure": 1,
+    "verdict": "TENU"
+   },
+   {
+    "id": "CTRL-L8-D",
+    "commande": "grep -cE 'exclude' phpmd.xml  ET  grep -rn 'SuppressWarnings' app/ --include=*.php | wc -l",
+    "attendu": "0 et 0",
+    "mesure": "0 et 0",
+    "verdict": "TENU"
+   },
+   {
+    "id": "CTRL-L8-E",
+    "commande": "php -d \"error_reporting=E_ALL & ~E_DEPRECATED\" ./vendor/bin/phpmd app text phpmd.xml 2>&1 | grep -E 'CyclomaticComplexity|NPath' | wc -l",
+    "attendu": "8 au moment de l'addendum, 0 apres refactor",
+    "mesure": 0,
+    "verdict": "TENU"
+   }
+  ],
+  "environnement": [
+   {
+    "fait": "php -v",
+    "mesure": "PHP 8.5.9 (cli) NTS Visual C++ 2022 x64",
+    "consequence": "CLAUDE.md § Pile technique annonce « PHP 8.3 ». Le runtime reel est 8.5.9 et .github/workflows/integration.yml epingle php-version 8.5. registre.json stack_actee dit bien « 8.5.9 installe (composer.json exige ^8.3) » : c'est CLAUDE.md qui est en retard, meme famille que la mention « Laravel 11 » deja consignee. JE NE MODIFIE PAS CLAUDE.md — prescrit en prescriptions_hors_de_mon_perimetre_d_ecriture."
+   },
+   {
+    "fait": "php -r \"echo ini_get('memory_limit');\"",
+    "mesure": "128M",
+    "consequence": "Le defaut du poste est TOUJOURS 128M — la valeur exacte de BUG-L4-06 et BUG-L7-05. Les 256M ne sont obtenus que par le script composer analyse (-d) et par PHP_INI_SCAN_DIR pose par tests/base-de-test-isolee.sh. Toute invocation qui passe a cote de ces deux points d'entree repart a 128M : c'est un controle de la pre-vol (ADR-L8-05, controle 9)."
+   },
+   {
+    "fait": "php -m | grep -iE \"pcov|xdebug\"",
+    "mesure": "pcov",
+    "consequence": "Le driver de couverture EST charge sur ce poste. BUG-L1-09 (« porte de couverture vacante faute de driver ») n'est plus vrai. La couverture est donc MESURABLE, ce qui est le prealable de ADR-L8-03."
+   },
+   {
+    "fait": "git remote -v",
+    "mesure": "AUCUNE SORTIE — le depot n'a aucun remote",
+    "consequence": "MESURE LA PLUS IMPORTANTE DE CE CONTRAT. Voir ADR-L8-04 contexte : sans remote, aucun push, donc GitHub Actions n'a JAMAIS execute .github/workflows/integration.yml. Ses six portes sont un fichier, pas des portes."
+   },
+   {
+    "fait": "git rev-list --count HEAD  /  git rev-list --count main",
+    "mesure": "181 commits sur feat/L1-core-auth-perimetres, 4 sur main",
+    "consequence": "Les lots L1 a L8 vivent sur UNE branche nommee d'apres L1, la ou docs/lots.md § Regles de session impose « une seule branche par lot ». Ecart de methode assume depuis le 16/09 (docs/dette-bugs.md en-tete : « les lots L2 a L8 s'enchainent sans cloture formelle »), mais il a un effet technique direct : integration.yml ne se declenche que sur main/develop et pull_request, donc aucun commit de L1 a L8 n'a jamais franchi une porte d'integration."
+   },
+   {
+    "fait": "ls ~/.pdepend",
+    "mesure": "le repertoire existe",
+    "consequence": "Confirme le mecanisme de BUG-L8-02 : la mesure de composer phpmd depend d'un cache situe HORS du depot. A traiter avec le cablage de la porte (ADR-L8-04 etape 1)."
+   }
+  ],
+  "corpus_des_criteres_d_acceptation": [
+   {
+    "fait": "grep -l sur .claude/orchestration/contrats/ pour les contrats SPEC",
+    "mesure": "SPEC-L0.json, SPEC-L1.json, SPEC-L2.json — et RIEN D'AUTRE",
+    "consequence": "Il n'existe AUCUN contrat SPEC pour L3, L4, L5, L6 et L7. CA-25 a CA-30 n'existent nulle part. Cinq lots sur neuf — la totalite de suivi au-dela de l'en-tete de devis, la totalite de pilotage — n'ont jamais eu de critere d'acceptation. Voir ADR-L8-02 et DETTE-L8-01."
+   },
+   {
+    "fait": "somme des criteres_acceptation des trois SPEC",
+    "mesure": "10 (SPEC-L0) + 14 (SPEC-L1) + 13 (SPEC-L2) = 37 criteres, plus CA-19bis derive dans ARCHI-L1-ADDENDUM = 38 elements",
+    "consequence": "C'est le perimetre exact sur lequel la recette peut se prononcer."
+   },
+   {
+    "fait": "grep -rohE \"CA-[0-9]+(bis)?\" tests/ | sort | uniq -c",
+    "mesure": "28 identifiants distincts cites par au moins un test : CA-03, CA-04, CA-06, CA-11 a CA-20, CA-22, CA-23, CA-24, CA-19bis, CA-31 a CA-38, CA-40, CA-41, CA-42",
+    "consequence": "Les 10 restants ne sont cites par aucun test : CA-01, CA-02, CA-05, CA-07, CA-08, CA-09, CA-10, CA-21, CA-39, CA-43. Verdict individuel dans recette_CA."
+   },
+   {
+    "fait": "find tests -name \"*Test.php\" | wc -l  et  denombrement des fonctions de test",
+    "mesure": "159 fichiers de test, 1138 declarations de test detectees par grep (l'agent appelant rapporte 1177 tests executes — l'ecart vient des jeux de donnees/data providers, que grep ne compte pas)",
+    "consequence": "Je rapporte les deux chiffres et je ne reconcilie pas ce que je n'ai pas mesure."
+   }
+  ],
+  "budgets_de_performance": [
+   {
+    "budget": "ET-P03 — cascade / suivi de periode, 500 pistes, < 3 s",
+    "garde": "OUI",
+    "preuve": "tests/Feature/Pilotage/SuiviDePeriodeTest.php:420 — assertLessThan(3000, $dureeMs500). Lu par moi dans la source."
+   },
+   {
+    "budget": "ET-12 — PDF de 50 lignes, < 5 000 ms",
+    "garde": "OUI",
+    "preuve": "tests/Feature/Suivi/Services/GenerationPdfDevisTest.php:254 — assertLessThan(5000, $dureeMs). Lu par moi dans la source."
+   },
+   {
+    "budget": "ET-03 — export de 10 000 lignes, < 5 000 ms",
+    "garde": "NON",
+    "preuve": "tests/Feature/Suivi/ExportsHttpTest.php lignes 386-399 : le test asserte assertOk(), assertCount(10 001) et assertNotSame(''), puis ecrit la duree sur STDERR. `grep -n assertLessThan tests/Feature/Suivi/ExportsHttpTest.php` NE REND RIEN. Le plafond de 5 000 ms n'existe que dans la chaine de format de la ligne 396. VERIFIE PAR MOI dans la source, pas repris de BUG-L7-07."
+   }
+  ],
+  "amorcage_de_l_installation": [
+   {
+    "fait": "ls database/seeders/",
+    "mesure": "DatabaseSeeder.php et RolesSeeder.php — deux fichiers",
+    "consequence": "Apres `php artisan migrate --seed` (la commande de CLAUDE.md) sur une base vierge, la base contient les CINQ ROLES spatie et RIEN D'AUTRE : aucun groupe, aucune filiale, aucun utilisateur, aucun referentiel, aucune ligne core.module_filiale. Personne ne peut se connecter. L'application est installee et inutilisable. Voir ADR-L8-06."
+   },
+   {
+    "fait": "find app -path \"*Console/Commands*\" -name \"*.php\"",
+    "mesure": "PurgerNotifications.php et CalculerSuiviPeriode.php — deux commandes, aucune d'amorcage ni de diagnostic",
+    "consequence": "Rien ne permet de creer le premier administrateur ni de verifier une installation. ADR-L8-05 et ADR-L8-06."
+   },
+   {
+    "fait": "grep -n \"port\" config/database.php  /  grep DB_PORT .env.example",
+    "mesure": "config/database.php:99 = env('DB_PORT', '5432') ; .env.example = DB_PORT=5433",
+    "consequence": "BUG-16 est intact et son mecanisme est confirme : sans .env, la config retombe sur 5432, le PostgreSQL NATIF du poste, et non sur le conteneur (5433). Le seul avertissement vit dans des COMMENTAIRES. Aucune commande ne le detecte. ADR-L8-05."
+   },
+   {
+    "fait": "ls docker/php/",
+    "mesure": "memoire-tests.ini (memory_limit = 256M)",
+    "consequence": "La limite memoire de la suite n'est appliquee que si PHP_INI_SCAN_DIR est pose, ce que seul tests/base-de-test-isolee.sh fait. Le script composer `test` de composer.json, lui, appelle `php artisan test` EN DIRECT : il contourne a la fois l'isolation de base (BUG-L3-01) et la limite memoire (BUG-L7-05). Contradiction relevee, voir contradictions_documentaires."
+   }
+  ]
+ },
+ "_portee": [
+  "CE QUE CE CONTRAT DECIDE : le perimetre et la reference de la recette ; l'ordre de cablage des portes de fin de projet et la condition d'entree de chacune ; le seuil et le perimetre de la porte de couverture ; ce qui doit etre reproductible au deploiement et par quelle commande on le verifie ; les deux jeux de donnees ; le sort du budget ET-03 non garde ; et la liste, non adoucie, de ce qui doit etre dit avant la mise en production.",
+  "CE QUE CE CONTRAT NE DECIDE PAS : aucune table, aucune colonne, aucune route, aucune regle de calcul. L8 ne livre aucun module (docs/lots.md). Toute demande fonctionnelle qui apparaitrait en L8 est hors perimetre et se refuse.",
+  "CE QUE CE CONTRAT N'A PAS MESURE : la suite de tests complete sous couverture etait en cours d'execution pendant la redaction ; les valeurs de couverture figurent en seuils_qualite avec la mention exacte de leur provenance. Le facteur de linearite de ET-03 n'est PAS mesure et n'est donc PAS inscrit comme seuil (ADR-L8-07). Les trois mesures d'export de 16 308 / 8 579 / 20 877 ms sont RAPPORTEES par docs/dette-bugs.md BUG-L7-07 et non refaites par moi."
+ ],
+ "adr": [
+  {
+   "id": "ADR-L8-02",
+   "titre": "Ce qu'est la recette de ce projet : les CA existants, et l'aveu ecrit des cinq lots qui n'en ont aucun",
+   "contexte": "L8 doit prononcer la recette, et « la recette se confronte aux criteres d'acceptation, pas au code ». MESURE : le corpus de CA tient dans trois contrats — SPEC-L0 (CA-01 a CA-10), SPEC-L1 (CA-11 a CA-24) et SPEC-L2 (CA-31 a CA-43), soit 37 criteres, plus CA-19bis derive dans ARCHI-L1-ADDENDUM. AUCUN contrat SPEC n'existe pour L3, L4, L5, L6 ni L7 ; CA-25 a CA-30 n'existent nulle part. Cinq lots sur neuf ont donc ete specifies, developpes et testes sans qu'un critere d'acceptation metier ne leur soit jamais oppose : tout le module suivi au-dela de l'en-tete de devis (portefeuilles, spectre, actions, catalogue, lignes, validation, PDF) et tout le module pilotage (baremes, evaluations, probabilites, hypotheses, cascade, prevision), plus les tableaux de bord. Ce n'est pas un oubli de la recette : c'est un manque en amont que la recette revele.",
+   "option_a": {
+    "nom": "Ecrire retroactivement des CA pour L3 a L7, puis prononcer la recette dessus",
+    "avantages": [
+     "Le corpus devient homogene : chaque lot a ses criteres.",
+     "La MOA dispose enfin d'une liste courte de « ce qui a ete accepte » sur les cinq lots qui portent le coeur metier des deux produits vendus.",
+     "La tracabilite CA -> test devient uniforme sur tout le projet."
+    ],
+    "inconvenients": [
+     "DEFAUT REDHIBITOIRE : des criteres ecrits APRES le code sont ecrits DEPUIS le code. Ils constatent au lieu d'exiger et ne peuvent plus rien faire echouer. C'est precisement la faute que docs/dette-bugs.md reproche cinq fois a ce projet — un attendu aligne sur le constat (BUG-L6-03, BUG-L7-02, BUG-L7-03 et les deux seuils « qui crient au loup ») — et la commettre deliberement en fin de projet serait la pire des cinq.",
+     "Cout reel : cinq SPEC retroactifs sur les cinq lots les plus volumineux, soit plus que la charge totale de L8 (8 a 12 j).",
+     "Effet pervers : un CA retroactif vert donne a la MOA la certitude d'une verification qui n'a pas eu lieu. On ne se contente pas de ne rien gagner, on perd l'information « ce lot n'a pas eu de critere »."
+    ]
+   },
+   "option_b": {
+    "nom": "Ne rien ecrire retroactivement. Prononcer la recette sur deux references nommees, et inscrire l'absence comme un manque",
+    "avantages": [
+     "Aucun attendu fabrique apres coup : rien dans le dossier de recette ne pretend avoir verifie ce qui ne l'a pas ete.",
+     "Le manque est nomme, date et transmis : il devient une decision de la MOA (commander les CA, ou accepter le risque) au lieu de rester invisible.",
+     "Cout nul, et la reference de substitution existe deja : docs/tests.md porte les scenarios SC-01 a SC-13, les valeurs de reference RG-P08 et RG-P18, et les tests d'isolation et de perimetre « bloquants »."
+    ],
+    "inconvenients": [
+     "La recette de L3 a L7 s'appuie sur des documents TECHNIQUES (docs/tests.md, contrats ARCHI et API) et sur des scenarios, pas sur des criteres metier formels : elle prouve que le code fait ce que l'architecte a dit, pas qu'il fait ce que le metier voulait.",
+     "La MOA n'obtient aucune liste courte d'acceptation pour ces cinq lots : son verdict porte sur 1177 tests dont elle ne peut pas lire la pertinence metier.",
+     "L'absence reste ouverte apres la recette — le projet se livre avec ce trou, ecrit."
+    ]
+   },
+   "grille_de_notation": {
+    "_bareme": "1 a 5 par axe, 5 = meilleur",
+    "option_a": {
+     "adequation": 2,
+     "competence": 4,
+     "cout_de_sortie": 2,
+     "maturite": 3,
+     "total": 11,
+     "_adequation": "Repond au besoin GENERAL (« avoir des CA ») et non au besoin PRECIS de L8 (« savoir ce qui est verifie »). Un CA retroactif degrade la reponse au besoin precis."
+    },
+    "option_b": {
+     "adequation": 5,
+     "competence": 5,
+     "cout_de_sortie": 5,
+     "maturite": 4,
+     "total": 19,
+     "_cout_de_sortie": "Nul : si la MOA commande les CA plus tard, rien n'est a defaire."
+    }
+   },
+   "decision": "OPTION B. La recette se prononce critere par critere sur les 38 elements existants (matrice recette_CA de ce contrat : 28 couverts, 9 non couverts, 1 perime) et, pour L3 a L7, sur les scenarios SC-01 a SC-13 et les garde-fous « bloquants » de docs/tests.md § 2, § 3 et § 5. AUCUN critere n'est ecrit retroactivement. L'absence de criteres d'acceptation pour L3 a L7 est inscrite en dette MAJEURE (DETTE-L8-01) et figure dans a_dire_avant_production.",
+   "justification_besoin": "registre.json priorites_ordonnees place FIABILITE au 2e rang, avant le delai. Un critere ecrit apres le code ne peut plus faire echouer le code : il degrade la fiabilite du dispositif de recette tout en lui donnant l'apparence de la completude — c'est un faux signal, et ce projet en a documente cinq. Exigence de procedure qui tranche : docs/lots.md § Regles de session, « toute decision prise faute d'information est notee dans docs/decisions.md puis validee par la maitrise d'ouvrage » — une information manquante se NOTE, elle ne se comble pas par un agent.",
+   "consequences_acceptees": [
+    "Le dossier de recette rend un verdict complet sur 28 criteres, un aveu sur 9, et une peremption sur 1. Il ne rend AUCUN verdict CA sur cinq lots.",
+    "Si la MOA exige des criteres d'acceptation pour L3 a L7, c'est un travail a commander APRES la recette, jamais pendant : les ecrire pendant reviendrait a les deduire du code qu'ils doivent juger.",
+    "Le risque residuel est nomme : un ecart entre ce que le metier voulait et ce que les 1177 tests verifient, sur le coeur des deux produits, ne sera decouvert qu'a l'usage."
+   ]
+  },
+  {
+   "id": "ADR-L8-04",
+   "titre": "Ordre de cablage des portes de fin de projet — et pourquoi la premiere etape n'est pas une porte",
+   "contexte": "MESURE DECISIVE : `git remote -v` ne rend RIEN. Le depot n'a aucun remote. `.github/workflows/integration.yml` ne se declenche que sur `push` vers main ou develop et sur `pull_request` ; les 181 commits vivent sur feat/L1-core-auth-perimetres et main n'en porte que 4. CONCLUSION : la chaine d'integration n'a JAMAIS ETE EXECUTEE UNE SEULE FOIS. Ses six portes — secrets (gitleaks 8.30.1 telecharge et epingle), composer install, migrate --force, pint, composer analyse, composer phpmd, suite via tests/base-de-test-isolee.sh, couverture --min=60 — sont decrites avec un soin remarquable et n'ont produit aucun verdict. Trois de leurs chemins n'ont jamais tourne nulle part : setup-php 8.5 avec coverage pcov, le telechargement de gitleaks depuis GitHub Releases, et `cp .env.example .env` suivi de `migrate --force` avec DB_PORT=5432 injecte au niveau du job. C'est la meme famille que BUG-12 (une porte 0 qui appelait un outil absent de tout runner, donc morte) et que BUG-L6-05 (une porte declaree verte sans avoir ete relancee). Par ailleurs `composer phpmd` est desormais VERT pour la premiere fois (0 violation, code 0, mesure par moi), ce qui leve la condition que j'avais posee pour son cablage ; et BUG-L8-02 etablit que sa mesure depend de ~/.pdepend, un cache hors du depot.",
+   "option_a": {
+    "nom": "Cabler les nouvelles portes (couverture couche metier, pre-vol, ET-03) dans le fichier de chaine, puis pousser une fois le tout",
+    "avantages": [
+     "Un seul aller-retour : tout est en place avant la premiere execution.",
+     "Economise du temps calendaire en fin de projet, ou le delai compte."
+    ],
+    "inconvenients": [
+     "DEFAUT REDHIBITOIRE : la premiere execution cumulerait les defauts de la chaine JAMAIS TESTEE et ceux des portes NOUVELLES. Un echec ne serait plus attribuable — exactement l'erreur que BUG-L8-01 interdit explicitement (« a traiter fichier par fichier, jamais en un lot : une regression de refactoring doit rester attribuable »).",
+     "Les trois chemins jamais executes (setup-php 8.5 + pcov, gitleaks, migrate en CI) echoueront probablement, et ils echoueront EN MEME TEMPS que les portes neuves.",
+     "Une chaine rouge sur six causes simultanees en fin de projet se desactive, elle ne se debogue pas. C'est le mecanisme par lequel on perd une porte."
+    ]
+   },
+   "option_b": {
+    "nom": "Un ordre impose, une porte par etape, la premiere etape n'etant pas une porte mais la premiere execution reelle de la chaine existante",
+    "avantages": [
+     "Chaque echec a une seule cause possible : il est attribuable et donc corrigeable.",
+     "La chaine existante est validee AVANT d'etre etendue : on cesse de construire sur du non-execute.",
+     "L'ordre est lui-meme un garde-fou : aucune porte n'est cablee avant que sa mesure ne soit verte, donc aucune porte n'est retiree pour cause de rouge permanent — le raisonnement qui a fait differer phpmd, et qui a tenu."
+    ],
+    "inconvenients": [
+     "Plus d'allers-retours, donc plus de temps calendaire sur un lot deja dernier.",
+     "Exige un remote et un droit de pousser : si l'utilisateur ne veut pas publier ce depot, l'etape 1 est IMPOSSIBLE et tout l'ordre est bloque a son premier maillon. Ce blocage doit etre dit, pas contourne.",
+     "Chaque etape doit rapporter sa sortie reelle, ce qui est du travail de compte rendu en plus du travail technique."
+    ]
+   },
+   "grille_de_notation": {
+    "_bareme": "1 a 5 par axe, 5 = meilleur",
+    "option_a": {
+     "adequation": 2,
+     "competence": 4,
+     "cout_de_sortie": 2,
+     "maturite": 3,
+     "total": 11
+    },
+    "option_b": {
+     "adequation": 5,
+     "competence": 4,
+     "cout_de_sortie": 4,
+     "maturite": 5,
+     "total": 18
+    }
+   },
+   "decision": "OPTION B. Ordre impose, six etapes, chacune avec sa condition d'entree et son motif de position. Aucune etape ne demarre avant que la precedente n'ait rendu sa sortie reelle. Detail complet dans standards.ordre_de_cablage_des_portes.",
+   "justification_besoin": "FIABILITE, 2e axe de registre.json, contre DELAI, 4e axe : l'ordre coute du temps et achete de l'attribuabilite. Le departage est ecrit dans le registre, je ne l'invente pas ici. Exigence supplementaire qui tranche : docs/tests.md § 5 declare Larastan et Pint « bloquants en integration continue » — une porte bloquante dans une chaine qui ne s'execute pas n'est pas bloquante, elle est decorative. Tant que l'etape 1 n'a pas eu lieu, cette exigence de docs/tests.md n'est PAS satisfaite, et c'est vrai depuis L0.",
+   "consequences_acceptees": [
+    "Le cablage de la couverture et de la pre-vol est SUBORDONNE a une premiere execution reussie de la chaine : si elle n'a pas lieu, ces portes ne se cablent pas et la recette doit le dire.",
+    "Si l'utilisateur refuse de publier le depot, l'etape 1 est infaisable. Alors les portes ne peuvent etre declarees que LOCALEMENT vertes, sur un seul poste, avec un PHP 8.5.9 Windows — et c'est une affirmation strictement plus faible qui doit etre ecrite telle quelle dans le dossier de recette. Le repli acceptable est alors l'execution complete de la chaine dans un conteneur Linux neuf, a la main, avec la sortie rapportee : cela couvre les trois chemins jamais executes sans exiger de remote.",
+    "Le cache PDepend hors depot (BUG-L8-02) doit etre rendu deterministe DANS le meme geste que le cablage de phpmd : une porte dont la mesure depend d'un etat exterieur au depot peut rendre un verdict perime, et l'intermittence est pire qu'une panne franche."
+   ]
+  },
+  {
+   "id": "ADR-L8-05",
+   "titre": "Reproductibilite du deploiement : une commande de pre-vol a perimetre ferme qui echoue fort, jamais un runbook",
+   "contexte": "Le deploiement doit etre reproductible par quelqu'un qui n'a pas ce poste, et ce projet a paye deux fois pour l'inverse. BUG-16 est OUVERT depuis le 14/09 : MESURE par moi, config/database.php:99 porte env('DB_PORT', '5432') tandis que .env.example porte 5433 — sans .env, les migrations partent dans le PostgreSQL NATIF du poste au lieu du conteneur, sans erreur visible. BUG-L7-05 : la suite tournait au defaut de 128 Mo jusqu'a le franchir, et le defaut du poste est TOUJOURS 128M (mesure : ini_get('memory_limit') = 128M) ; les 256 Mo ne sont obtenus que par deux points d'entree precis. Le point commun des deux : l'environnement n'etait pas celui qu'on croyait, et aucune commande ne le verifiait. Aggravant, MESURE : database/seeders/ ne contient que RolesSeeder ; apres la commande d'installation de CLAUDE.md (`php artisan migrate --seed`) il n'y a ni groupe, ni filiale, ni utilisateur, ni referentiel, ni ligne core.module_filiale — personne ne peut se connecter. Et aucune commande artisan de diagnostic ou d'amorcage n'existe.",
+   "option_a": {
+    "nom": "Documenter : un README de deploiement et les deux etapes manquantes dans CLAUDE.md",
+    "avantages": [
+     "Aucun code a ecrire ni a tester, donc aucun risque introduit.",
+     "Immediat, et CLAUDE.md est le premier fichier que lit tout intervenant.",
+     "Un document couvre aussi ce qu'aucune commande ne peut verifier (qui appeler, quand basculer)."
+    ],
+    "inconvenients": [
+     "DEFAUT MESURABLE : BUG-16 EST DEJA documente — en commentaire dans .env.example lignes 23-35 ET dans l'encadre final de CLAUDE.md. Cette documentation existe depuis le 14/09 et le bug est reste ouvert onze jours. La documentation a deja echoue sur ce cas precis.",
+     "Un runbook qu'aucune commande ne controle est une intention : rien ne distingue « l'etape a ete faite » de « l'etape a ete lue ».",
+     "Je ne peux pas ecrire CLAUDE.md, donc cette option depend d'un geste que je ne controle pas."
+    ]
+   },
+   "option_b": {
+    "nom": "Une commande artisan de pre-vol a perimetre FERME, en code de sortie non nul des le premier ecart, cablee en porte de CI et en premiere etape de la procedure de deploiement",
+    "avantages": [
+     "La verification est EXECUTEE et non lue : un ecart tue le deploiement au lieu de le laisser reussir de travers.",
+     "Elle rapporte l'etat REEL (host:port:database effectivement resolus par la config, version du serveur, search_path effectif) et non ce que le .env pretend.",
+     "Meme mecanisme que les garde-fous qui ont deja sauve ce projet : une commande, un code de sortie, une preuve."
+    ],
+    "inconvenients": [
+     "C'est du code a ecrire ET A TESTER dans un lot de recette — je reconnais la tension avec ma propre regle « L8 ne livre rien » ; je l'assume parce qu'une commande de diagnostic n'est pas une fonctionnalite metier, mais la tension existe et le cout est reel.",
+     "Une pre-vol trop bavarde ou trop zelee devient l'obstacle qu'on contourne, et le contournement survit a sa raison d'etre (le bandeau de integration.yml le dit deja).",
+     "Elle doit elle-meme etre testee par INVERSION, sinon elle rejoint BUG-L1-15 : un garde-fou incapable d'echouer sur le defaut qu'il vise. Sans ces tests, elle ne vaut rien."
+    ]
+   },
+   "grille_de_notation": {
+    "_bareme": "1 a 5 par axe, 5 = meilleur",
+    "option_a": {
+     "adequation": 1,
+     "competence": 5,
+     "cout_de_sortie": 5,
+     "maturite": 3,
+     "total": 14,
+     "_adequation": "1 et non 0 parce qu'elle a une valeur reelle en complement ; 1 parce que MESURE : elle a deja echoue sur exactement ce cas."
+    },
+    "option_b": {
+     "adequation": 5,
+     "competence": 4,
+     "cout_de_sortie": 3,
+     "maturite": 4,
+     "total": 16
+    }
+   },
+   "decision": "OPTION B, et l'option A EN PLUS mais jamais A LA PLACE. Une commande `deploiement:pre-vol` a perimetre FERME de dix controles, code de sortie non nul au premier ecart, AUCUN drapeau --force. Chaque controle porte son test d'inversion. Liste exhaustive et non extensible sans addendum : voir standards.pre_vol_de_deploiement.",
+   "justification_besoin": "SECURITE, 1er axe : le controle 5 (les schemas des modules non actives sont ABSENTS) est le seul qui empeche d'installer en clientele un module qui n'a pas ete achete — architecture.md § Modes de deploiement pose trois configurations vendables distinctes, et rien aujourd'hui ne verifie laquelle est en place. Le controle 2 empeche la perte d'integrite de BUG-16 (migrer dans la mauvaise base). FIABILITE, 2e axe : les deux incidents les plus couteux du projet (BUG-16, BUG-L7-05) sont de la meme famille — « l'environnement n'est pas celui qu'on croit » — et tous deux sont passes parce qu'aucune commande ne le verifiait.",
+   "consequences_acceptees": [
+    "Dix controles a ecrire ET dix tests d'inversion, dans un lot de 8 a 12 j deja charge : c'est le poste de cout le plus lourd de L8 et il faut l'assumer comme tel.",
+    "La pre-vol devient un passage oblige que personne ne peut sauter, y compris en urgence. C'est le but ; la contrepartie est qu'un controle faux bloquera un deploiement legitime, d'ou l'exigence des tests d'inversion.",
+    "Un controle qui ne peut pas etre rendu fiable doit etre RETIRE de la liste par addendum, jamais assoupli en avertissement : une pre-vol qui avertit sans bloquer est un runbook deguise en commande."
+   ]
+  },
+  {
+   "id": "ADR-L8-06",
+   "titre": "Jeux de donnees : deux seeders separes structurellement, jamais un seeder conditionne par l'environnement",
+   "contexte": "docs/lots.md inscrit « jeux de donnees » au perimetre de L8. MESURE : il n'existe qu'un seeder de roles ; les 30 factories existantes ne servent qu'aux tests (elles vivent sous database/factories et dependent de Faker, qui est en require-dev). Deux besoins radicalement differents se cachent sous « jeu de donnees » : (a) l'AMORCAGE d'une installation reelle — un groupe, une filiale, un administrateur, les cinq referentiels, l'activation des modules effectivement achetes : cela PART en production ; (b) le JEU DE RECETTE — des tiers, pistes, activites, devis, une entree au pipeline, une evaluation, un jeu d'hypotheses — qui permet a la MOA de derouler SC-01 a SC-13 a la main : cela ne doit JAMAIS partir en production.",
+   "option_a": {
+    "nom": "Un seeder unique, dont le contenu depend de APP_ENV",
+    "avantages": [
+     "Un seul point d'entree a connaitre et a maintenir.",
+     "Moins de code, et la commande d'installation ne change pas."
+    ],
+    "inconvenients": [
+     "DEFAUT REDHIBITOIRE : le garde-fou devient une variable d'environnement. Ce projet a deja paye deux fois pour « l'environnement n'est pas celui qu'on croit » — BUG-L1-10 (la suite de tests a detruit la base de DEVELOPPEMENT faute de surcharge) et BUG-16 (le port). Un APP_ENV mal pose insererait des devis fictifs dans un referentiel client.",
+     "L'audit est impossible a la lecture : savoir ce qui ira en production exige de simuler la condition.",
+     "Une seule erreur de configuration suffit, et elle est silencieuse."
+    ]
+   },
+   "option_b": {
+    "nom": "Deux seeders distincts et nommes, avec refus dur du seeder de recette hors environnement autorise",
+    "avantages": [
+     "La separation est STRUCTURELLE et non conditionnelle : ce qui va en production est un fichier identifiable, relisible en revue.",
+     "Le jeu de recette peut etre riche (c'est son interet pour la MOA) sans aucun risque de fuite.",
+     "L'amorcage reste minimal, idempotent et auditable."
+    ],
+    "inconvenients": [
+     "Deux objets a maintenir au lieu d'un.",
+     "Le jeu de recette est un consommateur du schema : il vieillit silencieusement a chaque evolution, et on ne le decouvre que le jour ou on en a besoin — donc il doit etre EXECUTE par la chaine, ce qui l'allonge.",
+     "Le mot de passe de l'administrateur d'amorcage doit venir d'une variable d'environnement : une constante ferait crier gitleaks a juste titre, et un mot de passe genere non affiche rendrait l'amorcage inutilisable."
+    ]
+   },
+   "grille_de_notation": {
+    "_bareme": "1 a 5 par axe, 5 = meilleur",
+    "option_a": {
+     "adequation": 2,
+     "competence": 5,
+     "cout_de_sortie": 4,
+     "maturite": 3,
+     "total": 14
+    },
+    "option_b": {
+     "adequation": 5,
+     "competence": 5,
+     "cout_de_sortie": 4,
+     "maturite": 4,
+     "total": 18
+    }
+   },
+   "decision": "OPTION B. `BootstrapSeeder` : amorcage, idempotent, AUCUNE donnee commerciale, appelable en production, mot de passe initial lu dans une variable d'environnement et jamais en dur. `RecetteSeeder` : jeu de demonstration, qui REFUSE de s'executer si app()->environment('production') et dont le refus porte son propre test. `DatabaseSeeder` n'appelle que `RolesSeeder` puis `BootstrapSeeder`. `RecetteSeeder` est execute par la chaine d'integration sur une base vierge, pour que son vieillissement soit un echec de porte et non une surprise de demonstration. NI L'UN NI L'AUTRE ne cree de table ni de colonne : les deux se limitent aux entites de docs/schema-donnees.md.",
+   "justification_besoin": "SECURITE, 1er axe : des donnees de demonstration dans un referentiel client, ce sont des tiers fictifs et des devis fictifs dans un systeme contractuel — et CLAUDE.md article 4 interdit la suppression physique de piste, activite et devis, donc on ne pourrait meme pas les retirer proprement. FIABILITE, 2e axe : un seeder jamais execute est du code mort qui casse le jour ou la MOA en a besoin, c'est-a-dire le jour de la demonstration de recette.",
+   "consequences_acceptees": [
+    "Le RecetteSeeder devient une dependance du schema a maintenir a chaque evolution, et son execution allonge la chaine d'integration.",
+    "L'amorcage exige une variable d'environnement supplementaire, donc une ligne dans .env.example et un controle de plus dans la pre-vol.",
+    "Consequence non evidente et assumee : le RecetteSeeder devra creer des devis. Le seul point d'insertion autorise de core.devis est Core\\Services\\ServiceDevis (ADR-L4-09 et l'addendum de L4, controle CTRL-L4-A a exactement une occurrence). Le seeder doit donc passer par ce service et non par un insert, sous peine de casser un invariant que trois lots ont tenu."
+   ]
+  },
+  {
+   "id": "ADR-L8-07",
+   "titre": "ET-03 : garder ce qui est gardable, ne pas cabler un rouge intermittent, et ne pas baisser le plafond",
+   "contexte": "MESURE PAR MOI dans la source, pas reprise d'un rapport : tests/Feature/Suivi/ExportsHttpTest.php lignes 386-399 asserte assertOk(), assertCount(10 001) et assertNotSame(''), puis ecrit la duree sur STDERR ; `grep -n assertLessThan` sur ce fichier NE REND RIEN. Le plafond ET-03 de 5 000 ms n'existe que dans la chaine de format de la ligne 396. Par contraste, MESURE aussi par moi : ET-P03 EST garde (SuiviDePeriodeTest.php:420, assertLessThan(3000)) et ET-12 aussi (GenerationPdfDevisTest.php:254, assertLessThan(5000)). Le projet sait donc garder un budget ; ET-03 est le seul qui ne l'est pas. RAPPORTE et non mesure par moi (docs/dette-bugs.md BUG-L7-07) : quatre mesures connues — 4 737 ms une fois, puis 16 308, 8 579 et 20 877 ms. Trois depassent, et la dispersion atteint un facteur 2,4 entre deux executions du meme poste.",
+   "option_a": {
+    "nom": "Poser assertLessThan(5000) sur la duree serveur — cabler le plafond tel quel",
+    "avantages": [
+     "Le contrat devient executable, immediatement et en une ligne.",
+     "Strictement coherent avec ce que font deja ET-P03 et ET-12.",
+     "Un depassement devient visible au lieu d'etre une ligne de journal que personne ne lit."
+    ],
+    "inconvenients": [
+     "Sur les quatre mesures connues, TROIS depassent : la porte serait ROUGE au premier run.",
+     "Et sur une grandeur dont la dispersion est de facteur 2,4, elle serait de surcroit INTERMITTENTE. BUG-L4-04 a deja chiffre ce que coute un test intermittent sur ce projet : « la gravite n'est pas dans ce que le test rate, mais dans ce qu'il coute » — il fait depenser des iterations sur un bug fantome et finit ignore, ce qui eteint aussi les vrais signaux.",
+     "C'est exactement le motif pour lequel j'avais differe le cablage de phpmd. L'appliquer ici et pas la serait incoherent."
+    ]
+   },
+   "option_b": {
+    "nom": "Ne rien assertir, garder la trace STDERR et surveiller",
+    "avantages": [
+     "Aucun rouge, aucune intermittence, cout nul.",
+     "La mesure reste visible a chaque execution, donc une derive serait lisible par qui regarde."
+    ],
+    "inconvenients": [
+     "C'EST L'ETAT ACTUEL, et il a produit exactement le defaut constate : un MUST depasse sans que rien ne se declenche, et une premiere lecture erronee (la mienne, sur n=1) qui a conclu a tort que le budget etait tenu.",
+     "« Qui regarde » n'existe pas : la ligne s'affiche parmi 1177 tests.",
+     "Un plafond qui ne vit que dans une chaine de format n'est pas un garde-fou, c'est une decoration."
+    ]
+   },
+   "option_c": {
+    "nom": "Assertir ce qui est vrai independamment de la machine, et separer la garde de la mesure",
+    "avantages": [
+     "Une assertion de LINEARITE (le cout par ligne a 10 000 lignes ne depasse pas k fois le cout par ligne a 1 000) porte sur une propriete de l'ALGORITHME, pas du processeur : elle resiste au facteur 2,4 et attrape la vraie regression — un N+1, une construction en memoire au lieu d'un flux.",
+     "Le plafond absolu de 5 000 ms reste inscrit et devient bloquant sur un environnement EPINGLE (le runner de la chaine), ou la dispersion est bornee.",
+     "Le plafond ne bouge pas : ET-03 reste 5 000 ms, et un depassement sur l'environnement epingle fait corriger le CODE, pas le chiffre."
+    ],
+    "inconvenients": [
+     "Deux mecanismes au lieu d'un : plus complexe a comprendre et a maintenir qu'un assertLessThan.",
+     "Le facteur k doit etre MESURE avant d'etre inscrit, donc la garde n'existe pas tant que la mesure n'est pas faite — et je ne l'ai pas faite.",
+     "En local, le plafond absolu ne declenche rien : un poste peut depasser sans alerte, et il faut l'ecrire.",
+     "Un test de linearite mal calibre est lui aussi intermittent : k trop serre reproduit le defaut qu'on cherchait a eviter."
+    ]
+   },
+   "grille_de_notation": {
+    "_bareme": "1 a 5 par axe, 5 = meilleur",
+    "option_a": {
+     "adequation": 3,
+     "competence": 5,
+     "cout_de_sortie": 5,
+     "maturite": 2,
+     "total": 15,
+     "_maturite": "2 : une porte rouge intermittente ne survit pas a trois mois."
+    },
+    "option_b": {
+     "adequation": 1,
+     "competence": 5,
+     "cout_de_sortie": 5,
+     "maturite": 2,
+     "total": 13
+    },
+    "option_c": {
+     "adequation": 5,
+     "competence": 3,
+     "cout_de_sortie": 4,
+     "maturite": 4,
+     "total": 16,
+     "_competence": "3 : le calibrage de k demande une mesure rigoureuse, ce que l'equipe sait faire (ARB-L4-03, BUG-L7-05) mais qui n'est pas gratuit."
+    }
+   },
+   "decision": "OPTION C. (1) Une assertion de linearite sur le cout par ligne, avec un facteur k MESURE sur au moins trois executions et inscrit au contrat avec ses trois mesures. (2) Le plafond absolu ET-03 reste a 5 000 ms, inchange, et devient bloquant UNIQUEMENT sur l'environnement epingle de la chaine ; en local il est rapporte et non bloquant. (3) Tant que k n'est pas mesure, ET-03 est declare NON GARDE dans le dossier de recette — pas « a surveiller », NON GARDE. (4) Le plafond n'est renegociable ni a la hausse ni a la baisse : si l'environnement epingle depasse, c'est le code d'export qu'on corrige.",
+   "justification_besoin": "PERFORMANCE est le 3e axe de registre.json, apres SECURITE et FIABILITE. C'est ce qui me fait refuser l'option A : cabler un rouge intermittent sacrifierait la fiabilite de toute la chaine (2e axe) au service de la performance (3e axe) — l'ordre de priorite tranche contre elle, et ce n'est pas mon gout, c'est le registre. Et c'est ce qui me fait refuser l'option B : ET-03 est un budget chiffre du corpus ; un MUST sans garde n'est pas un MUST.",
+   "consequences_acceptees": [
+    "Le plafond absolu n'est controle qu'en integration : un poste de developpement peut depasser sans que rien ne se declenche. Ecrit, assume.",
+    "k n'est pas mesure aujourd'hui, donc ET-03 N'EST PAS GARDE aujourd'hui, et le dossier de recette doit le dire dans ces termes.",
+    "Si la mesure epinglee revele un depassement structurel, L8 decouvre un chantier de performance que personne n'a provisionne — c'est un risque reel de fin de projet, et il vaut mieux le decouvrir par une porte que par un client."
+   ]
+  },
+  {
+   "id": "ADR-L8-08",
+   "titre": "BUG-L1-08 — arbitrage enfin rendu : le nombre de services est clos, les methodes mortes ne le sont pas",
+   "contexte": "BUG-L1-08 porte depuis L1 la mention « Arbitrage tech-lead non rendu ». Deux griefs distincts y sont melanges : (1) quinze services la ou ARCHI-L1 en annoncait sept ; (2) trois methodes dont les seuls appelants sont leurs propres tests. L8 est le dernier lot : soit l'arbitrage est rendu maintenant, soit la dette part en exploitation sans avoir jamais ete arbitree, ce qui est le pire des deux etats — une dette SUBIE la ou docs/dette-bugs.md exige une dette ASSUMEE. MESURE par moi ce jour : app/Modules/Core/Services contient 43 fichiers, Suivi 22, Pilotage 27. Le grief (1) n'a donc plus aucun sens a l'echelle du projet : ce n'est pas un ecart de huit, c'est l'ecart normal entre un contrat de lot et un projet de huit lots.",
+   "option_a": {
+    "nom": "Traiter les deux griefs ensemble et exiger un alignement du decoupage sur les contrats",
+    "avantages": [
+     "Coherence formelle entre contrat et code.",
+     "Repond litteralement au constat tel qu'il a ete ecrit en L1."
+    ],
+    "inconvenients": [
+     "DEFAUT REDHIBITOIRE : cela reviendrait a refactoriser le decoupage en services de tout le projet au dernier lot, sans aucune exigence non fonctionnelle pour le porter. « Le contrat disait sept » n'est pas une exigence : c'est un compte, et un compte dans un contrat de lot n'engage pas le projet entier.",
+     "Risque de regression maximal au moment ou il est le moins acceptable."
+    ]
+   },
+   "option_b": {
+    "nom": "Separer les deux griefs : clore le compte, traiter le code mort",
+    "avantages": [
+     "Chaque grief recoit le traitement que sa nature appelle : le premier est un ecart de contrat sans consequence, le second est du code non couvert qui pretend l'etre.",
+     "Le code mort est mesurable par une commande, donc traitable par une porte.",
+     "Cout borne et attribuable."
+    ],
+    "inconvenients": [
+     "Clore le grief (1) peut se lire comme une indulgence envers un contrat inexact — et c'en est une, il faut l'ecrire.",
+     "Le denombrement du code mort en PHP est approximatif (appel dynamique, reflexion, Eloquent, conteneur) : une commande qui le mesure produira des faux positifs, et un seuil pose dessus criera au loup — exactement la famille BUG-L6-03. Le seuil ne peut donc pas etre « zero methode non appelee » mais « zero methode figurant sur une liste ETABLIE et VERIFIEE a la main »."
+    ]
+   },
+   "grille_de_notation": {
+    "_bareme": "1 a 5 par axe, 5 = meilleur",
+    "option_a": {
+     "adequation": 1,
+     "competence": 3,
+     "cout_de_sortie": 2,
+     "maturite": 3,
+     "total": 9
+    },
+    "option_b": {
+     "adequation": 5,
+     "competence": 4,
+     "cout_de_sortie": 5,
+     "maturite": 4,
+     "total": 18
+    }
+   },
+   "decision": "OPTION B. GRIEF (1) CLOS SANS SUITE : le nombre de services d'ARCHI-L1 etait une estimation de lot, pas un plafond ; aucune exigence non fonctionnelle ne porte un alignement, et j'en refuse un au dernier lot. Le defaut etait dans mon contrat, pas dans le code — je l'ecris. GRIEF (2) NON CLOS : trois methodes dont les seuls appelants sont leurs propres tests sont soit de la fonctionnalite non branchee (un manque), soit du code mort (une dette) — et un test vert sur une methode que rien n'appelle donne l'apparence d'une couverture sans couvrir aucun chemin reel. Chacune des trois doit recevoir un verdict NOMME : branchee, supprimee avec son test, ou consignee en dette avec sa date et son motif. La liste doit etre RE-ETABLIE a la main (elle date de L1, et huit lots ont passe) et le verdict porte methode par methode, jamais en bloc.",
+   "justification_besoin": "FIABILITE, 2e axe : une methode testee que rien n'appelle est un faux positif de couverture, et la couverture est precisement l'indicateur sur lequel ADR-L8-03 s'appuie pour prononcer la recette. Si le denominateur contient du code mort, le seuil de couverture mesure autre chose que ce qu'il pretend mesurer. Le grief (2) est donc un prealable a la porte de couverture, pas un nettoyage cosmetique.",
+   "consequences_acceptees": [
+    "J'inscris que mon propre contrat ARCHI-L1 annoncait un compte qu'il ne pouvait pas tenir, et je le clos plutot que de faire payer le code.",
+    "Le verdict sur les trois methodes peut conclure a « fonctionnalite non branchee », ce qui ouvrirait un manque FONCTIONNEL au dernier lot. Ce risque est accepte : il vaut mieux le decouvrir ici que jamais.",
+    "Aucun seuil automatique « zero methode morte » n'est pose, faute d'une mesure fiable en PHP : le controle reste une liste etablie a la main, donc il ne se reproduira pas tout seul au lot suivant — il n'y a pas de lot suivant."
+   ]
+  },
+  {
+   "id": "ADR-L8-09",
+   "titre": "Les conditions de mise en production qui ne sont pas techniques ne se cablent pas dans un YAML : elles se signent",
+   "contexte": "Quatre points bloquent la mise en production et AUCUN n'est un defaut de code. (1) AMB-L4-02 : la TVA est calculee sur la base APRES remise globale, decision MOA du 17/09/2026 « sous reserve expert-comptable avant mise en production » — reserve JAMAIS levee. (2) La purge des donnees nominatives : ET-P10 (historisation sans purge) a prime sur ET-08 (loi ivoirienne n. 2013-450, durees de conservation), decision MOA du 14/09/2026, dette juridique a reexaminer « avant la mise en production (L8) » — c'est ce lot, et rien n'a ete reexamine. (3) DETTE-L8-01 : cinq lots sans aucun critere d'acceptation (ADR-L8-02). (4) Deux questions MOA de docs/dette-bugs.md sont restees sans reponse au-dela de leur echeance : les cumuls de roles interdits au titre de la separation des taches etaient « a trancher AVANT L4 » et L4 est livre ; le regime de commentaire_supervision « se decide en L3 » et L3 est livre. Aggravant sur (1) et (2) : dans docs/decisions.md, les lignes de tableau portant AMB-L4-02 (ligne 90) sont placees SOUS le titre « Decisions deja arbitrees (rappel, ne pas rouvrir) » — une reserve ouverte rangee sous un intitule qui dit de ne pas la rouvrir.",
+   "option_a": {
+    "nom": "Traiter ces quatre points comme des portes techniques dans la chaine d'integration",
+    "avantages": [
+     "Homogeneite : tout ce qui bloque est dans la chaine, un seul endroit a regarder.",
+     "Impossible a oublier."
+    ],
+    "inconvenients": [
+     "DEFAUT REDHIBITOIRE : aucun des quatre n'est mesurable par une commande. Une porte CI ne peut pas verifier qu'un expert-comptable a valide une assiette de TVA, ni qu'un juriste s'est prononce sur la loi n. 2013-450.",
+     "Le seul cablage possible serait un fichier-drapeau ou une variable, c'est-a-dire un mecanisme qu'un agent presse retire pour faire passer la chaine. On obtiendrait une porte verte et aucune validation.",
+     "Cela ferait passer une decision humaine pour une mesure technique — la confusion la plus couteuse de ce projet."
+    ]
+   },
+   "option_b": {
+    "nom": "Une liste nominative de conditions de mise en production, portee par la procedure de deploiement, chacune avec son responsable et sa forme de preuve attendue",
+    "avantages": [
+     "La nature de chaque condition est respectee : une decision humaine se trace par un ecrit signe, pas par un code de sortie.",
+     "Le responsable est nomme, donc la condition a un porteur et non seulement une echeance.",
+     "La liste se lit en une minute par un decideur, ce qu'aucun journal de CI ne permet."
+    ],
+    "inconvenients": [
+     "Rien ne l'EMPECHE techniquement : un deploiement peut avoir lieu sans qu'elle soit remplie, et c'est sa faiblesse structurelle.",
+     "Elle depend d'acteurs hors du projet (expert-comptable, conseil juridique), donc son delai n'est pas maitrise et peut bloquer une mise en production prete par ailleurs.",
+     "Une liste de cases a cocher se coche sans etre lue si personne ne la fait vivre."
+    ]
+   },
+   "grille_de_notation": {
+    "_bareme": "1 a 5 par axe, 5 = meilleur",
+    "option_a": {
+     "adequation": 1,
+     "competence": 4,
+     "cout_de_sortie": 3,
+     "maturite": 1,
+     "total": 9
+    },
+    "option_b": {
+     "adequation": 5,
+     "competence": 5,
+     "cout_de_sortie": 5,
+     "maturite": 4,
+     "total": 19
+    }
+   },
+   "decision": "OPTION B, avec UN SEUL point de contact technique : la pre-vol de deploiement (ADR-L8-05) affiche la liste des conditions non levees et exige une confirmation explicite en environnement de production. Elle ne juge pas leur contenu — elle rend impossible de ne pas les voir. Les quatre conditions sont inscrites en a_dire_avant_production avec leur libelle exact, leur responsable et la forme de preuve attendue. Aucune n'est reformulee a la baisse, aucune n'est declaree « mineure ».",
+   "justification_besoin": "SECURITE, 1er axe, au sens large qu'il a dans ce projet — conformite comprise : un manquement a la loi n. 2013-450 sur les durees de conservation des donnees nominatives est un risque juridique sur des donnees personnelles, pas un confort. Et une assiette de TVA fausse produit des documents contractuels errones : docs/decisions.md le chiffre deja — « le cout d'une correction tardive passe d'une ligne de calcul a des documents rectificatifs ». Les deux echeances etaient fixees a « avant la mise en production (L8) » par la MOA elle-meme ; ce n'est pas moi qui les invente, c'est moi qui refuse de les laisser expirer en silence.",
+   "consequences_acceptees": [
+    "La mise en production peut etre RETARDEE par des acteurs hors du projet. Assume : le retard est visible, le manquement ne l'etait pas.",
+    "Rien n'empeche techniquement un deploiement sans ces validations. Je le dis explicitement plutot que de simuler une garantie par un drapeau que quelqu'un retirera.",
+    "La reserve TVA, si l'expert-comptable tranche « avant remise globale », impose de reprendre un calcul livre et teste — et potentiellement des devis deja emis. Ce cout doit etre chiffre PAR AVANCE, pas decouvert."
+   ]
+  }
+ ],
+ "stack": {
+  "_regle": "L8 N'AJOUTE AUCUNE BRIQUE. Toute technologie ci-dessous est deja installee et deja payee par une exigence d'un lot anterieur. Une dependance nouvelle en lot de recette serait une dependance jamais eprouvee mise en production : refusee par principe.",
+  "_refus_explicites_de_ce_lot": [
+   "PAS de SonarQube ni de serveur d'analyse : l'equipe est de quelques personnes, les seuils sont deja tenus par phpstan + pint + phpmd, et un serveur d'analyse ajouterait une infrastructure a exploiter pour un gain nul. Aucune exigence ne le porte.",
+   "PAS d'outil de test de charge (k6, JMeter, Gatling) : le seul budget en peril est ET-03 et il est mesurable par la suite existante (ADR-L8-07). Introduire un outil de charge en L8 creerait une chaine de mesure jamais eprouvee pour arbitrer un budget — on ne diagnostique pas avec un instrument neuf.",
+   "PAS de Docker pour l'application PHP : docker-compose.yml ne containerise que PostgreSQL et Redis, et c'est un choix documente depuis L0. Containeriser l'application au dernier lot changerait l'environnement d'execution APRES la recette, ce qui invaliderait la recette.",
+   "PAS d'outil de mutation testing (Infection) : il repondrait a une vraie question — les 1177 tests peuvent-ils echouer ? — mais il faut des jours pour l'exploiter et le projet n'a pas ces jours. Consigne comme manque (DETTE-L8-04), pas comble par un outil pose a la hate."
+  ],
+  "runtime": {
+   "php": "8.5.9 en execution reelle sur ce poste (MESURE : php -v). composer.json exige ^8.3, donc 8.5.9 est conforme. .github/workflows/integration.yml epingle php-version 8.5.",
+   "_ecart_documentaire": "CLAUDE.md § Pile technique annonce « PHP 8.3 ». Le runtime est 8.5.9 et registre.json stack_actee le dit correctement. C'est CLAUDE.md qui est en retard — meme famille que la mention « Laravel 11 » consignee dans docs/decisions.md. JE NE LE MODIFIE PAS : prescrit en prescriptions_hors_de_mon_perimetre_d_ecriture.",
+   "_exigence_de_L8": "Le deploiement doit epingler une version de PHP, pas une plage. Aujourd'hui composer.json accepte 8.3, 8.4 et 8.5 : trois runtimes possibles pour un depot teste sur un seul. Prescription : `config.platform.php` dans composer.json, aligne sur la version epinglee en CI, de sorte qu'un `composer install` sur un autre runtime echoue au lieu de reussir de travers."
+  },
+  "framework": "laravel/framework ^13.17 (installe : 13.31.0 d'apres la description de phpmd.xml). Inchange.",
+  "base_de_donnees": "PostgreSQL 16.6-alpine, une base, trois schemas (core, suivi, pilotage), search_path = 'core,suivi,pilotage,public'. Inchange.",
+  "file_et_cache": "Redis 7.4-alpine. Inchange. ATTENTION : la suite de tests ne l'exerce jamais (phpunit.xml pose QUEUE_CONNECTION=sync et CACHE_STORE=array) — voir contradictions_documentaires point 3.",
+  "outillage_de_porte": {
+   "style": "laravel/pint (script : ./vendor/bin/pint --test) — MESURE 25/09 : passed, code 0",
+   "analyse_statique": "larastan/larastan niveau 6 (script composer analyse, memory_limit 256M fige) — MESURE 25/09 : 0 erreur, code 0",
+   "complexite_et_longueur": "phpmd/phpmd ^2.15 (script composer phpmd, phpmd.xml) — MESURE 25/09 : 0 violation, code 0. PREMIERE FOIS DU PROJET.",
+   "vulnerabilites": "composer audit — MESURE 25/09 : No security vulnerability advisories found.",
+   "tests": "pestphp/pest ^4.7.8, execute UNIQUEMENT via tests/base-de-test-isolee.sh",
+   "couverture": "pcov (MESURE : php -m rend pcov). Aucune installation nouvelle requise.",
+   "secrets": "gitleaks 8.30.1, version epinglee, telechargee dans la chaine. N'a jamais ete executee (voir ADR-L8-04)."
+  }
+ },
+ "recette_CA": {
+  "_ce_que_cette_matrice_est": "Le verdict de recette, critere par critere, sur les 38 elements du corpus (37 criteres des trois SPEC + CA-19bis derive dans ARCHI-L1-ADDENDUM). Le verdict COUVERT signifie : au moins un test NOMME cite le critere et l'exerce. Il ne signifie PAS que le critere est bien teste — un test peut etre faible (BUG-L1-15 l'a montre sur deux garde-fous incapables d'echouer). Le verdict NON COUVERT signifie : aucun test du depot ne le cite ni ne l'exerce.",
+  "_methode_de_mesure": "grep -rlE '<CA>([^0-9b]|$)' tests/ --include=*.php pour chaque identifiant, lance le 25/09/2026. Les fichiers listes ci-dessous sont la SORTIE REELLE de cette commande, pas une attribution de ma part. Pour les 10 identifiants sans aucun fichier, j'ai ensuite cherche a la main un test qui exercerait le critere sans le citer : le resultat de cette recherche est inscrit dans chaque entree.",
+  "_synthese": {
+   "total": 38,
+   "couverts_par_un_test_qui_les_cite": 28,
+   "couverts_en_substance_sans_citation": 1,
+   "non_couverts": 8,
+   "perimes": 1,
+   "_detail_de_la_synthese": "28 cites et exerces ; CA-39 couvert en substance par IsolationSuiviPilotageTest (qui cite CA-06, son jumeau) ; 8 non couverts (CA-01, CA-02, CA-05, CA-07, CA-09, CA-10, CA-21, CA-43) ; 1 perime (CA-08, dont la clause « alors » est devenue fausse PAR DECISION MOA). Deux des 28 sont couverts PARTIELLEMENT et c'est dit dans leur entree : CA-38 et CA-20."
+  },
+  "_les_lots_sans_aucun_critere": {
+   "lots": [
+    "L3",
+    "L4",
+    "L5",
+    "L6",
+    "L7"
+   ],
+   "contenu_non_couvert_par_un_CA": "Portefeuilles, affectations, spectre de decision, couverture, actions a suivre (L3) ; catalogue, lignes de devis, calculs de totaux, circuit de validation, numerotation, PDF (L4) ; lignes d'offre, baremes, entree au pipeline, evaluations, probabilites (L5) ; hypotheses, cascade, suivi de periode, statuts, alertes (L6) ; tableaux de bord, consolidation groupe, exports, notifications (L7).",
+   "ce_qui_tient_lieu_de_reference": "docs/tests.md § 1 (valeurs de reference RG-P08 et RG-P18, services de calcul), § 2 (isolation des modules, BLOQUANT), § 3 (perimetre, BLOQUANT), § 4 (scenarios SC-01, SC-04, SC-09 et le parcours P2->P3), § 5 (garde-fous permanents) ; et les contrats ARCHI-L3 a ARCHI-L7 et API-L3 a API-L7.",
+   "verdict": "CES CINQ LOTS NE PEUVENT PAS ETRE RECETTES CONTRE DES CRITERES D'ACCEPTATION, PARCE QU'IL N'EN EXISTE AUCUN. C'est le point le plus important de ce contrat. Inscrit en DETTE-L8-01 et en a_dire_avant_production."
+  },
+  "criteres": [
+   {
+    "id": "CA-01",
+    "lot": "L0",
+    "verdict": "NON COUVERT",
+    "enonce": "Sur un poste sans base installee, `docker compose up` puis `php artisan migrate` reussissent sur PostgreSQL 16 et les schemas core, suivi et pilotage existent en base.",
+    "fichiers_qui_le_citent": [],
+    "recherche_a_la_main": "tests/Feature/Pilotage/SchemaPilotageTest.php et tests/Feature/Core/SchemaNotificationTest.php interrogent information_schema, mais sur une base construite par RefreshDatabase — pas sur une installation neuve issue de `docker compose up`. La partie « sur un poste sans base installee » n'est exercee par rien.",
+    "qui_pourrait_le_couvrir": "La porte 1 de .github/workflows/integration.yml (`php artisan migrate --force` sur un service PostgreSQL ephemere neuf) — mais elle N'A JAMAIS ETE EXECUTEE (ADR-L8-04) et elle n'asserte pas l'existence des trois schemas.",
+    "ce_qu_il_faut_pour_le_clore": "Le controle 5 de la pre-vol (ADR-L8-05) l'asserte, ET l'etape 1 de l'ordre de cablage le fait tourner une fois sur un environnement neuf. Les deux, pas l'un."
+   },
+   {
+    "id": "CA-02",
+    "lot": "L0",
+    "verdict": "NON COUVERT",
+    "enonce": "DB_CONNECTION vaut pgsql et search_path vaut exactement 'core,suivi,pilotage,public'.",
+    "fichiers_qui_le_citent": [],
+    "recherche_a_la_main": "`grep -rln search_path tests/` NE REND AUCUN FICHIER. Aucun test du depot ne lit le search_path. C'est un critere assertable en une ligne et rien ne l'asserte.",
+    "gravite_de_l_absence": "Elevee et sous-estimee. Tout le cloisonnement par schema repose sur ce search_path. S'il derivait — un `'public'` remis en tete, un schema retire — les modeles resoudraient leurs tables ailleurs, et les tests continueraient de passer parce qu'ils declarent leurs tables en toutes lettres (`protected $table = 'pilotage.evaluation'`). C'est un critere dont l'absence de test ne se verrait pas.",
+    "ce_qu_il_faut_pour_le_clore": "Controle 4 de la pre-vol (SHOW search_path, egalite STRICTE a la chaine attendue) plus un test qui lit config('database.connections.pgsql.search_path')."
+   },
+   {
+    "id": "CA-03",
+    "lot": "L0",
+    "verdict": "COUVERT",
+    "enonce": "app/Modules/{Core,Suivi,Pilotage} existent avec leurs sous-dossiers et sont charges par l'autoloader PSR-4.",
+    "fichiers_qui_le_citent": [
+     "tests/Unit/Architecture/ArborescenceModulesTest.php",
+     "tests/Feature/Core/ModulesServiceProvidersTest.php"
+    ],
+    "note": "ArborescenceModulesTest verifie les sous-dossiers ET le chargement PSR-4 des trois ServiceProviders : les deux moities du critere."
+   },
+   {
+    "id": "CA-04",
+    "lot": "L0",
+    "verdict": "COUVERT",
+    "enonce": "Le trait de cloisonnement filtre par filiale en lecture, et une creation sans filiale_id explicite recoit celle de l'utilisateur.",
+    "fichiers_qui_le_citent": [
+     "tests/Unit/Core/AppartientAFilialeTest.php",
+     "tests/Unit/Core/FiltragePerimetreFilialeTest.php",
+     "tests/Support/UtilisateurAvecFiliales.php"
+    ]
+   },
+   {
+    "id": "CA-05",
+    "lot": "L0",
+    "verdict": "NON COUVERT (par un test) — VERIFIE PAR MESURE DIRECTE",
+    "enonce": "pint --test, phpstan analyse et la suite de tests sortent en code 0.",
+    "fichiers_qui_le_citent": [],
+    "pourquoi_aucun_test_ne_peut_le_couvrir": "C'est un critere de CHAINE, pas de code : un test qui lancerait les portes se lancerait lui-meme. Il se recette par execution de commande.",
+    "mesure_du_25_09_2026": "pint --test -> passed, code 0 (MESURE). composer analyse -> 0 erreur, code 0 (MESURE). Suite de tests -> en cours d'execution au moment de la redaction ; voir seuils_qualite.suite_de_tests pour la valeur reelle.",
+    "verdict_reel": "Les deux premieres moities sont VRAIES aujourd'hui, mesurees par moi, sur ce poste. Elles ne sont GARDEES qu'en integration continue, et l'integration continue n'a jamais tourne. « Vrai aujourd'hui sur un poste » est une affirmation strictement plus faible que « garde »."
+   },
+   {
+    "id": "CA-06",
+    "lot": "L0",
+    "verdict": "COUVERT",
+    "enonce": "Aucune reference executable d'un module vers l'autre, sous aucune forme, et zero cle etrangere croisant les schemas suivi et pilotage.",
+    "fichiers_qui_le_citent": [
+     "tests/Unit/Architecture/IsolationSuiviPilotageTest.php"
+    ],
+    "note": "Le test porte les deux moities (reference executable et FK croisee) ET un quatrieme test de temoins qui verifie que sa propre detection peut echouer sur les cas qu'elle vise — P2 docbloc, P4 FK en SQL brut. C'est le seul garde-fou du projet qui teste son propre pouvoir de detection, et c'est exactement ce qui manquait a BUG-L1-15. A citer en exemple, pas seulement en preuve."
+   },
+   {
+    "id": "CA-07",
+    "lot": "L0",
+    "verdict": "NON COUVERT — mais VRAI aujourd'hui, verifie par lecture",
+    "enonce": "laravel/sanctum, spatie/laravel-permission, pestphp/pest et larastan/larastan sont presents, et laravel/framework reste en ^13.17.",
+    "fichiers_qui_le_citent": [],
+    "recherche_a_la_main": "Aucun test ne lit composer.json pour cela (ArborescenceModulesTest le mentionne mais pour l'autoload PSR-4, pas pour les dependances).",
+    "lecture_du_25_09_2026": "composer.json : laravel/sanctum ^4.0 present, spatie/laravel-permission ^6.0 present, pestphp/pest ^4.7.8 present, larastan/larastan ^3.12 present, laravel/framework ^13.17 inchange. LE CRITERE EST VRAI.",
+    "ce_qui_manque": "Rien ne l'EMPECHE de devenir faux. Une suppression de dependance passerait toutes les portes actuelles jusqu'a l'erreur d'execution. Faible gravite, cout de fermeture quasi nul : un test qui lit composer.json."
+   },
+   {
+    "id": "CA-08",
+    "lot": "L0",
+    "verdict": "Le critere n'est pas en echec : il a EXPIRE. Sa premiere moitie reste vraie et verifiable ; sa seconde est deliberement fausse. UN CRITERE PERIME NE SE DECLARE PAS SATISFAIT — il se declare perime, avec la decision qui l'a perime. Le declarer « couvert » serait un faux positif de recette.",
+    "enonce": "Les 8 objets manquants (affectation_piste, parametre_filiale, compteur_devis, piste_categorie_solution, demande_attribution, notification, taux_change, colonnes de facturation de core.tiers) sont definis dans docs/schema-donnees.md avec colonnes, types, contraintes et index, et AUCUN n'a de migration appliquee en base.",
+    "pourquoi_perime": "La seconde moitie (« AUCUN n'a de migration appliquee ») etait un garde-fou de L0 : ne rien migrer avant validation MOA. Cette validation a ete DONNEE le 14/09/2026 (docs/decisions.md : « Les 8 definitions sont approuvees telles quelles, sans reserve […] un lot qui a besoin de l'une d'elles peut la migrer sans repasser par une nouvelle validation »). Depuis, plusieurs de ces objets SONT migres et utilises : core.parametre_filiale (L4, corrige en L6), core.affectation_piste (L2), core.notification (L7), core.compteur_devis (L4, RG-32).",
+    "ce_qu_il_faut_pour_le_clore": "Une reformulation par le chef-de-projet dans SPEC-L0, ou une mention explicite de peremption. Ce n'est pas au tech-lead de reecrire un critere d'acceptation."
+   },
+   {
+    "id": "CA-09",
+    "lot": "L0",
+    "verdict": "NON COUVERT — mais VRAI aujourd'hui, verifie par lecture",
+    "enonce": "docs/api.md ne cite plus une regle d'unicite de piste par tiers inexistante, et le pseudo-code de PistePolicy ne lit plus une colonne equipe_id absente de core.piste.",
+    "fichiers_qui_le_citent": [],
+    "lecture_du_25_09_2026": "docs/securite-droits.md ligne 82 porte l'encadre « Correction du 14/09/2026. Le pseudo-code lisait $p->equipe_id. Cette colonne… » et ligne 61 la forme corrigee `$piste->releveDeLequipe($utilisateur->equipe_id)` — la colonne lue est desormais celle de l'UTILISATEUR, ce qui est correct. Une correction ULTERIEURE (EC-03, 24/09/2026) a refait ce paragraphe pour le calquer sur la forme reelle de PistePolicy. LE CRITERE EST VRAI.",
+    "ce_qui_manque": "Rien ne garde un critere documentaire. C'est admissible : la garde d'un document est la relecture, pas une commande. Mais alors le verdict de recette doit dire « verifie par lecture le 25/09/2026 », pas « teste »."
+   },
+   {
+    "id": "CA-10",
+    "lot": "L0",
+    "verdict": "NON COUVERT par un test documentaire — MAIS les valeurs SONT gardees par des tests",
+    "enonce": "Les valeurs de reference sont 0,5442 et 0,5196, l'ecart d'arrondi cascade est +8,75 %, et la formule ValeurPiste ne contient plus de soustraction du recurrent.",
+    "fichiers_qui_le_citent": [],
+    "lecture_du_25_09_2026": "docs/tests.md lignes 20-21 portent bien 0,5442 et 0,5196 ; ligne 39 porte « +8,75 % ». docs/calculs.md lignes 53-54 documentent la suppression de la soustraction et pourquoi. LE CRITERE EST VRAI.",
+    "ce_qui_le_garde_reellement": "Les valeurs elles-memes sont gardees par du code : tests/Feature/Pilotage/CalculProbabiliteTest.php (RG-P08) et tests/Unit/Pilotage/CalculCascadeTest.php (RG-P18) — et docs/tests.md § 1 impose que ces valeurs « ne doivent jamais etre ajustees pour faire passer le code ». La partie DOCUMENTAIRE du critere n'est pas gardee ; la partie NUMERIQUE l'est. C'est la bonne repartition."
+   },
+   {
+    "id": "CA-11",
+    "lot": "L1",
+    "verdict": "COUVERT",
+    "enonce": "Connexion : 200 et jeton Sanctum ; mot de passe errone : 401 ; apres 5 echecs, compte verrouille 15 minutes.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/AuthentificationServiceTest.php",
+     "tests/Feature/Core/Http/AuthentificationHttpTest.php"
+    ]
+   },
+   {
+    "id": "CA-12",
+    "lot": "L1",
+    "verdict": "COUVERT",
+    "enonce": "Compte inactif : acces refuse, aucun jeton emis.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/AuthentificationServiceTest.php",
+     "tests/Feature/Core/Http/AuthentificationHttpTest.php"
+    ]
+   },
+   {
+    "id": "CA-13",
+    "lot": "L1",
+    "verdict": "COUVERT",
+    "enonce": "GET /moi rend profil, role, filiale, perimetre et modules actifs, et jamais le hachage du mot de passe.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/Http/ProfilHttpTest.php",
+     "tests/Feature/Core/ServiceUtilisateurTest.php"
+    ]
+   },
+   {
+    "id": "CA-14",
+    "lot": "L1",
+    "verdict": "COUVERT",
+    "enonce": "Dirigeant groupe hors perimetre : 403, et refus journalise dans journal_audit avec son adresse IP.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/Http/PerimetreHttpTest.php",
+     "tests/Feature/Core/JournalAuditRefusPerimetreTest.php",
+     "tests/Feature/Core/PerimetreSupervisionTest.php"
+    ]
+   },
+   {
+    "id": "CA-15",
+    "lot": "L1",
+    "verdict": "COUVERT",
+    "enonce": "Le retrait d'une filiale du perimetre coupe l'acces des la requete suivante, sans reconnexion.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/ActivationModuleTest.php",
+     "tests/Feature/Core/Http/OrganisationHttpTest.php",
+     "tests/Feature/Core/Http/PerimetreHttpTest.php",
+     "tests/Feature/Core/PerimetreSupervisionTest.php",
+     "tests/Feature/Core/ResolutionPerimetreRequeteCountTest.php"
+    ]
+   },
+   {
+    "id": "CA-16",
+    "lot": "L1",
+    "verdict": "COUVERT",
+    "enonce": "Utilisateur mono-filiale : X-Filiale-Id d'une autre filiale est IGNORE, la reponse reste limitee a sa filiale.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/ContexteFilialeMiddlewareTest.php",
+     "tests/Feature/Core/Http/PerimetreHttpTest.php",
+     "tests/Feature/Pilotage/PilotageHttpTest.php",
+     "tests/Feature/Suivi/PortefeuillesHttpTest.php"
+    ]
+   },
+   {
+    "id": "CA-17",
+    "lot": "L1",
+    "verdict": "COUVERT",
+    "enonce": "Dirigeant groupe : X-Filiale-Id hors perimetre -> 403 journalise.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/ContexteFilialeMiddlewareTest.php",
+     "tests/Feature/Core/Http/PerimetreHttpTest.php"
+    ]
+   },
+   {
+    "id": "CA-18",
+    "lot": "L1",
+    "verdict": "COUVERT",
+    "enonce": "Module inactif pour la filiale : route /pilotage/... rend 404, JAMAIS 403.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/ActivationModuleTest.php",
+     "tests/Feature/Core/Http/OrganisationHttpTest.php",
+     "tests/Feature/Core/ModuleActifMiddlewareTest.php",
+     "tests/Feature/Suivi/PortefeuillesHttpTest.php",
+     "tests/Feature/Suivi/SpectreCouvertureActionsHttpTest.php"
+    ]
+   },
+   {
+    "id": "CA-19",
+    "lot": "L1",
+    "verdict": "COUVERT",
+    "enonce": "admin_groupe n'accede a aucun contenu commercial.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/CloisonnementCommercialTest.php",
+     "tests/Feature/Core/DiscriminantPoliciesCommercialesTest.php",
+     "tests/Feature/Core/Http/UtilisateursHttpTest.php",
+     "tests/Feature/Core/PoliciesMatriceTest.php",
+     "tests/Feature/Suivi/Policies/PolicyMethodesSuiviTest.php",
+     "tests/Support/PolicyTemoinCommerciale.php",
+     "tests/Unit/Core/FiltragePerimetreFilialeTest.php"
+    ],
+    "note": "13 occurrences, 7 fichiers : le critere le plus teste du corpus. C'est justifie — c'est celui qui a produit la fuite mesuree de CA-19bis."
+   },
+   {
+    "id": "CA-19bis",
+    "lot": "L1 (derive dans ARCHI-L1-ADDENDUM)",
+    "verdict": "COUVERT",
+    "enonce": "Un compte cumulant admin_groupe et dirigeant_groupe a perimetre [A] ne voit QUE la filiale A, total compris, au niveau HTTP.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/CloisonnementCommercialTest.php",
+     "tests/Feature/Core/Http/CloisonnementL2HttpTest.php",
+     "tests/Feature/Core/NotificationsHttpTest.php"
+    ],
+    "note": "Critere derive d'une fuite MESUREE (total=7 au lieu de 2). Formalise ensuite en CA-42 par SPEC-L2. Il ne figure dans aucun criteres_acceptation de SPEC : c'est un critere d'architecte, ce qui est acceptable parce qu'il est ne d'une mesure, mais la MOA ne l'a jamais valide comme critere."
+   },
+   {
+    "id": "CA-20",
+    "lot": "L1",
+    "verdict": "COUVERT — PARTIELLEMENT, et il faut le dire",
+    "enonce": "A la desactivation d'un compte, le contrat de verification RG-23 est appele ; en L1 il ne peut pas encore se prononcer sur les pistes et les comptes, ce qui doit etre explicite dans le code et couvert par un test.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/DesactivationUtilisateurTest.php",
+     "tests/Feature/Core/Http/UtilisateursHttpTest.php",
+     "tests/Feature/Core/PoliciesMatriceTest.php"
+    ],
+    "reserve": "Le critere etait ecrit POUR L1, ou l'implementation etait volontairement incomplete (« il ne peut pas encore se prononcer »). L3 et L4 ont livre les pistes et les comptes. PERSONNE N'A RE-EXAMINE CE CRITERE DEPUIS : il est toujours satisfait dans sa formulation de L1, qui decrit une incapacite qui ne devrait plus exister. C'est un critere satisfait par un etat qu'on voulait transitoire. A verifier en recette : RG-23 se prononce-t-il aujourd'hui sur les pistes et les comptes detenus ? Le critere ne le demande pas, le metier si (SC-09, « depart d'un commercial, transfert bloquant », docs/tests.md § 4)."
+   },
+   {
+    "id": "CA-21",
+    "lot": "L1",
+    "verdict": "NON COUVERT (par un test) — partiellement verifie par mesure",
+    "enonce": "php artisan migrate sur une base VIERGE passe, et pint, phpstan niveau 6, phpmd et pest sortent tous en code 0.",
+    "fichiers_qui_le_citent": [],
+    "ce_qui_est_vrai_et_mesure": "La moitie « migrate sur une base vierge » est exercee a CHAQUE execution de la suite : tests/base-de-test-isolee.sh cree une base neuve par processus et RefreshDatabase la migre de zero. C'est la meilleure garde du projet sur ce point, et elle est involontaire. MESURE le 25/09 : pint 0, phpstan 0, phpmd 0, audit propre.",
+    "ce_qui_n_est_pas_vrai": "« sortent TOUS en code 0 » n'a jamais ete constate SIMULTANEMENT par une chaine : chacun a ete lance separement, a la main, sur un poste. La conjonction n'est verifiee par rien. C'est precisement ce que l'etape 1 de l'ordre de cablage doit etablir."
+   },
+   {
+    "id": "CA-22",
+    "lot": "L1",
+    "verdict": "COUVERT",
+    "enonce": "Aucune ligne d'une filiale B n'est rendue aux utilisateurs de A, listes, recherche et exports compris.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/CloisonnementFilialeServiceTest.php",
+     "tests/Feature/Core/Http/ReferentielsHttpTest.php"
+    ],
+    "reserve": "Le mot « exports » du critere date de L1, ou aucun export n'existait. Les exports sont livres en L7 (tests/Feature/Suivi/ExportsHttpTest.php, tests/Feature/Pilotage/ExportsHttpTest.php) mais AUCUN de ces deux fichiers ne cite CA-22. Le cloisonnement des exports est vraisemblablement teste ; l'attribution au critere, elle, n'existe pas. A etablir en recette."
+   },
+   {
+    "id": "CA-23",
+    "lot": "L1",
+    "verdict": "COUVERT",
+    "enonce": "Un responsable commercial gere les cinq referentiels de SA filiale uniquement ; ceux d'une filiale B restent invisibles et intouchables.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/Http/ReferentielsHttpTest.php",
+     "tests/Feature/Core/PoliciesMatriceTest.php",
+     "tests/Feature/Core/ServiceReferentielTest.php"
+    ]
+   },
+   {
+    "id": "CA-24",
+    "lot": "L1",
+    "verdict": "COUVERT",
+    "enonce": "Suppression physique d'un element de referentiel refusee ; seule la desactivation existe (RG-18) ; aucune route de suppression exposee.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/Http/ReferentielsHttpTest.php",
+     "tests/Feature/Core/ServiceReferentielTest.php"
+    ]
+   },
+   {
+    "id": "CA-31",
+    "lot": "L2",
+    "verdict": "COUVERT",
+    "enonce": "Doublon probable : 409 avec le doublon, ET creation possible apres confirmation explicite.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/Http/TiersHttpTest.php",
+     "tests/Feature/Core/Services/DetectionDoublonTiersTest.php"
+    ]
+   },
+   {
+    "id": "CA-32",
+    "lot": "L2",
+    "verdict": "COUVERT",
+    "enonce": "Homonyme dans une AUTRE filiale : aucune alerte, la detection est bornee a ma filiale.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/Http/CloisonnementL2HttpTest.php",
+     "tests/Feature/Core/Http/TiersHttpTest.php",
+     "tests/Feature/Core/Services/DetectionDoublonTiersTest.php"
+    ]
+   },
+   {
+    "id": "CA-33",
+    "lot": "L2",
+    "verdict": "COUVERT",
+    "enonce": "Deux porteurs actifs sur une piste : refus par index unique partiel ; co-commercial d'une autre filiale refuse.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/Http/PistesHttpTest.php",
+     "tests/Feature/Core/Services/AffectationPisteTest.php"
+    ]
+   },
+   {
+    "id": "CA-34",
+    "lot": "L2",
+    "verdict": "COUVERT",
+    "enonce": "Activite datee dans le futur : 422 ; au-dela du delai parametre, modification directe refusee au profit d'un correctif trace.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/Http/ActivitesHttpTest.php",
+     "tests/Feature/Core/Services/EnregistrementActiviteTest.php"
+    ]
+   },
+   {
+    "id": "CA-35",
+    "lot": "L2",
+    "verdict": "COUVERT",
+    "enonce": "Devis a l'etat emis : la piste passe a offre_emise et DevisEmis est publie avec sa charge utile complete.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/Http/DevisHttpTest.php",
+     "tests/Feature/Core/Services/EmissionReponseDevisTest.php"
+    ]
+   },
+   {
+    "id": "CA-36",
+    "lot": "L2",
+    "verdict": "COUVERT",
+    "enonce": "Facturation incomplete : conversion EN ATTENTE, ligne historique_statut_tiers a valide_par NULL, aucun code client attribue.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/Http/TiersHttpTest.php",
+     "tests/Feature/Core/Services/ConversionTiersTest.php"
+    ]
+   },
+   {
+    "id": "CA-37",
+    "lot": "L2",
+    "verdict": "COUVERT",
+    "enonce": "Retour de client a prospect refuse : la conversion est irreversible.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/Http/TiersHttpTest.php",
+     "tests/Feature/Core/Services/ConversionTiersTest.php"
+    ]
+   },
+   {
+    "id": "CA-38",
+    "lot": "L2",
+    "verdict": "COUVERT — PARTIELLEMENT, et la seconde moitie est STRUCTURELLEMENT NON TESTABLE en l'etat",
+    "enonce": "Un ecouteur qui leve une exception : l'action d'origine ABOUTIT malgre tout, ET l'ecouteur est rejoue par la file.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/Services/EnregistrementActiviteTest.php"
+    ],
+    "fichiers_qui_l_exercent_sans_le_citer": [
+     "tests/Feature/Pilotage/Listeners/EcouteursNonBloquantsTest.php"
+    ],
+    "premiere_moitie": "TRES BIEN COUVERTE. EnregistrementActiviteTest ligne 187 porte « LA PREUVE CENTRALE » avec un ecouteur ShouldQueue qui leve systematiquement, et EcouteursNonBloquantsTest porte SEPT tests, un par ecouteur de pilotage.",
+    "seconde_moitie": "NON PROUVEE, ET NON PROUVABLE EN L'ETAT. MESURE : phpunit.xml ligne 64 pose QUEUE_CONNECTION=sync. Sous le pilote `sync`, un job n'est jamais mis en file, donc jamais REJOUE : il s'execute en ligne et son echec remonte. Ce que les tests prouvent est que l'echec est journalise en CRITICAL, pas qu'il est rejoue. Le rejeu par la file `default` annonce par docs/architecture.md § Communication par evenements n'est exerce par AUCUN test du depot.",
+    "ce_qu_il_faut_pour_le_clore": "Un test qui pose QUEUE_CONNECTION sur un pilote de file reel (database ou redis), fait echouer un ecouteur, et verifie que le job est presentable a nouveau et qu'apres N echecs il atterrit en echoue. C'est du travail de L8 et il est chiffrable.",
+    "gravite": "Moyenne a elevee : c'est le mecanisme qui garantit qu'aucune consequence metier n'est perdue quand un ecouteur echoue. Si le rejeu ne fonctionne pas en production, une piste qualifiee peut ne jamais devenir eligible au pipeline, sans que rien ne le signale."
+   },
+   {
+    "id": "CA-39",
+    "lot": "L2",
+    "verdict": "COUVERT EN SUBSTANCE — sans citation",
+    "enonce": "Aucune reference executable de suivi vers pilotage ou l'inverse, et zero cle etrangere croisant les deux schemas.",
+    "fichiers_qui_le_citent": [],
+    "fichiers_qui_l_exercent": [
+     "tests/Unit/Architecture/IsolationSuiviPilotageTest.php"
+    ],
+    "explication": "CA-39 est la reformulation de CA-06 dans SPEC-L2. Le test cite CA-06 et couvre les deux moities identiquement. Le critere est satisfait ; SEULE la tracabilite manque. Cout de fermeture : ajouter « CA-39 » au docbloc du test. Je le signale, je ne l'ecris pas — tests/ est hors de mon perimetre."
+   },
+   {
+    "id": "CA-40",
+    "lot": "L2",
+    "verdict": "COUVERT",
+    "enonce": "Suppression physique d'une piste, d'une activite ou d'un devis refusee : seuls archivage et historisation existent.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/Http/ActivitesHttpTest.php",
+     "tests/Feature/Core/Http/PistesHttpTest.php",
+     "tests/Feature/Core/Http/TiersHttpTest.php",
+     "tests/Feature/Core/NonSuppressionPhysiqueTest.php"
+    ],
+    "reserve": "Le critere nomme piste, activite et devis. CLAUDE.md article 4 y ajoute EVALUATION (pilotage, RG-P20). Aucun des quatre fichiers ci-dessus n'est du module pilotage : la non-suppression de pilotage.evaluation n'est pas couverte PAR CE CRITERE. A verifier en recette contre RG-P20."
+   },
+   {
+    "id": "CA-41",
+    "lot": "L2",
+    "verdict": "COUVERT",
+    "enonce": "Un utilisateur de A ne voit aucune ligne de B sur tiers, pistes, activites et devis, listes et recherche comprises.",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/CloisonnementCommercialTest.php",
+     "tests/Feature/Core/DiscriminantPoliciesCommercialesTest.php",
+     "tests/Feature/Core/Http/CloisonnementL2HttpTest.php"
+    ]
+   },
+   {
+    "id": "CA-42",
+    "lot": "L2",
+    "verdict": "COUVERT",
+    "enonce": "Un compte cumulant dg_filiale(A) et dirigeant_groupe supervisant B accede a B au titre du second role : ajouter un role ne retire JAMAIS un acces (BUG-L1-14).",
+    "fichiers_qui_le_citent": [
+     "tests/Feature/Core/DiscriminantPoliciesCommercialesTest.php",
+     "tests/Feature/Core/Http/CloisonnementL2HttpTest.php"
+    ],
+    "note": "Le fichier tests/Feature/Core/CumulRolesPolicyTest.php porte la preuve par injection de BUG-L1-14 (defaut reintroduit -> 3/3 rouge) sans citer CA-42. Preuve plus forte que la citation."
+   },
+   {
+    "id": "CA-43",
+    "lot": "L2",
+    "verdict": "NON COUVERT (par un test)",
+    "enonce": "Migrations, tests, pint, phpstan niveau 6 et phpmd sortent tous en code 0.",
+    "fichiers_qui_le_citent": [],
+    "note": "Meme nature que CA-05 et CA-21, et meme verdict : chaque porte est verte separement, mesuree par moi le 25/09/2026 ; la CONJONCTION n'a jamais ete etablie par une chaine. Trois criteres du corpus (CA-05, CA-21, CA-43) portent sur la meme chose et aucun des trois n'est garde."
+   }
+  ]
+ },
+ "standards": {
+  "_regle_generale": "Ce qui n'est pas dans ce contrat n'existe pas pour les developpeurs. Ce qui y est n'est pas negociable entre eux : un desaccord sur une forme remonte au tech-lead, il ne se tranche pas entre agents.",
+  "ce_qui_est_herite_et_ne_se_renegocie_PAS_en_L8": {
+   "_motif": "L8 est un lot de recette. Toucher un standard d'API, de nommage ou de format au dernier lot invaliderait la recette de tout ce qui a ete livre avant. Les standards ci-dessous sont RAPPELES pour que personne n'ait a les rechercher, et VERROUILLES.",
+   "style_d_api": "REST, JSON, prefixe /api/v1. Inchange depuis ARCHI-L1.",
+   "identifiants": "bigint auto-incremente. Aucune exposition publique d'identifiant n'a ete ouverte, aucune fusion de bases n'est prevue : rien ne porte UUIDv4 et rien ne le portera en L8.",
+   "dates": "ISO 8601, fuseau explicite, stockage UTC.",
+   "casse": "JSON et colonnes SQL en snake_case sans accent, en francais, tables au singulier.",
+   "montants": "entier FCFA, sans centimes. Probabilites en decimal(5,4) entre 0 et 1. JAMAIS de flottant (CLAUDE.md article 6).",
+   "enveloppe_erreur": "{ message, code } sur 401/403/404/409/429 ; { message, errors } sur 422.",
+   "_reserve_sur_l_enveloppe": "BUG-L1-13 est OUVERT : les 403 rendus par le renderer generique de bootstrap/app.php portent tous `code: RG-06`, et ce code est FAUX dans 17 cas sur 18. VERIFIE PAR MOI dans bootstrap/app.php : le renderer AccessDeniedHttpException estampille RG-06 inconditionnellement. L'enveloppe est donc conforme en FORME et mensongere en CONTENU. Ce n'est pas corrige en L8 — voir dette_assumee — mais la recette doit le dire, car un client qui branche une logique sur `code` branchera sur une valeur fausse.",
+   "pagination": "defaut et maximum inchanges, tels que fixes par ARCHI-L1 et ARCHI-L7. Plafond d'export : 10 000 lignes (ARCHI-L7), au-dela 422 sans un octet streame — MESURE couverte par test.",
+   "isolation_des_modules": "seuils ecritures_de_suivi_dans_une_table_core et ecritures_de_pilotage_dans_une_table_core = 0, SANS AMENAGEMENT, depuis ADR-L4-09. Core\\Services\\ServiceDevis est l'unique point d'insertion de core.devis (CTRL-L4-A = exactement 1 occurrence). Ces valeurs ne bougent pas en L8 et le RecetteSeeder doit s'y plier (ADR-L8-06)."
+  },
+  "reference_de_recette": {
+   "_decision": "ADR-L8-02",
+   "reference_1_les_criteres_existants": {
+    "perimetre": "38 elements, matrice recette_CA de ce contrat. Verdict INDIVIDUEL obligatoire.",
+    "regle_de_verdict": [
+     "COUVERT : au moins un test nomme cite le critere ET l'exerce. Le fichier est cite dans le dossier de recette, pas resume.",
+     "COUVERT PARTIELLEMENT : une moitie du critere est exercee, l'autre pas. Le dossier dit LAQUELLE. Deux cas connus : CA-20 et CA-38.",
+     "NON COUVERT : aucun test ne l'exerce. Un critere vrai par lecture et non garde par une commande se rapporte NON COUVERT, avec la mention « verifie par lecture le <date> » — jamais « couvert ».",
+     "PERIME : la clause « alors » du critere est devenue fausse par une decision posterieure. Un critere perime ne se declare JAMAIS satisfait. Un cas connu : CA-08."
+    ],
+    "interdit": "« couvert indirectement », « couvert par l'ensemble de la suite », « implicitement verifie ». Ces formulations sont refusees : elles transforment une absence de preuve en preuve. Si aucun fichier ne peut etre nomme, le verdict est NON COUVERT."
+   },
+   "reference_2_pour_L3_a_L7_faute_de_CA": {
+    "_pourquoi": "Aucun contrat SPEC n'existe pour ces cinq lots (MESURE). Voir recette_CA._les_lots_sans_aucun_critere.",
+    "documents_faisant_reference": [
+     "docs/tests.md § 1 — valeurs de reference RG-P08 (six lignes de table) et RG-P18 (jeu de cascade complet, ecart d'arrondi +8,75 %). Ces valeurs « ne doivent jamais etre ajustees pour faire passer le code » : c'est la seule clause de docs/tests.md qui a la force d'un critere d'acceptation.",
+     "docs/tests.md § 2 — isolation des modules, declaree BLOQUANTE.",
+     "docs/tests.md § 3 — six cas de perimetre par endpoint de liste et de detail, declares BLOQUANTS.",
+     "docs/tests.md § 4 — scenarios SC-01, SC-04, SC-09 et parcours Pilocom P2->P3, « au minimum ».",
+     "docs/tests.md § 5 — garde-fous permanents : Larastan 6 et Pint bloquants en CI, aucune requete N+1 sur les listes (assertQueryCount), ET-P03 < 3 s pour 500 pistes.",
+     "Les contrats ARCHI-L3 a ARCHI-L7 et API-L3 a API-L7 : ils portent les seuils et les formes, mais ce sont des documents d'ARCHITECTE. Les opposer au code prouve la conformite a ma propre decision, pas au besoin metier. Cette limite doit etre ECRITE dans le dossier de recette."
+    ],
+    "exigence_de_deroulement_manuel": "Les scenarios SC-01, SC-04, SC-09 et P2->P3 doivent etre deroules A LA MAIN par la MOA sur le jeu de recette (ADR-L8-06), pas seulement couverts par des tests automatises. Motif : c'est le seul moment du projet ou un utilisateur metier voit le systeme. Un test automatise prouve qu'un enchainement technique fonctionne ; il ne peut pas reveler qu'il ne correspond pas au metier — et cinq lots n'ont aucun critere metier."
+   },
+   "ce_que_la_recette_doit_prouver_et_que_nul_critere_ne_demande": {
+    "_motif": "CLAUDE.md pose six regles NON NEGOCIABLES et docs/dette-bugs.md en liste six qui « n'entrent JAMAIS dans ce registre ». Ce sont les invariants du projet. La recette doit les prouver un par un, meme quand aucun CA ne les porte.",
+    "liste": [
+     "Aucun couplage suivi <-> pilotage : PROUVE (tests/Unit/Architecture/IsolationSuiviPilotageTest.php, avec temoins).",
+     "Toute table metier porte filiale_id et un Global Scope : a prouver par un test de RECENSEMENT (toute table des schemas suivi et pilotage, et les tables metier de core) et non table par table, sinon la prochaine table oubliee ne sera pas vue. A verifier en recette si ce recensement existe.",
+     "Aucun endpoint sans Policy : tests/Feature/Core/PolicyReellementAtteinteTest.php existe ; il a deja ete pris en defaut (BUG-L1-15, exclusion nommee de GroupePolicy) puis corrige. La recette doit verifier qu'il n'exclut plus rien, et BUG-L1-16 reste OUVERT (GroupePolicy enregistree mais atteinte par aucune route).",
+     "Aucune suppression physique de piste, activite, devis, EVALUATION : les trois premieres sont couvertes (CA-40) ; pilotage.evaluation n'est couverte par aucun critere et par aucun des quatre fichiers de CA-40. A etablir contre RG-P20.",
+     "Montants entiers, probabilites en decimal(5,4) : ARCHI-L5 portait un seuil qui criait au loup (BUG-L6-03, OUVERT), corrige dans ARCHI-L6 mais pas dans ARCHI-L5, contrat gele. La recette doit utiliser la formulation d'ARCHI-L6 (exclusion des commentaires, portee bornee a Services/ et Jobs/) et pas celle d'ARCHI-L5.",
+     "Aucune table ni colonne inventee hors docs/schema-donnees.md : a verifier par comparaison des migrations appliquees au dictionnaire. Aucun test ne le fait aujourd'hui."
+    ]
+   }
+  },
+  "ordre_de_cablage_des_portes": {
+   "_decision": "ADR-L8-04",
+   "_principe": "Une etape, une cause possible d'echec. Aucune etape ne demarre avant que la precedente n'ait rendu sa SORTIE REELLE, rapportee. Une porte ne se cable JAMAIS avant que sa mesure ne soit verte : cabler une porte rouge, c'est la faire retirer dans la semaine — c'est le raisonnement qui a fait differer phpmd, il a tenu, et il s'applique a l'identique aux suivantes.",
+   "etapes": [
+    {
+     "numero": 0,
+     "intitule": "Cabler la porte phpmd — MAINTENANT, et pas plus tot",
+     "condition_d_entree": "REMPLIE. `composer phpmd` rend 0 violation et code 0 (MESURE par moi le 25/09/2026, sortie vide). La sequence prescrite configuration -> refactor -> porte est arrivee a son terme.",
+     "motif_de_cette_position": "C'est la seule porte dont la condition est deja remplie, et elle est en tete parce qu'elle est celle qui a failli etre perdue. J'avais ecrit que la cabler avant le refactor ferait perdre la porte dans la semaine : 24 violations l'auraient mise au rouge. Elle est verte maintenant, donc elle se cable maintenant — un jour de plus et quelqu'un ajoute une methode de 60 lignes.",
+     "actions": [
+      "Verifier que l'etape `Porte 2 — complexite (phpmd)` de .github/workflows/integration.yml appelle bien `composer phpmd` (VERIFIE : ligne 143, c'est le cas).",
+      "AJOUTER le drapeau `--strict` a la commande de porte. MESURE : avec --strict, 0 violation et code 0 aujourd'hui — l'ajout ne coute RIEN. Ce qu'il achete : --strict fait REMONTER les noeuds portant @SuppressWarnings au lieu de les taire. CTRL-L8-D passe ainsi de « une exemption est DETECTABLE » a « une exemption est INOPERANTE ». C'est strictement plus fort, et c'est gratuit aujourd'hui, jamais apres.",
+      "Traiter BUG-L8-02 DANS CE MEME GESTE : rendre la mesure de phpmd independante de tout etat exterieur au depot. MESURE : ~/.pdepend existe sur ce poste. L'exigence est « la mesure ne depend que de app/ et de phpmd.xml » ; le moyen revient a l'ingenieur-devops (fichier de configuration pdepend versionne pointant un cache INTERNE au depot et gitignore, ou purge deterministe en tete de porte). CONTROLE D'ACCEPTATION : deux executions consecutives apres modification de l'horodatage d'un fichier de app/ rendent le meme resultat, et une execution sur un cache absent le rend aussi."
+     ],
+     "interdit": "Ajouter un <exclude-pattern>, un <exclude name=> ou un @SuppressWarnings pour verdir quoi que ce soit. CTRL-L8-D vaut 0, sans amenagement (ARCHI-L8-ADDENDUM)."
+    },
+    {
+     "numero": 1,
+     "intitule": "FAIRE TOURNER LA CHAINE UNE PREMIERE FOIS — ce n'est pas une porte, c'est le prealable de toutes les autres",
+     "condition_d_entree": "Un moyen de declencher .github/workflows/integration.yml. MESURE : `git remote -v` ne rend RIEN ; le workflow ne se declenche que sur push main/develop et pull_request ; la branche courante est feat/L1-core-auth-perimetres avec 181 commits. LA CHAINE N'A JAMAIS ETE EXECUTEE. Cette condition n'est PAS remplie et elle ne depend pas de moi.",
+     "motif_de_cette_position": "Toute porte ajoutee avant cette execution s'empile sur du non-execute. Trois chemins de cette chaine n'ont JAMAIS tourne nulle part : (a) shivammathur/setup-php avec php-version 8.5 et coverage pcov ; (b) le telechargement de gitleaks 8.30.1 depuis GitHub Releases ; (c) `cp .env.example .env` puis `php artisan migrate --force` avec DB_PORT=5432 injecte au niveau du job. Si l'un des trois echoue en meme temps qu'une porte neuve, l'echec n'est plus attribuable — et BUG-L8-01 interdit explicitement de melanger les causes.",
+     "ce_que_cette_execution_doit_rapporter": "La sortie REELLE des huit etapes, et le nombre de tests execute. Pas « la chaine est verte » : le journal.",
+     "repli_si_la_publication_est_refusee": "Si l'utilisateur ne veut pas publier ce depot, cette etape est INFAISABLE en l'etat et l'ordre est bloque a son premier maillon. Le repli ACCEPTABLE est l'execution complete de la chaine a la main dans un conteneur Linux NEUF (les memes images que les services du job : postgres:16.6-alpine, redis:7.4-alpine, PHP 8.5 avec pcov), avec la sortie rapportee. Il couvre les trois chemins jamais executes sans exiger de remote. Le repli INACCEPTABLE est de declarer les portes vertes sur la foi d'executions locales sur un poste Windows : ce serait la quatrieme occurrence de la famille BUG-L6-05 (une porte declaree verte sans avoir ete relancee).",
+     "risque_connu_a_verifier_a_cette_etape": {
+      "intitule": "En integration, la suite ne tournera PAS avec les pilotes qu'elle a toujours eus",
+      "mesure": "LU PAR MOI DANS LA SOURCE : vendor/phpunit/phpunit/src/TextUI/Configuration/PhpHandler.php lignes 138-147 — `$force = $variable->force(); if ($force || getenv($name) === false) { putenv(...) }`. Sans attribut force=\"true\", une variable DEJA PRESENTE dans l'environnement du processus L'EMPORTE sur phpunit.xml. MESURE : `grep -c force phpunit.xml` rend 0 — aucun <env> n'est force.",
+      "consequence": "integration.yml pose au niveau du job QUEUE_CONNECTION=redis et CACHE_STORE=redis. phpunit.xml pose QUEUE_CONNECTION=sync et CACHE_STORE=array, sans force. En integration, REDIS GAGNE. Les 1177 tests n'ont donc jamais ete executes sous la configuration que la chaine leur imposera : sous pilote `redis`, un ecouteur ShouldQueue est mis en file au lieu de s'executer en ligne, et le cache de 5 minutes de Module::actif() persiste entre tests au lieu d'etre jete. DEDUIT DE LA SOURCE, NON EXECUTE — je n'ai pas lance la suite avec QUEUE_CONNECTION=redis. C'est precisement ce que l'etape 1 etablira.",
+      "que_faire_si_c_est_confirme": "NE PAS ajouter force=\"true\" par reflexe : cela ferait taire la question. Trancher explicitement lequel des deux environnements est celui de reference pour la suite, et l'ecrire. Ma recommandation, a confirmer par la mesure : la suite doit tourner avec les MEMES pilotes en local et en integration, et si ce sont les pilotes reels (redis) alors les tests qui dependaient de `sync` doivent etre rendus explicites (Queue::fake() ou Bus::fake()) plutot que de dependre d'une configuration."
+     }
+    },
+    {
+     "numero": 2,
+     "intitule": "Porte de couverture — au seuil que seuils_qualite fixe, et a ce seuil seulement",
+     "condition_d_entree": "L'etape 1 est passee (le driver pcov fonctionne sur le runner) ET la valeur mesuree est connue. Voir seuils_qualite.couverture pour les valeurs et la decision ADR-L8-03.",
+     "motif_de_cette_position": "Apres la chaine, parce que la couverture est la porte la plus lente et la plus fragile : elle depend d'une extension (pcov), d'un rapport, d'un seuil, et elle traverse toute la suite. La cabler avant que la suite elle-meme ne soit prouvee en integration ferait attribuer a la couverture des echecs qui ne sont pas les siens. Et parce que ADR-L8-08 (grief du code mort) doit avoir ete traite : un denominateur contenant du code mort fait mesurer autre chose que ce qu'on croit."
+    },
+    {
+     "numero": 3,
+     "intitule": "Porte de pre-vol de deploiement",
+     "condition_d_entree": "La commande `deploiement:pre-vol` existe, ses dix controles portent chacun un test d'INVERSION vert, et l'etape 1 est passee.",
+     "motif_de_cette_position": "Apres la couverture, parce que la pre-vol est du CODE NOUVEAU : elle doit elle-meme etre couverte avant d'etre erigee en porte. Une pre-vol non testee est un garde-fou incapable d'echouer — BUG-L1-15 a deja coute ce prix au projet. Et parce qu'elle a besoin d'un environnement NEUF pour prouver quoi que ce soit : le runner de la chaine en est un, ce poste n'en est pas un."
+    },
+    {
+     "numero": 4,
+     "intitule": "Porte d'execution du RecetteSeeder sur base vierge",
+     "condition_d_entree": "Le RecetteSeeder existe et le BootstrapSeeder aussi (ADR-L8-06).",
+     "motif_de_cette_position": "Apres la pre-vol, parce qu'elle en consomme le resultat : semer sur une base dont on n'a pas verifie l'etat, c'est semer a l'aveugle. Et c'est la seule porte dont l'echec est ATTENDU a terme — un seeder vieillit a chaque evolution de schema. C'est son interet : il transforme un vieillissement silencieux en echec de porte."
+    },
+    {
+     "numero": 5,
+     "intitule": "Porte ET-03 (linearite de l'export), EN DERNIER",
+     "condition_d_entree": "Le facteur k est MESURE sur au moins trois executions et inscrit en seuils_qualite avec ses trois mesures. Il ne l'est pas aujourd'hui.",
+     "motif_de_cette_position": "EN DERNIER parce que c'est la seule porte dont la mesure est INSTABLE : facteur 2,4 entre deux executions du meme poste (BUG-L7-07), et ma propre mesure du 25/09 donne 24 182 ms sous instrumentation PCOV. La cabler avant les autres introduirait un rouge intermittent qui discrediterait TOUTE la chaine, portes voisines comprises — et BUG-L4-04 a chiffre ce que coute un test intermittent sur ce projet. Elle vient donc quand tout le reste est stable et qu'un rouge sur elle ne peut etre attribue qu'a elle.",
+     "avertissement": "Cette porte a une probabilite ELEVEE de reveler un vrai defaut de performance, non une erreur de mesure. Quatre des cinq mesures connues depassent le plafond. Voir a_dire_avant_production."
+    },
+    {
+     "numero": 6,
+     "intitule": "Conditions de mise en production non techniques — HORS de la chaine",
+     "condition_d_entree": "Sans objet : ce ne sont pas des portes de CI.",
+     "motif_de_cette_position": "Elles ne se cablent pas dans un YAML (ADR-L8-09). Une porte CI ne peut pas verifier qu'un expert-comptable a valide une assiette de TVA ni qu'un juriste s'est prononce sur la loi n. 2013-450. Le seul cablage technique admis est que la pre-vol AFFICHE la liste des conditions non levees et exige une confirmation explicite en production : elle rend impossible de ne pas les voir, elle ne juge pas leur contenu."
+    }
+   ]
+  },
+  "pre_vol_de_deploiement": {
+   "_decision": "ADR-L8-05",
+   "nom_de_commande_impose": "php artisan deploiement:pre-vol",
+   "regles": [
+    "Code de sortie NON NUL des le premier ecart. Pas de cumul silencieux : elle rapporte TOUS les ecarts puis sort en erreur.",
+    "AUCUN drapeau --force, --skip, --only. Une pre-vol qu'on peut sauter est un runbook.",
+    "Elle NE MODIFIE RIEN : ni migration, ni seed, ni cache. Elle lit et elle juge.",
+    "Perimetre FERME : dix controles, ni plus ni moins. En ajouter un exige un addendum. Motif : une liste ouverte devient une liste qui s'allonge jusqu'a ce qu'on la desactive.",
+    "CHAQUE controle porte son test d'INVERSION : on casse la condition, la pre-vol doit echouer SUR CE CONTROLE-LA. Sans ce test, le controle ne compte pas — BUG-L1-15 a montre deux garde-fous incapables d'echouer sur le defaut qu'ils visaient."
+   ],
+   "controles": [
+    {
+     "n": 1,
+     "intitule": ".env present et APP_KEY non vide",
+     "ce_qu_il_empeche": "Un deploiement sans cle de chiffrement : les jetons Sanctum et les URL signees (ET-09) deviennent invalides ou previsibles.",
+     "forme_attendue": "Echec si le fichier d'environnement est absent ou si config('app.key') est vide."
+    },
+    {
+     "n": 2,
+     "intitule": "La connexion pgsql repond, ET la pre-vol RAPPORTE host:port:database REELLEMENT RESOLUS",
+     "ce_qu_il_empeche": "BUG-16, ouvert depuis le 14/09. MESURE : config/database.php:99 = env('DB_PORT', '5432') alors que .env.example pose 5433. Sans .env on migre dans le PostgreSQL NATIF du poste sans erreur visible.",
+     "forme_attendue": "Afficher les valeurs issues de config('database.connections.pgsql'), PAS celles lues dans un fichier. La difference est tout l'interet du controle : le .env peut dire une chose et la config resolue une autre."
+    },
+    {
+     "n": 3,
+     "intitule": "Le serveur joint est PostgreSQL >= 16",
+     "ce_qu_il_empeche": "Les schemas nommes, jsonb, les index partiels et SELECT … FOR UPDATE sont des prerequis actes depuis ADR-L0-02 ; DROP DATABASE … WITH (FORCE) exige PG >= 13.",
+     "forme_attendue": "SHOW server_version, comparaison de la version majeure."
+    },
+    {
+     "n": 4,
+     "intitule": "SHOW search_path rend EXACTEMENT 'core, suivi, pilotage, public'",
+     "ce_qu_il_empeche": "Tout le cloisonnement par schema en depend. Et c'est le seul controle qui ferme CA-02, NON COUVERT aujourd'hui. Egalite STRICTE, pas inclusion : un 'public' remis en tete change la resolution des tables non qualifiees."
+    },
+    {
+     "n": 5,
+     "intitule": "Les schemas des modules ACTIFS existent, et ceux des modules INACTIFS sont ABSENTS",
+     "ce_qu_il_empeche": "L'installation en clientele d'un module non achete. architecture.md § Modes de deploiement pose trois configurations vendables (CRM seul, Pilocom seul, les deux) et RIEN aujourd'hui ne verifie laquelle est en place. C'est le controle a plus forte valeur de securite de la liste, et le seul qui ferme la moitie « les schemas existent » de CA-01.",
+     "forme_attendue": "Lire les schemas presents dans information_schema.schemata et les confronter au mode de deploiement declare. Le mode declare doit etre une entree EXPLICITE (variable d'environnement ou argument), jamais deduit de ce qui est en base : deduire du constat, c'est valider n'importe quoi."
+    },
+    {
+     "n": 6,
+     "intitule": "Aucune migration en attente",
+     "ce_qu_il_empeche": "Une application qui tourne sur un schema plus vieux que son code — la panne la plus longue a diagnostiquer en exploitation.",
+     "forme_attendue": "migrate:status sans aucune ligne Pending. Lecture seule : la pre-vol ne migre JAMAIS."
+    },
+    {
+     "n": 7,
+     "intitule": "Les cinq roles spatie existent",
+     "ce_qu_il_empeche": "Une base migree mais non semee : toutes les Policies refusent, et le symptome (« tout est en 403 ») ne pointe pas vers sa cause. MESURE : c'est exactement l'etat d'un clone neuf, ou RolesSeeder est le SEUL seeder qui existe."
+    },
+    {
+     "n": 8,
+     "intitule": "Redis repond (file et cache)",
+     "ce_qu_il_empeche": "Sans file, un ecouteur en echec n'est JAMAIS rejoue (docs/architecture.md § Communication par evenements) : une consequence metier est perdue en silence. Sans cache, Module::actif() interroge la base a chaque requete. Aggravant : CA-38 seconde moitie n'est prouvee par aucun test (voir recette_CA), donc le rejeu n'a jamais ete verifie nulle part — la disponibilite de Redis est la seule chose qu'on puisse encore controler."
+    },
+    {
+     "n": 9,
+     "intitule": "Le memory_limit effectif du processus est >= 256M",
+     "ce_qu_il_empeche": "BUG-L7-05 et BUG-L4-06. MESURE le 25/09/2026 : le defaut de ce poste est TOUJOURS 128M — la valeur exacte qui a fait planter phpstan puis la suite. Les 256M ne sont obtenus que par deux points d'entree precis (le -d du script composer analyse, et PHP_INI_SCAN_DIR pose par tests/base-de-test-isolee.sh). Toute autre invocation repart a 128M. La generation de PDF (dompdf, gzcompress des polices) est le consommateur connu : en production, elle plantera."
+    },
+    {
+     "n": 10,
+     "intitule": "Au moins un groupe, une filiale et un utilisateur ACTIF existent",
+     "ce_qu_il_empeche": "Une application installee et inutilisable. MESURE : apres `php artisan migrate --seed` sur une base vierge, la base contient les cinq roles et RIEN D'AUTRE — aucun groupe, aucune filiale, aucun utilisateur. Personne ne peut se connecter, et rien ne le signale."
+    }
+   ],
+   "affichage_impose_en_production": "En environnement de production, la pre-vol affiche en plus la liste des conditions de mise en production NON LEVEES (a_dire_avant_production) et exige une confirmation explicite. Elle ne juge pas leur contenu ; elle rend impossible de ne pas les voir."
+  },
+  "reproductibilite_de_l_installation": {
+   "_regle": "Ce qui doit etre reproductible par quelqu'un qui n'a pas ce poste, et la commande qui le VERIFIE. Un element sans commande de verification est une intention et se marque comme telle.",
+   "elements": [
+    {
+     "element": "Les dependances PHP",
+     "reproductible": "OUI",
+     "verifie_par": "composer.lock est versionne (MESURE : present, 404 Ko) et `composer install` l'utilise. `composer audit` controle en plus l'absence d'avis de securite (MESURE le 25/09 : aucun avis).",
+     "reserve": "composer.json exige php ^8.3 : trois runtimes possibles (8.3, 8.4, 8.5) pour un depot teste sur un seul. Prescription : config.platform.php epingle."
+    },
+    {
+     "element": "L'infrastructure de donnees (PostgreSQL, Redis)",
+     "reproductible": "OUI",
+     "verifie_par": "docker-compose.yml epingle postgres:16.6-alpine et redis:7.4-alpine, jamais `latest` (regle projet explicite dans le fichier). Le healthcheck de chaque service est la commande qui verifie.",
+     "reserve": "docker-compose.yml exige DB_DATABASE, DB_USERNAME et DB_PASSWORD via la syntaxe `${VAR:?}` — donc `docker compose up` ECHOUE FRANCHEMENT sans .env, et c'est bien. Mais `php artisan migrate` ne fait pas de meme : c'est l'asymetrie exacte de BUG-16."
+    },
+    {
+     "element": "L'environnement applicatif (.env)",
+     "reproductible": "PARTIELLEMENT",
+     "verifie_par": "RIEN aujourd'hui. `.env.example` existe et est complet, mais aucune commande ne verifie que `.env` en derive ni que les valeurs resolues sont celles attendues.",
+     "prescription": "Controles 1, 2, 3, 4 et 9 de la pre-vol."
+    },
+    {
+     "element": "L'environnement de TEST (.env.testing)",
+     "reproductible": "NON — ET C'EST UN DEFAUT QUE PERSONNE N'AVAIT RELEVE",
+     "mesure_du_25_09_2026": "MESURE : `git ls-files .env.testing` ne rend RIEN — le fichier est gitignore (.gitignore ligne 6). ET il n'existe AUCUN `.env.testing.example`. Or `tests/base-de-test-isolee.sh` — declare « seul chemin autorise » pour executer la suite — lit ses parametres de connexion dans `.env.testing` (fonction lire_env_testing, lignes 75-90) et retombe a defaut sur DB_PASSWORD vide.",
+     "consequence": "SUR UN CLONE NEUF, LA SUITE DE TESTS N'EST PAS EXECUTABLE. Le nouvel arrivant n'a pas de .env.testing, n'a aucun modele pour l'ecrire, et obtient un echec de connexion PostgreSQL — ou pire, un repli silencieux. C'est exactement la famille de BUG-16, sur le chemin qui porte les 1177 tests. Non consigne dans docs/dette-bugs.md a ce jour : inscrit ici en DETTE-L8-02.",
+     "prescription": "Verser au depot un `.env.testing.example` complet et sans secret, et faire echouer `tests/base-de-test-isolee.sh` avec un message explicite quand `.env.testing` est absent, au lieu de retomber sur des defauts."
+    },
+    {
+     "element": "La limite memoire des outils qualite",
+     "reproductible": "OUI pour deux points d'entree, NON ailleurs",
+     "verifie_par": "`composer analyse` porte -d memory_limit=256M ; `tests/base-de-test-isolee.sh` pose PHP_INI_SCAN_DIR vers docker/php/memoire-tests.ini. MESURE : le defaut du poste reste 128M.",
+     "reserve": "Le script composer `test` de composer.json appelle `php artisan test` EN DIRECT : il contourne a la fois l'isolation de base (BUG-L3-01) et la limite memoire (BUG-L7-05). Voir contradictions_documentaires point 1."
+    },
+    {
+     "element": "L'amorcage fonctionnel (groupe, filiale, administrateur, referentiels, modules actifs)",
+     "reproductible": "NON",
+     "mesure_du_25_09_2026": "database/seeders/ contient DatabaseSeeder.php et RolesSeeder.php. RolesSeeder seme cinq roles spatie. Rien d'autre n'existe, et aucune commande d'amorcage n'existe.",
+     "prescription": "BootstrapSeeder (ADR-L8-06) + controle 10 de la pre-vol."
+    },
+    {
+     "element": "Le jeu de donnees de demonstration pour la recette MOA",
+     "reproductible": "NON — il n'existe pas",
+     "prescription": "RecetteSeeder (ADR-L8-06), execute par la porte 4 de l'ordre de cablage."
+    },
+    {
+     "element": "L'execution des taches planifiees",
+     "reproductible": "NON VERIFIE",
+     "mesure_du_25_09_2026": "bootstrap/app.php declare deux taches quotidiennes : pilotage:calculer-suivi-periode (avec withoutOverlapping) et core:purger-notifications (avec withoutOverlapping et onOneServer). Aucune documentation de deploiement ne dit comment le planificateur Laravel est lance en production, et rien ne le verifie.",
+     "prescription": "A DOCUMENTER en L8 (le lot porte « documentation »). Sans planificateur, EF-P7.7 (alerter AU PASSAGE en Vigilance) ne se declenche jamais et core.notification croit sans purge. Je ne l'ajoute PAS a la pre-vol : la presence d'un cron sur l'hote n'est pas observable depuis l'application, et un controle qui ne peut pas conclure est pire qu'aucun controle."
+    },
+    {
+     "element": "L'execution des travailleurs de file",
+     "reproductible": "NON VERIFIE",
+     "mesure": "QUEUE_CONNECTION=redis en .env.example. Aucun travailleur n'est decrit nulle part. Sans travailleur, les ecouteurs ShouldQueue ne s'executent JAMAIS : la valeur de piste, le CA signe, la sortie du pipeline ne sont jamais mis a jour, et RIEN ne le signale.",
+     "prescription": "A DOCUMENTER en L8, et c'est la plus critique des documentations manquantes : c'est un mode de panne SILENCIEUX sur le coeur metier des deux produits. Controle 8 de la pre-vol verifie que Redis repond, ce qui est necessaire et tres insuffisant — un Redis disponible sans travailleur accumule des jobs sans jamais les traiter."
+    }
+   ]
+  },
+  "jeux_de_donnees": {
+   "_decision": "ADR-L8-06",
+   "bootstrap_seeder": {
+    "nom": "Database\\Seeders\\BootstrapSeeder",
+    "appele_par": "DatabaseSeeder, apres RolesSeeder",
+    "contenu_autorise": "un groupe, une filiale, un utilisateur admin_groupe actif, les cinq referentiels de la filiale, les lignes core.module_filiale correspondant aux modules ACHETES.",
+    "contenu_interdit": "tout tiers, contact, piste, activite, devis, evaluation, jeu d'hypotheses. Aucune donnee commerciale.",
+    "idempotent": "OUI, obligatoire : firstOrCreate, jamais create. Un seed rejoue ne doit ni dupliquer ni echouer.",
+    "mot_de_passe_initial": "lu dans une variable d'environnement, JAMAIS en dur. Un mot de passe en constante ferait crier gitleaks a juste titre. Si la variable est absente : ECHEC EXPLICITE, jamais un defaut devinable.",
+    "modules_actives": "l'activation vient d'une entree EXPLICITE (variable d'environnement ou argument), jamais d'un defaut. Activer par defaut les deux modules livrerait Pilocom a un client qui n'a achete que le CRM."
+   },
+   "recette_seeder": {
+    "nom": "Database\\Seeders\\RecetteSeeder",
+    "appele_par": "personne automatiquement. `php artisan db:seed --class=RecetteSeeder`, explicitement.",
+    "refus": "REFUSE de s'executer si app()->environment('production'). Le refus porte son propre test.",
+    "contenu_attendu": "de quoi derouler A LA MAIN SC-01, SC-04, SC-09 et le parcours P2->P3 : deux filiales (pour exercer le cloisonnement), des utilisateurs de chaque role dont un compte CUMULANT deux roles (c'est la configuration qui a produit la fuite mesuree de CA-19bis), des tiers prospects et clients, des pistes a chaque statut, des activites, des devis a chaque statut, une entree au pipeline avec son evaluation, un jeu d'hypotheses avec sa cascade.",
+    "contraintes_imposees": [
+     "AUCUNE table, AUCUNE colonne creee. Le seeder se limite aux entites de docs/schema-donnees.md.",
+     "Les devis passent par Core\\Services\\ServiceDevis, JAMAIS par un insert : c'est l'unique point d'insertion de core.devis depuis ADR-L4-09 et CTRL-L4-A l'exige a exactement une occurrence. Un insert direct dans un seeder casserait un invariant que trois lots ont tenu.",
+     "Aucune valeur de reference du corpus n'est reinventee : si le seeder pose un jeu de cascade, ce sont les valeurs de docs/tests.md § 1 (objectif 400 000 000, closing 0,25, rdv 3, piste->offre 0,50), pour que la MOA compare a la table qu'elle connait.",
+     "Execute par la porte 4 de l'ordre de cablage, sur base vierge. Motif : un seeder jamais execute est du code mort qui casse le jour de la demonstration."
+    ]
+   }
+  },
+  "documentation_exigee_par_L8": {
+   "_motif": "docs/lots.md met « documentation » au perimetre de L8. Je fixe CE QUI MANQUE et qui a une consequence d'exploitation, pas une liste de confort.",
+   "par_ordre_de_gravite": [
+    "1. COMMENT LES TRAVAILLEURS DE FILE SONT LANCES EN PRODUCTION. Mode de panne silencieux sur le coeur metier : sans travailleur, aucun ecouteur ShouldQueue ne s'execute et rien ne le signale. Rien n'en parle aujourd'hui.",
+    "2. COMMENT LE PLANIFICATEUR EST LANCE EN PRODUCTION. Sans lui, EF-P7.7 (alerte au passage en Vigilance) ne se declenche jamais et core.notification croit sans purge.",
+    "3. LA PROCEDURE D'INSTALLATION COMPLETE, de zero a une premiere connexion reussie, avec la pre-vol comme premiere et derniere etape. Aujourd'hui les commandes de CLAUDE.md s'arretent avant d'avoir un utilisateur.",
+    "4. LE MODE DE DEPLOIEMENT et comment on le declare (CRM seul / Pilocom seul / les deux). C'est une decision de licence, elle doit etre explicite et verifiee (controle 5 de la pre-vol).",
+    "5. LE RETOUR ARRIERE. Aucune procedure n'existe. Contrainte structurante a ecrire : CLAUDE.md article 5 interdit de modifier une migration appliquee, et l'article 4 interdit la suppression physique — donc le retour arriere d'une version ne peut PAS etre un `migrate:rollback` en general. C'est une contrainte forte et elle n'est ecrite nulle part.",
+    "6. LA CONDUITE A TENIR SUR LES DEUX RESERVES MOA non levees (TVA, purge nominative) : qui decide, sur quoi, et quel est le cout d'une reponse tardive."
+   ],
+   "ce_que_je_ne_demande_pas": "Aucune documentation d'API a rediger en L8 : les contrats API-L1 a API-L7 existent et font foi. Aucune reecriture de docs/architecture.md hors les corrections de contradictions_documentaires."
+  },
+  "interdits_de_L8": [
+   "Creer une table ou une colonne. L8 ne livre aucun module.",
+   "Ajouter une dependance. Voir stack._refus_explicites_de_ce_lot.",
+   "Modifier un test existant pour verdir une porte. Un test qui tombe signale une cause, il n'est pas la cause.",
+   "Ajouter un <exclude>, un @SuppressWarnings, une baseline phpstan ou un @phpstan-ignore. CTRL-L8-D vaut 0 sans amenagement.",
+   "Baisser un seuil pour le faire passer. En particulier : le plafond ET-03 de 5 000 ms ne bouge ni a la hausse ni a la baisse (ADR-L8-07).",
+   "Declarer une porte verte sans avoir relance sa commande. Quatrieme rappel apres BUG-L6-05, BUG-L6-03, BUG-L7-02 et BUG-L7-07.",
+   "Ecrire un critere d'acceptation retroactif pour L3 a L7 (ADR-L8-02).",
+   "Modifier CLAUDE.md. Les prescriptions le concernant sont dans prescriptions_hors_de_mon_perimetre_d_ecriture et attendent une confirmation utilisateur directe."
+  ]
+ }
+}

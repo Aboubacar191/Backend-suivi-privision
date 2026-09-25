@@ -1,0 +1,53 @@
+<?xml version="1.0"?>
+<!--
+    BUG-L8-02 : PDepend (moteur de mesure sous-jacent a phpmd) maintient par
+    defaut un cache FICHIER hors du depot (~/.pdepend, TTL 30 jours) qui ne
+    s'invalide pas correctement selon la combinaison de repertoires scannes
+    (observe : un faux positif a persiste sur une methode deja corrigee,
+    disparu seulement apres purge manuelle). Intermittent, donc pire qu'un
+    defaut franc : en local, c'est le developpeur qui decide sur ce verdict
+    s'il a casse quelque chose.
+
+    PHPMD\ParserFactory::createInstance() cherche "pdepend.xml" (puis
+    "pdepend.xml.dist") dans le repertoire courant AVANT de construire son
+    moteur PDepend, via getcwd() au moment ou "composer phpmd" s'execute,
+    donc la racine du depot. Ce fichier est donc lu par CHAQUE invocation,
+    locale ou CI, sans configuration supplementaire.
+
+    DECISION : driver=memory plutot que purge (script) ou file+TTL raccourci.
+    Le cache devient interne au processus phpmd, jamais ecrit sur disque :
+    aucun etat ne survit d'une invocation a l'autre, donc aucun verdict ne
+    peut plus etre perime. Motif du choix plutot que les deux autres pistes :
+      * purger ~/.pdepend avant chaque mesure : perd le benefice d'un cache
+        de 30 jours SANS retirer la cause, le prochain oubli de purge
+        reproduit le bug ;
+      * deplacer le cache dans un repertoire du depot ignore par git :
+        determinise le CONTENU du cache mais pas son AGE, un cache encore
+        chaud d'une execution precedente pourrait toujours rendre un verdict
+        perime sur un fichier modifie entre-temps ;
+      * driver=memory supprime la persistance elle-meme : il n'y a plus de
+        fichier a invalider.
+    Cout assume : chaque "composer phpmd" retraite tout app/ (environ 2 min
+    mesure sur ce poste, cache disque vide) au lieu de beneficier d'un cache
+    chaud. C'est le prix, connu et accepte, d'un verdict qui ne peut plus
+    mentir.
+
+    VERIFIE PAR EXECUTION, PAS PAR LA DOCUMENTATION (25/09/2026) : avec ce
+    fichier absent, "composer phpmd" recree ~/.pdepend (318 entrees) a chaque
+    execution. Ce fichier en place, ~/.pdepend n'est JAMAIS cree, confirme
+    par sa suppression prealable puis deux executions consecutives sans qu'il
+    ne reapparaisse. driver=memory est le REGLAGE DE TEST DE PDEPEND LUI-MEME
+    (pdepend/pdepend et phpmd/phpmd le portent dans leur propre suite, pour
+    la meme raison : un cache disque entre deux executions d'un runner fausse
+    la mesure).
+-->
+<symfony:container xmlns:symfony="http://symfony.com/schema/dic/services"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xmlns="http://pdepend.org/schema/dic/pdepend"
+    xsi:schemaLocation="http://symfony.com/schema/dic/services http://symfony.com/schema/dic/services/services-1.0.xsd">
+    <config>
+        <cache>
+            <driver>memory</driver>
+        </cache>
+    </config>
+</symfony:container>
