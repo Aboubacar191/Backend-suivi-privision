@@ -2,6 +2,8 @@
 
 namespace Modules\Pilotage\Services;
 
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Piste;
@@ -53,7 +55,33 @@ final class ExportPilotage
      */
     public function pipeline(Utilisateur $utilisateur, Filiale $filiale, array $filtres, ?string $ip): StreamedResponse
     {
-        $requete = Piste::visiblesPar($utilisateur)
+        $requete = $this->requetePipelineExport($utilisateur, $filiale, $filtres);
+
+        $total = (clone $requete)->count();
+
+        $this->export->verifierPlafond('pipeline', $total);
+        $this->export->journaliser($utilisateur->getKey(), 'pipeline', $filiale->getKey(), $filtres, $total, $ip);
+
+        $lignes = $this->lignesExportPipeline($requete->get(), $filiale);
+
+        return $this->ecriture->flux(
+            $this->export->nomFichier('pipeline', $filiale->code, Carbon::now()),
+            ['piste', 'ligne_offre', 'commercial', 'date_entree', 'etape', 'concurrence_a_entree', 'probabilite_base', 'probabilite', 'score', 'score_perime', 'valeur_piste', 'ca_pondere'],
+            $lignes,
+        );
+    }
+
+    /**
+     * MEME REQUETE, MEMES FILTRES que GET /pilotage/pipeline (docblock de
+     * pipeline() ci-dessus) — isolee pour que pipeline() compte le total
+     * (clone) puis recupere les lignes SANS reconstruire les filtres.
+     *
+     * @param  array{statut: string|null, commercial_id: int|null, ligne_offre_id: int|null}  $filtres
+     * @return Builder<Piste>
+     */
+    private function requetePipelineExport(Utilisateur $utilisateur, Filiale $filiale, array $filtres): Builder
+    {
+        return Piste::visiblesPar($utilisateur)
             ->where('core.piste.filiale_id', $filiale->getKey())
             ->whereExists(function ($sous): void {
                 $sous->selectRaw('1')
@@ -69,13 +97,20 @@ final class ExportPilotage
                     ->where('pilotage.entree_pipeline.ligne_offre_id', $filtres['ligne_offre_id']);
             }))
             ->with(['tiers', 'porteur']);
+    }
 
-        $total = (clone $requete)->count();
-
-        $this->export->verifierPlafond('pipeline', $total);
-        $this->export->journaliser($utilisateur->getKey(), 'pipeline', $filiale->getKey(), $filtres, $total, $ip);
-
-        $pistes = $requete->get();
+    /**
+     * Chargement par LOT (entrees, dernieres evaluations, VuePipeline::
+     * composer() deja livre EN FORME GROUPEE) PUIS assemblage ligne par
+     * ligne — aucune boucle n'appelle CalculProbabilite ou ValeurPiste piste
+     * par piste (docblock de pipeline() ci-dessus). Une piste SANS entree
+     * (jointure rompue entre-temps) est simplement omise de l'export.
+     *
+     * @param  Collection<int, Piste>  $pistes
+     * @return list<list<mixed>>
+     */
+    private function lignesExportPipeline(Collection $pistes, Filiale $filiale): array
+    {
         $pisteIds = $pistes->pluck('id')->all();
 
         $entrees = EntreePipeline::query()->whereIn('piste_id', $pisteIds)->with(['ligneOffre', 'etapeBareme'])->get()->keyBy('piste_id');
@@ -97,30 +132,42 @@ final class ExportPilotage
                 continue;
             }
 
-            $evaluation = $dernieresEvaluations->get($piste->getKey());
-            $vue = $vueParPiste->get($piste->getKey());
-
-            $lignes[] = [
-                EcritureExportXlsx::texte($piste->intitule),
-                EcritureExportXlsx::texte($entree->ligneOffre?->libelle),
-                EcritureExportXlsx::texte($piste->porteur === null ? null : trim($piste->porteur->prenom.' '.$piste->porteur->nom)),
-                EcritureExportXlsx::date($entree->date_entree),
-                EcritureExportXlsx::texte($entree->etapeBareme?->libelle),
-                EcritureExportXlsx::texte($entree->concurrence_a_entree),
-                EcritureExportXlsx::texte($entree->probabilite_base),
-                EcritureExportXlsx::texte($vue['probabilite'] ?? null),
-                EcritureExportXlsx::entier($evaluation?->score),
-                EcritureExportXlsx::booleen($this->scorePerime->estPerime($filiale->getKey(), $evaluation?->date)),
-                EcritureExportXlsx::entier($vue['valeur_piste'] ?? 0),
-                EcritureExportXlsx::entier($vue['ca_pondere'] ?? 0),
-            ];
+            $lignes[] = $this->ligneExportPipeline(
+                $piste,
+                $entree,
+                $dernieresEvaluations->get($piste->getKey()),
+                $vueParPiste->get($piste->getKey()),
+                $filiale,
+            );
         }
 
-        return $this->ecriture->flux(
-            $this->export->nomFichier('pipeline', $filiale->code, Carbon::now()),
-            ['piste', 'ligne_offre', 'commercial', 'date_entree', 'etape', 'concurrence_a_entree', 'probabilite_base', 'probabilite', 'score', 'score_perime', 'valeur_piste', 'ca_pondere'],
-            $lignes,
-        );
+        return $lignes;
+    }
+
+    /**
+     * Projection d'UNE piste vers sa ligne d'export (EF-P8.6, meme ordre de
+     * colonnes que l'en-tete de pipeline()) — PURE ASSEMBLAGE de valeurs
+     * DEJA CHARGEES par lignesExportPipeline(), aucune requete ici.
+     *
+     * @param  array<string, mixed>|null  $vue
+     * @return list<mixed>
+     */
+    private function ligneExportPipeline(Piste $piste, EntreePipeline $entree, ?Evaluation $evaluation, ?array $vue, Filiale $filiale): array
+    {
+        return [
+            EcritureExportXlsx::texte($piste->intitule),
+            EcritureExportXlsx::texte($entree->ligneOffre?->libelle),
+            EcritureExportXlsx::texte($piste->porteur === null ? null : trim($piste->porteur->prenom.' '.$piste->porteur->nom)),
+            EcritureExportXlsx::date($entree->date_entree),
+            EcritureExportXlsx::texte($entree->etapeBareme?->libelle),
+            EcritureExportXlsx::texte($entree->concurrence_a_entree),
+            EcritureExportXlsx::texte($entree->probabilite_base),
+            EcritureExportXlsx::texte($vue['probabilite'] ?? null),
+            EcritureExportXlsx::entier($evaluation?->score),
+            EcritureExportXlsx::booleen($this->scorePerime->estPerime($filiale->getKey(), $evaluation?->date)),
+            EcritureExportXlsx::entier($vue['valeur_piste'] ?? 0),
+            EcritureExportXlsx::entier($vue['ca_pondere'] ?? 0),
+        ];
     }
 
     /**

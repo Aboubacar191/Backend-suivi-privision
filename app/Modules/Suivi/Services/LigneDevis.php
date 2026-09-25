@@ -73,53 +73,96 @@ class LigneDevis
         }
 
         try {
-            return DB::transaction(function () use ($devis, $resolues, $remiseGlobale, $auteur): Collection {
-                LigneDevisModele::query()->where('devis_id', $devis->getKey())->delete();
-
-                $lignesCreees = collect();
-
-                foreach ($resolues as $donnee) {
-                    $lignesCreees->push(LigneDevisModele::query()->create([
-                        'filiale_id' => $devis->filiale_id,
-                        'devis_id' => $devis->getKey(),
-                        'article_id' => $donnee['article_id'],
-                        'section' => $donnee['section'],
-                        'designation' => $donnee['designation'],
-                        'quantite' => $donnee['quantite'],
-                        'prix_unitaire_ht' => $donnee['prix_unitaire_ht'],
-                        'remise_pct' => $donnee['remise_pct'],
-                        'taux_tva' => $donnee['taux_tva'],
-                        'total_ht' => $donnee['total_ht'],
-                        'ordre' => $donnee['ordre'],
-                        'created_by' => $auteur->getKey(),
-                        'updated_by' => $auteur->getKey(),
-                    ]));
-                }
-
-                $remiseGlobaleEffective = $remiseGlobale ?? (string) $devis->remise_globale;
-
-                $pourCalcul = array_map(static fn (array $donnee): array => [
-                    'total_ht' => $donnee['total_ht'],
-                    'taux_tva' => $donnee['taux_tva'],
-                    'recurrent' => $donnee['recurrent'],
-                    'periodicite' => $donnee['periodicite'],
-                ], $resolues);
-
-                $totaux = $this->calculDevis->calculerTotaux($pourCalcul, $remiseGlobaleEffective);
-
-                $devis->total_ht = $totaux['total_ht'];
-                $devis->total_tva = $totaux['total_tva'];
-                $devis->total_ttc = $totaux['total_ttc'];
-                $devis->total_recurrent_mensuel_ht = $totaux['total_recurrent_mensuel_ht'];
-                $devis->remise_globale = $remiseGlobaleEffective;
-                $devis->updated_by = $auteur->getKey();
-                $devis->save();
-
-                return $lignesCreees->sortBy([['ordre', 'asc'], ['id', 'asc']])->values();
-            });
+            return DB::transaction(fn (): Collection => $this->executerRemplacement($devis, $resolues, $remiseGlobale, $auteur));
         } catch (QueryException $exception) {
             throw $this->traduireOuRelancer($exception, $devis);
         }
+    }
+
+    /**
+     * CORPS de la fermeture DB::transaction() de remplacer() — EXTRAIT SANS
+     * EN SORTIR : appelee DEPUIS l'intérieur de la fermeture (au-dessus),
+     * ses trois ecritures (delete, creerLignes(), sauvegarderTotaux())
+     * s'executent donc TOUJOURS dans la MEME transaction, jamais en dehors
+     * (ADR-L4-03, RG-30 — UNE SEULE TRANSACTION pour le remplacement
+     * d'ensemble ET le recalcul des totaux de l'en-tete).
+     *
+     * @param  list<array{article_id: ?int, section: ?string, designation: string, quantite: string, prix_unitaire_ht: int, remise_pct: string, taux_tva: string, total_ht: int, ordre: int, recurrent: bool, periodicite: ?string}>  $resolues
+     * @return Collection<int, LigneDevisModele>
+     */
+    private function executerRemplacement(Devis $devis, array $resolues, ?string $remiseGlobale, Utilisateur $auteur): Collection
+    {
+        LigneDevisModele::query()->where('devis_id', $devis->getKey())->delete();
+
+        $lignesCreees = $this->creerLignes($devis, $resolues, $auteur);
+
+        $this->sauvegarderTotaux($devis, $resolues, $remiseGlobale, $auteur);
+
+        return $lignesCreees->sortBy([['ordre', 'asc'], ['id', 'asc']])->values();
+    }
+
+    /**
+     * ECRITURE (create par lot) — appelee UNIQUEMENT depuis
+     * executerRemplacement(), donc TOUJOURS a l'interieur de la transaction
+     * de remplacer().
+     *
+     * @param  list<array{article_id: ?int, section: ?string, designation: string, quantite: string, prix_unitaire_ht: int, remise_pct: string, taux_tva: string, total_ht: int, ordre: int, recurrent: bool, periodicite: ?string}>  $resolues
+     * @return Collection<int, LigneDevisModele>
+     */
+    private function creerLignes(Devis $devis, array $resolues, Utilisateur $auteur): Collection
+    {
+        $lignesCreees = collect();
+
+        foreach ($resolues as $donnee) {
+            $lignesCreees->push(LigneDevisModele::query()->create([
+                'filiale_id' => $devis->filiale_id,
+                'devis_id' => $devis->getKey(),
+                'article_id' => $donnee['article_id'],
+                'section' => $donnee['section'],
+                'designation' => $donnee['designation'],
+                'quantite' => $donnee['quantite'],
+                'prix_unitaire_ht' => $donnee['prix_unitaire_ht'],
+                'remise_pct' => $donnee['remise_pct'],
+                'taux_tva' => $donnee['taux_tva'],
+                'total_ht' => $donnee['total_ht'],
+                'ordre' => $donnee['ordre'],
+                'created_by' => $auteur->getKey(),
+                'updated_by' => $auteur->getKey(),
+            ]));
+        }
+
+        return $lignesCreees;
+    }
+
+    /**
+     * RG-34 — recalcule les cinq totaux de l'en-tete (Modules\Suivi\
+     * Services\CalculDevis) et les ECRIT (save()) — appelee UNIQUEMENT
+     * depuis executerRemplacement(), donc TOUJOURS a l'interieur de la
+     * transaction de remplacer() : le devis ne peut jamais rester avec des
+     * lignes remplacees et des totaux perimes (ni l'inverse).
+     *
+     * @param  list<array{article_id: ?int, section: ?string, designation: string, quantite: string, prix_unitaire_ht: int, remise_pct: string, taux_tva: string, total_ht: int, ordre: int, recurrent: bool, periodicite: ?string}>  $resolues
+     */
+    private function sauvegarderTotaux(Devis $devis, array $resolues, ?string $remiseGlobale, Utilisateur $auteur): void
+    {
+        $remiseGlobaleEffective = $remiseGlobale ?? (string) $devis->remise_globale;
+
+        $pourCalcul = array_map(static fn (array $donnee): array => [
+            'total_ht' => $donnee['total_ht'],
+            'taux_tva' => $donnee['taux_tva'],
+            'recurrent' => $donnee['recurrent'],
+            'periodicite' => $donnee['periodicite'],
+        ], $resolues);
+
+        $totaux = $this->calculDevis->calculerTotaux($pourCalcul, $remiseGlobaleEffective);
+
+        $devis->total_ht = $totaux['total_ht'];
+        $devis->total_tva = $totaux['total_tva'];
+        $devis->total_ttc = $totaux['total_ttc'];
+        $devis->total_recurrent_mensuel_ht = $totaux['total_recurrent_mensuel_ht'];
+        $devis->remise_globale = $remiseGlobaleEffective;
+        $devis->updated_by = $auteur->getKey();
+        $devis->save();
     }
 
     /**

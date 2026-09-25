@@ -2,6 +2,7 @@
 
 namespace Modules\Pilotage\Services;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Modules\Core\Contracts\ResolveurParametreFiliale;
@@ -110,36 +111,91 @@ final class TableauDeBord
     public function responsable(Utilisateur $utilisateur, Filiale $filiale, JeuHypotheses $jeu, array $filtres): array
     {
         $equipe = $this->resoudreEquipeCible($utilisateur, $filiale, $filtres['equipe_id']);
+        $membres = $this->membresCibles($filiale, $equipe, $filtres);
+        $membreIds = $membres->pluck('id')->all();
 
-        $membres = Utilisateur::query()
+        $pistesAuPipeline = $this->pistesActivesAuPipeline($filiale, $membreIds, $filtres['categorie_solution_id']);
+        $vue = $this->vuePipeline->composer($pistesAuPipeline);
+
+        $pipelineParPorteur = $this->pipelineParPorteur($vue['lignes'], $pistesAuPipeline->pluck('porteur_id', 'id'));
+
+        $caSigneParPorteur = $this->caSigneParPorteur($filiale, $membreIds);
+        $scores = $this->scorePerime->compterParPorteur($filiale->getKey(), $pistesAuPipeline->pluck('id')->all());
+        $repartition = RepartitionCommercial::query()->where('jeu_id', $jeu->getKey())->get()->keyBy('utilisateur_id');
+
+        $parCommercial = $membres->map(fn (Utilisateur $membre): array => $this->ligneParCommercial(
+            $membre,
+            $pipelineParPorteur,
+            $caSigneParPorteur,
+            $scores,
+            $repartition,
+            $jeu,
+        ))->values()->all();
+
+        return [
+            'equipe' => $equipe === null ? null : ['id' => $equipe->getKey(), 'libelle' => $equipe->libelle],
+            'filiale' => $this->filialeResume($filiale),
+            'jeu' => $this->jeuResume($jeu),
+            'jour_de_reference' => Carbon::now()->toDateString(),
+            'totaux' => $this->totauxPipelineParCommercial($parCommercial),
+            'par_commercial' => $parCommercial,
+        ];
+    }
+
+    /**
+     * Membres cibles de responsable() — filtre d'equipe (RESOLUE par
+     * resoudreEquipeCible(), jamais recalculee ici) PUIS de commercial
+     * explicite (EF-P8.2).
+     *
+     * @param  array{equipe_id: int|null, commercial_id: int|null}  $filtres
+     * @return Collection<int, Utilisateur>
+     */
+    private function membresCibles(Filiale $filiale, ?Equipe $equipe, array $filtres): Collection
+    {
+        return Utilisateur::query()
             ->where('core.utilisateur.filiale_id', $filiale->getKey())
             ->when($equipe !== null, fn ($requete) => $requete->where('equipe_id', $equipe->getKey()))
             ->when($equipe === null && $filtres['equipe_id'] !== null, fn ($requete) => $requete->whereRaw('1 = 0'))
             ->when($filtres['commercial_id'] !== null, fn ($requete) => $requete->where('id', $filtres['commercial_id']))
             ->orderBy('id')
             ->get(['id', 'nom', 'prenom', 'equipe_id']);
+    }
 
-        $membreIds = $membres->pluck('id')->all();
-
-        $pistesAuPipeline = Piste::query()
+    /**
+     * Pistes AU PIPELINE (meme definition que pistesAuPipelineIds ci-dessus)
+     * restreintes aux $membreIds de responsable() — aucun membre -> aucune
+     * piste (whereRaw('1 = 0'), jamais un IN() vide qui retournerait tout).
+     *
+     * @param  list<int>  $membreIds
+     * @return Collection<int, Piste>
+     */
+    private function pistesActivesAuPipeline(Filiale $filiale, array $membreIds, ?int $categorieSolutionId): Collection
+    {
+        return Piste::query()
             ->where('core.piste.filiale_id', $filiale->getKey())
             ->whereNotIn('statut', ['gagnee', 'perdue', 'abandonnee', 'veille'])
             ->when($membreIds !== [], fn ($requete) => $requete->whereIn('porteur_id', $membreIds), fn ($requete) => $requete->whereRaw('1 = 0'))
-            ->when($filtres['categorie_solution_id'] !== null, fn ($requete) => $requete->whereHas(
+            ->when($categorieSolutionId !== null, fn ($requete) => $requete->whereHas(
                 'categoriesSolution',
-                fn ($sous) => $sous->where('categorie_solution_id', $filtres['categorie_solution_id'])
+                fn ($sous) => $sous->where('categorie_solution_id', $categorieSolutionId)
             ))
             ->whereExists(static function ($sous): void {
                 $sous->selectRaw('1')->from('pilotage.entree_pipeline')->whereColumn('pilotage.entree_pipeline.piste_id', 'core.piste.id');
             })
             ->get(['id', 'porteur_id']);
+    }
 
-        $pisteIds = $pistesAuPipeline->pluck('id')->all();
-        $vue = $this->vuePipeline->composer($pistesAuPipeline);
-
-        $ligneParPiste = $vue['lignes'];
-        $porteurParPiste = $pistesAuPipeline->pluck('porteur_id', 'id');
-
+    /**
+     * Regroupement EN MEMOIRE du pipeline (VuePipeline::composer(), deja
+     * livre) par porteur — jamais une requete par membre (docblock de
+     * responsable()).
+     *
+     * @param  list<array<string, mixed>>  $ligneParPiste
+     * @param  Collection<int, int>  $porteurParPiste
+     * @return array<int, array{pistes: int, brut: int, pondere: int}>
+     */
+    private function pipelineParPorteur(array $ligneParPiste, Collection $porteurParPiste): array
+    {
         $pipelineParPorteur = [];
 
         foreach ($ligneParPiste as $ligne) {
@@ -149,45 +205,53 @@ final class TableauDeBord
             $pipelineParPorteur[$porteurId]['pondere'] = ($pipelineParPorteur[$porteurId]['pondere'] ?? 0) + $ligne['ca_pondere'];
         }
 
-        $caSigneParPorteur = $this->caSigneParPorteur($filiale, $membreIds);
-        $scores = $this->scorePerime->compterParPorteur($filiale->getKey(), $pisteIds);
-        $repartition = RepartitionCommercial::query()->where('jeu_id', $jeu->getKey())->get()->keyBy('utilisateur_id');
+        return $pipelineParPorteur;
+    }
 
-        $parCommercial = $membres->map(function (Utilisateur $membre) use ($pipelineParPorteur, $caSigneParPorteur, $scores, $repartition, $jeu): array {
-            $pipeline = $pipelineParPorteur[$membre->getKey()] ?? ['pistes' => 0, 'brut' => 0, 'pondere' => 0];
-            $ligneRepartition = $repartition->get($membre->getKey());
-            $partObjectif = $ligneRepartition?->part;
-            $objectifCa = $partObjectif === null ? null : CalculCascade::demiSup($jeu->objectif_ca * CalculCascade::enDixMilliemes($partObjectif), 10000);
-            $caSigne = $caSigneParPorteur[$membre->getKey()] ?? 0;
+    /**
+     * Projection d'UN commercial dans responsable() — PURE ASSEMBLAGE des
+     * agregats DEJA CALCULES (pipeline, ca_signe, scores, repartition),
+     * aucune requete ici.
+     *
+     * @param  array<int, array{pistes: int, brut: int, pondere: int}>  $pipelineParPorteur
+     * @param  array<int, int>  $caSigneParPorteur
+     * @param  array{par_porteur: array<int, int>, seuil_jours: int}  $scores
+     * @param  Collection<int, RepartitionCommercial>  $repartition
+     * @return array<string, mixed>
+     */
+    private function ligneParCommercial(Utilisateur $membre, array $pipelineParPorteur, array $caSigneParPorteur, array $scores, Collection $repartition, JeuHypotheses $jeu): array
+    {
+        $pipeline = $pipelineParPorteur[$membre->getKey()] ?? ['pistes' => 0, 'brut' => 0, 'pondere' => 0];
+        $ligneRepartition = $repartition->get($membre->getKey());
+        $partObjectif = $ligneRepartition?->part;
+        $objectifCa = $partObjectif === null ? null : CalculCascade::demiSup($jeu->objectif_ca * CalculCascade::enDixMilliemes($partObjectif), 10000);
+        $caSigne = $caSigneParPorteur[$membre->getKey()] ?? 0;
 
-            return [
-                'commercial' => ['id' => $membre->getKey(), 'nom' => $membre->nom, 'prenom' => $membre->prenom],
-                'part_objectif' => $partObjectif,
-                'objectif_ca' => $objectifCa,
-                'ca_signe' => $caSigne,
-                'ecart_absolu' => $objectifCa === null ? null : $caSigne - $objectifCa,
-                'pipeline' => [
-                    'pistes' => $pipeline['pistes'],
-                    'brut' => $pipeline['brut'],
-                    'pondere' => $pipeline['pondere'],
-                ],
-                'scores_perimes' => ['nombre' => $scores['par_porteur'][$membre->getKey()] ?? 0, 'seuil_jours' => $scores['seuil_jours']],
-            ];
-        })->values()->all();
+        return [
+            'commercial' => ['id' => $membre->getKey(), 'nom' => $membre->nom, 'prenom' => $membre->prenom],
+            'part_objectif' => $partObjectif,
+            'objectif_ca' => $objectifCa,
+            'ca_signe' => $caSigne,
+            'ecart_absolu' => $objectifCa === null ? null : $caSigne - $objectifCa,
+            'pipeline' => [
+                'pistes' => $pipeline['pistes'],
+                'brut' => $pipeline['brut'],
+                'pondere' => $pipeline['pondere'],
+            ],
+            'scores_perimes' => ['nombre' => $scores['par_porteur'][$membre->getKey()] ?? 0, 'seuil_jours' => $scores['seuil_jours']],
+        ];
+    }
 
-        $totaux = [
+    /**
+     * @param  list<array<string, mixed>>  $parCommercial
+     * @return array{pistes: int, brut: int, pondere: int}
+     */
+    private function totauxPipelineParCommercial(array $parCommercial): array
+    {
+        return [
             'pistes' => array_sum(array_map(fn (array $l): int => $l['pipeline']['pistes'], $parCommercial)),
             'brut' => array_sum(array_map(fn (array $l): int => $l['pipeline']['brut'], $parCommercial)),
             'pondere' => array_sum(array_map(fn (array $l): int => $l['pipeline']['pondere'], $parCommercial)),
-        ];
-
-        return [
-            'equipe' => $equipe === null ? null : ['id' => $equipe->getKey(), 'libelle' => $equipe->libelle],
-            'filiale' => $this->filialeResume($filiale),
-            'jeu' => $this->jeuResume($jeu),
-            'jour_de_reference' => Carbon::now()->toDateString(),
-            'totaux' => $totaux,
-            'par_commercial' => $parCommercial,
         ];
     }
 
@@ -731,52 +795,93 @@ final class TableauDeBord
             ->get()
             ->keyBy('ligne_offre_id');
 
-        $entrees = EntreePipeline::query()
+        $entrees = $this->entreesPipelinePourPerformanceOffre($filiale, $porteurId, $categorieSolutionId);
+
+        $ligneOffreParPiste = $entrees->pluck('ligne_offre_id', 'piste_id');
+        $pipelineParLigne = $this->pipelineParLigneOffre($entrees->pluck('piste_id')->all(), $ligneOffreParPiste);
+
+        $caSigneParLigne = $this->caSigneParLigneOffre($filiale, $porteurId, $categorieSolutionId);
+
+        return $lignesOffre->map(fn (LigneOffre $ligneOffre): array => $this->ligneDePerformanceOffre(
+            $ligneOffre,
+            $cascade->get($ligneOffre->getKey()),
+            $pipelineParLigne[$ligneOffre->getKey()] ?? ['brut' => 0, 'pondere' => 0],
+            $caSigneParLigne->get($ligneOffre->getKey()),
+        ))->values()->all();
+    }
+
+    /**
+     * Filtre commun (porteur, categorie de solution) applique aux DEUX
+     * requetes de lignesPerformanceOffre() (pipeline et ca_signe) : extrait
+     * pour ne pas dupliquer les deux memes branches conditionnelles.
+     *
+     * @param  Builder<Piste>  $requete
+     */
+    private function filtrerParPorteurEtCategorie(Builder $requete, ?int $porteurId, ?int $categorieSolutionId): void
+    {
+        if ($porteurId !== null) {
+            $requete->where('porteur_id', $porteurId);
+        }
+
+        if ($categorieSolutionId !== null) {
+            $requete->whereHas('categoriesSolution', fn ($sous) => $sous->where('categorie_solution_id', $categorieSolutionId));
+        }
+    }
+
+    /**
+     * @return Collection<int, EntreePipeline>
+     */
+    private function entreesPipelinePourPerformanceOffre(Filiale $filiale, ?int $porteurId, ?int $categorieSolutionId): Collection
+    {
+        return EntreePipeline::query()
             ->whereHas('piste', function ($requete) use ($filiale, $porteurId, $categorieSolutionId): void {
                 $requete->where('core.piste.filiale_id', $filiale->getKey())
                     ->whereNotIn('statut', ['gagnee', 'perdue', 'abandonnee', 'veille']);
 
-                if ($porteurId !== null) {
-                    $requete->where('porteur_id', $porteurId);
-                }
-
-                if ($categorieSolutionId !== null) {
-                    $requete->whereHas('categoriesSolution', fn ($sous) => $sous->where('categorie_solution_id', $categorieSolutionId));
-                }
+                $this->filtrerParPorteurEtCategorie($requete, $porteurId, $categorieSolutionId);
             })
             ->get(['piste_id', 'ligne_offre_id']);
+    }
 
-        $ligneOffreParPiste = $entrees->pluck('ligne_offre_id', 'piste_id');
-        $pisteIdsAuPipeline = $entrees->pluck('piste_id')->all();
-
+    /**
+     * @param  list<int>  $pisteIdsAuPipeline
+     * @param  Collection<int, int>  $ligneOffreParPiste
+     * @return array<int, array{brut: int, pondere: int}>
+     */
+    private function pipelineParLigneOffre(array $pisteIdsAuPipeline, Collection $ligneOffreParPiste): array
+    {
         $pipelineParLigne = [];
 
-        if ($pisteIdsAuPipeline !== []) {
-            $vue = $this->vuePipeline->composer(Piste::query()->whereIn('id', $pisteIdsAuPipeline)->get(['id']));
-
-            foreach ($vue['lignes'] as $ligne) {
-                $ligneOffreId = $ligneOffreParPiste->get($ligne['piste_id']);
-
-                if ($ligneOffreId === null) {
-                    continue;
-                }
-
-                $pipelineParLigne[$ligneOffreId]['brut'] = ($pipelineParLigne[$ligneOffreId]['brut'] ?? 0) + $ligne['valeur_piste'];
-                $pipelineParLigne[$ligneOffreId]['pondere'] = ($pipelineParLigne[$ligneOffreId]['pondere'] ?? 0) + $ligne['ca_pondere'];
-            }
+        if ($pisteIdsAuPipeline === []) {
+            return $pipelineParLigne;
         }
 
-        $caSigneParLigne = Devis::query()
+        $vue = $this->vuePipeline->composer(Piste::query()->whereIn('id', $pisteIdsAuPipeline)->get(['id']));
+
+        foreach ($vue['lignes'] as $ligne) {
+            $ligneOffreId = $ligneOffreParPiste->get($ligne['piste_id']);
+
+            if ($ligneOffreId === null) {
+                continue;
+            }
+
+            $pipelineParLigne[$ligneOffreId]['brut'] = ($pipelineParLigne[$ligneOffreId]['brut'] ?? 0) + $ligne['valeur_piste'];
+            $pipelineParLigne[$ligneOffreId]['pondere'] = ($pipelineParLigne[$ligneOffreId]['pondere'] ?? 0) + $ligne['ca_pondere'];
+        }
+
+        return $pipelineParLigne;
+    }
+
+    /**
+     * @return Collection<int|string, \stdClass>
+     */
+    private function caSigneParLigneOffre(Filiale $filiale, ?int $porteurId, ?int $categorieSolutionId): Collection
+    {
+        return Devis::query()
             ->where('core.devis.filiale_id', $filiale->getKey())
             ->where('statut', 'accepte')
             ->whereHas('piste', function ($requete) use ($porteurId, $categorieSolutionId): void {
-                if ($porteurId !== null) {
-                    $requete->where('porteur_id', $porteurId);
-                }
-
-                if ($categorieSolutionId !== null) {
-                    $requete->whereHas('categoriesSolution', fn ($sous) => $sous->where('categorie_solution_id', $categorieSolutionId));
-                }
+                $this->filtrerParPorteurEtCategorie($requete, $porteurId, $categorieSolutionId);
             })
             ->join('pilotage.entree_pipeline', 'pilotage.entree_pipeline.piste_id', '=', 'core.devis.piste_id')
             ->selectRaw('pilotage.entree_pipeline.ligne_offre_id as ligne_offre_id, coalesce(sum(core.devis.total_ht), 0) as ca_signe')
@@ -784,25 +889,27 @@ final class TableauDeBord
             ->toBase()
             ->get()
             ->keyBy('ligne_offre_id');
+    }
 
-        return $lignesOffre->map(function (LigneOffre $ligneOffre) use ($cascade, $pipelineParLigne, $caSigneParLigne): array {
-            $cascadeLigne = $cascade->get($ligneOffre->getKey());
-            $pipeline = $pipelineParLigne[$ligneOffre->getKey()] ?? ['brut' => 0, 'pondere' => 0];
-            $ligneCaSigne = $caSigneParLigne->get($ligneOffre->getKey());
-            $caSigne = (int) ($ligneCaSigne->ca_signe ?? 0);
-            $objectifLigne = $cascadeLigne?->objectif_ligne;
-            $caRestant = $objectifLigne === null ? null : $objectifLigne - $caSigne;
+    /**
+     * @param  array{brut: int, pondere: int}  $pipeline
+     * @return array<string, mixed>
+     */
+    private function ligneDePerformanceOffre(LigneOffre $ligneOffre, ?CascadeCalculee $cascadeLigne, array $pipeline, ?\stdClass $ligneCaSigne): array
+    {
+        $caSigne = (int) ($ligneCaSigne->ca_signe ?? 0);
+        $objectifLigne = $cascadeLigne?->objectif_ligne;
+        $caRestant = $objectifLigne === null ? null : $objectifLigne - $caSigne;
 
-            return [
-                'ligne_offre' => ['id' => $ligneOffre->getKey(), 'libelle' => $ligneOffre->libelle, 'actif' => $ligneOffre->actif],
-                'objectif_ligne' => $objectifLigne,
-                'pipeline_requis' => $cascadeLigne?->pipeline_requis,
-                'pipeline_brut' => $pipeline['brut'],
-                'pipeline_pondere' => $pipeline['pondere'],
-                'ca_signe' => $caSigne,
-                'couverture' => $caRestant === null ? null : $this->ratioNonBorne($pipeline['pondere'], $caRestant),
-            ];
-        })->values()->all();
+        return [
+            'ligne_offre' => ['id' => $ligneOffre->getKey(), 'libelle' => $ligneOffre->libelle, 'actif' => $ligneOffre->actif],
+            'objectif_ligne' => $objectifLigne,
+            'pipeline_requis' => $cascadeLigne?->pipeline_requis,
+            'pipeline_brut' => $pipeline['brut'],
+            'pipeline_pondere' => $pipeline['pondere'],
+            'ca_signe' => $caSigne,
+            'couverture' => $caRestant === null ? null : $this->ratioNonBorne($pipeline['pondere'], $caRestant),
+        ];
     }
 
     /**

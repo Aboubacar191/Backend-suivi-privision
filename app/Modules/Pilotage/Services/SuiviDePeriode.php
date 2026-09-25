@@ -73,21 +73,54 @@ final class SuiviDePeriode
             return [];
         }
 
-        $caSigneParMois = $this->caSigne->parMois($jeu->filiale_id, $jeu->date_debut, $jeu->date_fin);
-        $offresEmisesParMois = $this->offresEmisesParMois($jeu);
-        $rdvEffectuesParMois = $this->rdvEffectuesParMois($jeu);
-        $pistesQualifieesParMois = $this->pistesQualifieesParMois($jeu);
+        $grandeurs = $this->grandeursRealiseesParMois($jeu);
 
+        return $this->ecrireLignesEtTransitions($jeu, $tousLesMois, $aEcrire, $lignesExistantes, $grandeurs);
+    }
+
+    /**
+     * Rassemble, EN UN SEUL APPEL PAR SOURCE (docblock de classe), les SEPT
+     * grandeurs realisees necessaires a l'ecriture des mois de $aEcrire —
+     * PURE COLLECTE, aucune ecriture ici.
+     *
+     * @return array{ca_signe_par_mois: array<string, array{ca_signe: int, affaires: int}>, offres_emises_par_mois: array<string, int>, rdv_effectues_par_mois: array<string, int>, pistes_qualifiees_par_mois: array<string, int>, pipeline_brut: int, pipeline_pondere: int, pipeline_requis_total: int}
+     */
+    private function grandeursRealiseesParMois(JeuHypotheses $jeu): array
+    {
         [$pipelineBrut, $pipelinePondere] = $this->pipelineCourant($jeu);
-        $pipelineRequisTotal = $this->pipelineRequisTotal($jeu);
 
+        return [
+            'ca_signe_par_mois' => $this->caSigne->parMois($jeu->filiale_id, $jeu->date_debut, $jeu->date_fin),
+            'offres_emises_par_mois' => $this->offresEmisesParMois($jeu),
+            'rdv_effectues_par_mois' => $this->rdvEffectuesParMois($jeu),
+            'pistes_qualifiees_par_mois' => $this->pistesQualifieesParMois($jeu),
+            'pipeline_brut' => $pipelineBrut,
+            'pipeline_pondere' => $pipelinePondere,
+            'pipeline_requis_total' => $this->pipelineRequisTotal($jeu),
+        ];
+    }
+
+    /**
+     * Boucle UNIQUE sur $tousLesMois (docblock de classe § quels mois sont
+     * ecrits) : cumule ca_signe pour CHAQUE mois (y compris ceux non
+     * ecrits, necessaires au cumul des mois suivants), n'ECRIT (UPSERT) que
+     * les mois de $aEcrire.
+     *
+     * @param  list<string>  $tousLesMois
+     * @param  list<string>  $aEcrire
+     * @param  Collection<string, SuiviPeriode>  $lignesExistantes
+     * @param  array{ca_signe_par_mois: array<string, array{ca_signe: int, affaires: int}>, offres_emises_par_mois: array<string, int>, rdv_effectues_par_mois: array<string, int>, pistes_qualifiees_par_mois: array<string, int>, pipeline_brut: int, pipeline_pondere: int, pipeline_requis_total: int}  $grandeurs
+     * @return list<array{mois: string, ancien_statut: string|null, nouveau_statut: string}>
+     */
+    private function ecrireLignesEtTransitions(JeuHypotheses $jeu, array $tousLesMois, array $aEcrire, Collection $lignesExistantes, array $grandeurs): array
+    {
         $aEcrireIndex = array_flip($aEcrire);
         $caSigneCumule = 0;
         $maintenant = Carbon::now();
         $transitions = [];
 
         foreach ($tousLesMois as $mois) {
-            $caSigneMois = $caSigneParMois[$mois]['ca_signe'] ?? 0;
+            $caSigneMois = $grandeurs['ca_signe_par_mois'][$mois]['ca_signe'] ?? 0;
             $caSigneCumule += $caSigneMois;
 
             if (! isset($aEcrireIndex[$mois])) {
@@ -97,9 +130,9 @@ final class SuiviDePeriode
             $statut = $this->evaluateurStatut->evaluer(
                 objectifCa: $jeu->objectif_ca,
                 caSigneADate: $caSigneCumule,
-                pipelineRequisTotal: $pipelineRequisTotal,
-                pipelineBrut: $pipelineBrut,
-                pipelinePondere: $pipelinePondere,
+                pipelineRequisTotal: $grandeurs['pipeline_requis_total'],
+                pipelineBrut: $grandeurs['pipeline_brut'],
+                pipelinePondere: $grandeurs['pipeline_pondere'],
             );
 
             $ligneExistante = $lignesExistantes->get($mois);
@@ -110,12 +143,12 @@ final class SuiviDePeriode
                 'jeu_id' => $jeu->getKey(),
                 'mois' => $mois,
                 'ca_signe' => $caSigneMois,
-                'affaires' => $caSigneParMois[$mois]['affaires'] ?? 0,
-                'offres_emises' => $offresEmisesParMois[$mois] ?? 0,
-                'rdv_effectues' => $rdvEffectuesParMois[$mois] ?? 0,
-                'pistes_qualifiees' => $pistesQualifieesParMois[$mois] ?? 0,
-                'pipeline_brut' => $pipelineBrut,
-                'pipeline_pondere' => $pipelinePondere,
+                'affaires' => $grandeurs['ca_signe_par_mois'][$mois]['affaires'] ?? 0,
+                'offres_emises' => $grandeurs['offres_emises_par_mois'][$mois] ?? 0,
+                'rdv_effectues' => $grandeurs['rdv_effectues_par_mois'][$mois] ?? 0,
+                'pistes_qualifiees' => $grandeurs['pistes_qualifiees_par_mois'][$mois] ?? 0,
+                'pipeline_brut' => $grandeurs['pipeline_brut'],
+                'pipeline_pondere' => $grandeurs['pipeline_pondere'],
                 'statut' => $statut,
                 'calcule_at' => $maintenant,
             ];

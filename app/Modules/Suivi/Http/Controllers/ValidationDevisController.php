@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Collection as CollectionEloquent;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Collection;
 use Modules\Core\Http\Controllers\ControllerAbstrait;
 use Modules\Core\Models\Devis;
 use Modules\Suivi\Http\Controllers\Concerns\ConstruitTotauxDevis;
@@ -127,6 +128,11 @@ class ValidationDevisController extends ControllerAbstrait
      * Chargement par LOT (whereIn), jamais un par element : sans cela,
      * chaque ligne de la page couterait sa propre requete de devis et sa
      * propre requete de lignes (requetes_max_ecran_liste = 12, ARCHI-L4).
+     * Filtre, pagination et chargement par lot vivent DESORMAIS dans
+     * Modules\Suivi\Services\CircuitValidationDevis::fileAttentePaginee()
+     * (CLAUDE.md § 2 — aucun acces aux donnees dans ce controleur) : ce
+     * qui reste ici est la validation de l'entree, l'autorisation et
+     * l'assemblage de la reponse (projection en Resource).
      */
     public function index(Request $request): JsonResponse
     {
@@ -139,57 +145,21 @@ class ValidationDevisController extends ControllerAbstrait
             'motif' => ['sometimes', 'string', 'in:'.implode(',', self::MOTIFS_DECLENCHEMENT)],
         ]);
 
-        $utilisateur = $this->utilisateurCourant($request);
-        $niveauDemande = $request->filled('niveau') ? $request->integer('niveau') : null;
-
-        $lignes = $this->service->fileAttente($utilisateur, $niveauDemande);
-
-        if (($motif = $request->query('motif')) !== null) {
-            $lignes = $lignes->filter(
-                fn (ValidationDevisModele $ligne): bool => in_array($motif, explode(',', (string) $ligne->motif_declenchement), true)
-            )->values();
-        }
-
-        $total = $lignes->count();
         $page = max(1, (int) $request->query('page', 1));
         $parPage = $this->parPage($request);
-        $elements = $lignes->slice(($page - 1) * $parPage, $parPage)->values();
 
-        $devisIds = $elements->pluck('devis_id')->unique()->values();
+        $resultat = $this->service->fileAttentePaginee(
+            $this->utilisateurCourant($request),
+            $request->filled('niveau') ? $request->integer('niveau') : null,
+            $request->query('motif'),
+            $page,
+            $parPage,
+        );
 
-        $devisParId = Devis::query()->whereIn('id', $devisIds)->with('createur')->get()->keyBy('id');
-        $lignesParDevis = LigneDevisModele::query()
-            ->whereIn('devis_id', $devisIds)
-            ->with('article')
-            ->orderBy('ordre')
-            ->orderBy('id')
-            ->get()
-            ->groupBy('devis_id');
-
-        $elements->each(function (ValidationDevisModele $ligne) use ($devisParId): void {
-            $devis = $devisParId->get($ligne->devis_id);
-
-            if ($devis !== null) {
-                $ligne->setRelation('devis', $devis);
-            }
-        });
-
-        $data = $elements
-            ->map(function (ValidationDevisModele $ligne) use ($lignesParDevis): ValidationDevisEnAttenteResource {
-                /** @var CollectionEloquent<int, LigneDevisModele> $lignesDuDevis */
-                $lignesDuDevis = $lignesParDevis->get($ligne->devis_id) ?? new CollectionEloquent;
-
-                $totaux = $this->totauxAvecVentilation($ligne->devis, $lignesDuDevis, $this->calculDevis);
-
-                return new ValidationDevisEnAttenteResource($ligne, $totaux);
-            })
-            ->values()
-            ->all();
-
-        $paginateur = new LengthAwarePaginator($elements->all(), $total, $parPage, $page);
+        $paginateur = new LengthAwarePaginator($resultat['elements']->all(), $resultat['total'], $parPage, $page);
 
         return response()->json([
-            'data' => $data,
+            'data' => $this->versDonneesEnAttente($resultat['elements'], $resultat['lignesParDevis']),
             'meta' => [
                 'page' => $paginateur->currentPage(),
                 'par_page' => $paginateur->perPage(),
@@ -197,6 +167,30 @@ class ValidationDevisController extends ControllerAbstrait
                 'total_pages' => $paginateur->lastPage(),
             ],
         ]);
+    }
+
+    /**
+     * PURE PROJECTION des elements DEJA charges (relation `devis`) et des
+     * lignes DEJA groupees par devis_id (Modules\Suivi\Services\
+     * CircuitValidationDevis::fileAttentePaginee()) vers la Resource
+     * publique : aucun acces aux donnees ici (CLAUDE.md § 2).
+     *
+     * @param  Collection<int, ValidationDevisModele>  $elements
+     * @param  array<int, CollectionEloquent<int, LigneDevisModele>>  $lignesParDevis
+     * @return list<ValidationDevisEnAttenteResource>
+     */
+    private function versDonneesEnAttente(Collection $elements, array $lignesParDevis): array
+    {
+        return $elements
+            ->map(function (ValidationDevisModele $ligne) use ($lignesParDevis): ValidationDevisEnAttenteResource {
+                $lignesDuDevis = $lignesParDevis[$ligne->devis_id] ?? new CollectionEloquent;
+
+                $totaux = $this->totauxAvecVentilation($ligne->devis, $lignesDuDevis, $this->calculDevis);
+
+                return new ValidationDevisEnAttenteResource($ligne, $totaux);
+            })
+            ->values()
+            ->all();
     }
 
     /**

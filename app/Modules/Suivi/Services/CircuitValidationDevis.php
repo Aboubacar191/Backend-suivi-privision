@@ -2,6 +2,7 @@
 
 namespace Modules\Suivi\Services;
 
+use Illuminate\Database\Eloquent\Collection as CollectionEloquent;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Modules\Core\Contracts\EmetteurNotification;
@@ -12,6 +13,7 @@ use Modules\Core\Models\Utilisateur;
 use Modules\Core\Policies\Concerns\RolesCumules;
 use Modules\Core\Services\DemandeNotification;
 use Modules\Core\Services\ResolutionDestinataires;
+use Modules\Suivi\Models\LigneDevis;
 use Modules\Suivi\Models\ValidationDevis;
 
 /**
@@ -383,6 +385,81 @@ class CircuitValidationDevis
         return $lignes->reject(
             fn (ValidationDevis $ligne): bool => $ligne->niveau === 2 && in_array($ligne->devis_id, $devisAvecNiveau1EnAttente, true)
         )->values();
+    }
+
+    /**
+     * GET /suivi/validations-devis — ARB-L4-07, page DEJA filtree/paginee :
+     * fileAttente() (ci-dessus) PUIS le filtre `motif` (CORRESPONDANCE EXACTE
+     * de code, jamais une sous-chaine — motif_declenchement est publie comme
+     * un tableau, ValidationDevisEnAttenteResource) PUIS la page demandee.
+     * meta.total EST COMPTE APRES TOUS LES FILTRES (CA-19bis), avant la
+     * decoupe en page.
+     *
+     * Chargement par LOT (whereIn) du devis et de ses lignes pour les
+     * elements de LA SEULE PAGE rendue, jamais un par element : sans cela,
+     * chaque ligne de la page couterait sa propre requete de devis et sa
+     * propre requete de lignes (requetes_max_ecran_liste = 12, ARCHI-L4).
+     *
+     * @return array{elements: Collection<int, ValidationDevis>, total: int, lignesParDevis: array<int, CollectionEloquent<int, LigneDevis>>}
+     */
+    public function fileAttentePaginee(
+        Utilisateur $utilisateur,
+        ?int $niveauDemande,
+        ?string $motif,
+        int $page,
+        int $parPage,
+    ): array {
+        $lignes = $this->fileAttente($utilisateur, $niveauDemande);
+
+        if ($motif !== null) {
+            $lignes = $lignes->filter(
+                fn (ValidationDevis $ligne): bool => in_array($motif, explode(',', (string) $ligne->motif_declenchement), true)
+            )->values();
+        }
+
+        $total = $lignes->count();
+        $elements = $lignes->slice(($page - 1) * $parPage, $parPage)->values();
+
+        return [
+            'elements' => $elements,
+            'total' => $total,
+            'lignesParDevis' => $this->chargerDevisEtLignes($elements),
+        ];
+    }
+
+    /**
+     * Chargement par lot decrit ci-dessus par fileAttentePaginee() : pose la
+     * relation `devis` (avec `createur`) sur chaque element de $elements et
+     * rend les lignes de chaque devis (avec `article`), groupees par
+     * devis_id — PURE ACCES AUX DONNEES, aucune regle de gestion.
+     *
+     * @param  Collection<int, ValidationDevis>  $elements
+     * @return array<int, CollectionEloquent<int, LigneDevis>>
+     */
+    private function chargerDevisEtLignes(Collection $elements): array
+    {
+        $devisIds = $elements->pluck('devis_id')->unique()->values();
+
+        $devisParId = Devis::query()->whereIn('id', $devisIds)->with('createur')->get()->keyBy('id');
+
+        $lignesParDevis = LigneDevis::query()
+            ->whereIn('devis_id', $devisIds)
+            ->with('article')
+            ->orderBy('ordre')
+            ->orderBy('id')
+            ->get()
+            ->groupBy('devis_id')
+            ->all();
+
+        $elements->each(function (ValidationDevis $ligne) use ($devisParId): void {
+            $devis = $devisParId->get($ligne->devis_id);
+
+            if ($devis !== null) {
+                $ligne->setRelation('devis', $devis);
+            }
+        });
+
+        return $lignesParDevis;
     }
 
     /**
