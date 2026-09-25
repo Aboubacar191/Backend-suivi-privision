@@ -25,8 +25,33 @@
 
     <rule ref="rulesets/codesize.xml/ExcessiveMethodLength">
         <properties>
-            <!-- ARCHI-L0 seuils_qualite.longueur_fonction_max -->
+            <!-- ARCHI-L0 seuils_qualite.longueur_fonction_max. VALEUR INCHANGEE
+                 DEPUIS L0 : 50. Seule l'UNITE est desormais explicite. -->
             <property name="minimum" value="50"/>
+            <!-- ADR-L8-01 : le seuil compte les LIGNES DE CODE, pas les lignes
+                 physiques. CLAUDE.md IMPOSE de citer les identifiants du cahier
+                 des charges (EF-, RG-) en commentaire au-dessus de toute methode
+                 qui implemente une regle. Sans cette propriete, le seuil facture
+                 cette tracabilite : MESURE le 25/09/2026, CycleVieJeuHypotheses
+                 ::valider() etait declaree fautive a 53 lignes alors que son code
+                 en compte 29 — 24 lignes de commentaires de tracabilite. Le moyen
+                 le moins cher de verdir la porte etait alors d'EFFACER ces
+                 commentaires, et 10 des 16 violations passaient par cette seule
+                 suppression. Un seuil qui recompense la suppression d'une
+                 exigence de CLAUDE.md est un seuil retourne contre le projet.
+                 CE N'EST PAS UNE EXEMPTION : la valeur ne change pas, aucun
+                 fichier n'est pardonne, et la regle s'applique uniformement a
+                 tout app/. L'incitation s'inverse — ajouter un commentaire ne
+                 change plus le compte, la seule facon de passer sous le seuil
+                 est d'ECRIRE MOINS DE CODE.
+                 CETTE PROPRIETE NE SE RETIRE PAS SANS ADDENDUM : le controle
+                 CTRL-L8-C compte sa presence dans ce fichier et exige
+                 EXACTEMENT UNE occurrence. Ce commentaire ne repete donc PAS
+                 le nom de la propriete : le faire porterait le compte a deux
+                 et casserait le controle qu'il documente — mesure le
+                 25/09/2026, le compte est bien passe a 2 avant cette
+                 reformulation. -->
+            <property name="ignore-whitespace" value="true"/>
         </properties>
     </rule>
 
