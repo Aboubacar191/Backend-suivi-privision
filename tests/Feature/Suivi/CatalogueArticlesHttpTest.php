@@ -446,6 +446,55 @@ class CatalogueArticlesHttpTest extends TestCase
         $reponse->assertJsonValidationErrors(['prix_plancher']);
     }
 
+    /**
+     * Coherence sur l'etat RESULTANT (comme le test prix_plancher
+     * ci-dessus) : l'article existant est ponctuel (recurrent=false,
+     * periodicite=null) ; le corps NE fournit QUE recurrent=true, sans
+     * periodicite. L'etat resultant est donc recurrent=true sans
+     * periodicite : refuse.
+     */
+    public function test_patch_article_recurrent_sans_periodicite_sur_etat_resultant_rend_422(): void
+    {
+        $article = Article::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'recurrent' => false,
+            'periodicite' => null,
+        ]);
+        $responsable = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $responsable->assignRole('responsable_commercial');
+
+        $reponse = $this->requeteAvec($responsable)
+            ->patchJson('/api/v1/suivi/articles/'.$article->getKey(), ['recurrent' => true]);
+
+        $reponse->assertStatus(422);
+        $reponse->assertJsonMissingPath('code');
+        $reponse->assertJsonValidationErrors(['periodicite']);
+    }
+
+    /**
+     * Symetrique du test precedent : l'article existant est recurrent
+     * (recurrent=true, periodicite=mensuel) ; le corps NE fournit QUE
+     * recurrent=false, sans toucher a periodicite. L'etat resultant est
+     * donc recurrent=false avec periodicite non nulle (heritee) : refuse.
+     */
+    public function test_patch_article_ponctuel_avec_periodicite_sur_etat_resultant_rend_422(): void
+    {
+        $article = Article::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'recurrent' => true,
+            'periodicite' => 'mensuel',
+        ]);
+        $responsable = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $responsable->assignRole('responsable_commercial');
+
+        $reponse = $this->requeteAvec($responsable)
+            ->patchJson('/api/v1/suivi/articles/'.$article->getKey(), ['recurrent' => false]);
+
+        $reponse->assertStatus(422);
+        $reponse->assertJsonMissingPath('code');
+        $reponse->assertJsonValidationErrors(['periodicite']);
+    }
+
     // -----------------------------------------------------------------
     // POST /suivi/articles/import
     // -----------------------------------------------------------------
