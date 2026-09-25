@@ -236,7 +236,7 @@
     }
   ],
   "_lot_precedent": "L0 — CLOS et VALIDE, voir cloture_L0 en fin de fichier",
-  "mis_a_jour_le": "2026-09-24",
+  "mis_a_jour_le": "2026-09-25",
   "noeuds": {
     "S1": {
       "nom": "SPEC",
@@ -1020,6 +1020,21 @@
     "depart": "2026-09-24",
     "ouvertes_au_depart": 20,
     "_methode": "Une dette, un correctif, un test. Jamais de lot de corrections melangees : une regression doit rester attribuable.",
-    "_note": "BUG-L3-01 et BUG-L4-07 portaient « en correction » alors qu'ils etaient FAITS. Registre perime, meme defaut que BUG-L6-01 qui allait faire refaire une correction deja faite."
+    "_note": "BUG-L3-01 et BUG-L4-07 portaient « en correction » alors qu'ils etaient FAITS. Registre perime, meme defaut que BUG-L6-01 qui allait faire refaire une correction deja faite.",
+    "avancement": {
+      "1_EC_03": "CLOS — axe securite, le pseudo-code armait BUG-L1-14",
+      "2_BUG_07": "CLOS — 490 489 -> 7 177 octets, 24 violations intactes",
+      "3_BUG_L8_01": "EN COURS — 8 complexites en correction, 16 longueurs arbitrees"
+    },
+    "arbitrage_ADR_L8_01": {
+      "objet": "Les 16 violations de longueur de methode.",
+      "constat_qui_tranche": "ExcessiveMethodLength compte les lignes PHYSIQUES, commentaires inclus. Or CLAUDE.md IMPOSE de citer les identifiants du cahier des charges en commentaire au-dessus de toute methode implementant une regle. Cas d'ecole MESURE : CycleVieJeuHypotheses::valider() = 53 lignes physiques pour 29 LIGNES DE CODE, CC 4. Declaree fautive a 6 % au-dessus du plafond alors que son code est 42 % EN DESSOUS.",
+      "consequence_perverse": "LE MOYEN LE MOINS CHER DE VERDIR LA PORTE ETAIT D'EFFACER LA TRACABILITE : 10 des 16 passaient sous 50 par cette seule suppression. Un seuil qui recompense la suppression d'une exigence de CLAUDE.md est un seuil retourne contre le projet.",
+      "decision": "PAS D'EXEMPTION. Le seuil reste absolu a 50, pour tout app/, sans liste de fichiers pardonnes. Seule l'UNITE change : lignes de CODE au lieu de lignes physiques (ignore-whitespace). L'incitation s'inverse — ajouter un commentaire ne change plus le compte, la seule facon de passer sous le seuil est d'ECRIRE MOINS DE CODE.",
+      "ma_reserve_etait_juste_sur_le_symptome_et_fausse_sur_la_cause": "Je proposais d'exempter les Resource, au motif qu'un mappage plat de DTO n'a pas de complexite. La conclusion etait bonne — les deux toArray() sont conformes — mais le motif etait faux : ce qui rend CascadeResource::toArray inoffensive est sa COMPLEXITE CYCLOMATIQUE DE 1, pas son repertoire. ET LA MESURE MONTRE QUE MON EXEMPTION AURAIT NUI : Pilotage\\Http\\Resources\\SuiviPeriodeResource porte QUATRE methodes de CC 6 a 7 — un service de calcul domicilie dans la presentation. Mon exemption l'aurait mis hors de portee POUR TOUJOURS.",
+      "resultat": "5 methodes a refactorer au lieu de 16, plus 1 traitee par la mission de complexite. 15 des 16 ont CC <= 9."
+    },
+    "defaut_plus_grave_signale": "composer analyse n'execute QUE phpstan. composer phpmd est un script separe que RIEN n'oblige a lancer. LES SEUILS SONT MESURABLES DEPUIS AUJOURD'HUI ET CABLES DANS AUCUNE PORTE — c'est ainsi que 24 violations ont traverse plusieurs lots. Ordre imperatif prescrit : configuration -> refactor des 5 -> porte bloquante. Cabler avant, c'est perdre la porte dans la semaine.",
+    "_note_de_sequencement": "phpmd.xml N'EST PAS MODIFIE MAINTENANT, a dessein : la mission de complexite mesure composer phpmd avant/apres. Changer le fichier en cours de route corromprait sa mesure — c'est la meme faute que PROP-L6-01, ou j'avais mesure pendant qu'un agent ecrivait."
   }
 }
