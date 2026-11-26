@@ -58,7 +58,7 @@ class ReponseDevisRequest extends FormRequest
             $date = $this->input('date');
 
             if ($date !== null && Carbon::parse($date)->isFuture()) {
-                $validator->errors()->add('date', 'La date de reponse ne peut pas etre dans le futur.');
+                $validator->errors()->add('date', 'La date de réponse ne peut pas être dans le futur.');
             }
         });
     }

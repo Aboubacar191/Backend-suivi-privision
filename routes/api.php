@@ -9,10 +9,12 @@ use Modules\Core\Http\Controllers\DevisController;
 use Modules\Core\Http\Controllers\EquipeController;
 use Modules\Core\Http\Controllers\FilialeController;
 use Modules\Core\Http\Controllers\FonctionDecisionnelleController;
+use Modules\Core\Http\Controllers\JournalAuditController;
 use Modules\Core\Http\Controllers\ModuleFilialeController;
 use Modules\Core\Http\Controllers\MotifPerteController;
 use Modules\Core\Http\Controllers\NotificationController;
 use Modules\Core\Http\Controllers\OrigineContactController;
+use Modules\Core\Http\Controllers\ParametreFilialeController;
 use Modules\Core\Http\Controllers\PerimetreController;
 use Modules\Core\Http\Controllers\PisteController;
 use Modules\Core\Http\Controllers\ProfilController;
@@ -38,14 +40,21 @@ use Modules\Suivi\Http\Controllers\ActionSuiviController;
 use Modules\Suivi\Http\Controllers\AffectationCompteController;
 use Modules\Suivi\Http\Controllers\ArticleController;
 use Modules\Suivi\Http\Controllers\ChargePortefeuilleController;
+use Modules\Suivi\Http\Controllers\CommentaireSupervisionController;
 use Modules\Suivi\Http\Controllers\CouvertureController;
 use Modules\Suivi\Http\Controllers\DemandeAttributionController;
+use Modules\Suivi\Http\Controllers\DocumentPisteController;
 use Modules\Suivi\Http\Controllers\ExportController;
 use Modules\Suivi\Http\Controllers\LigneDevisController;
+use Modules\Suivi\Http\Controllers\ModeleDevisController;
 use Modules\Suivi\Http\Controllers\PdfDevisController;
+use Modules\Suivi\Http\Controllers\PlanningController;
+use Modules\Suivi\Http\Controllers\QualificationTiersController;
+use Modules\Suivi\Http\Controllers\SolutionExistanteController;
 use Modules\Suivi\Http\Controllers\SpectrePisteController;
 use Modules\Suivi\Http\Controllers\SpectreTiersController;
 use Modules\Suivi\Http\Controllers\TableauDeBordController;
+use Modules\Suivi\Http\Controllers\TexteTypeController;
 use Modules\Suivi\Http\Controllers\ValidationDevisController;
 use Modules\Suivi\Http\Controllers\VersionDevisController;
 
@@ -136,20 +145,131 @@ Route::prefix('v1')->group(function (): void {
         ->name('devis.pdf')
         ->middleware(['auth:sanctum', 'signed']);
 
+    // --- Mission dev-backend (ecran 95 « Modele de devis ») — point de
+    // livraison signe du logo de la filiale, Modules\Suivi\Http\Resources\
+    // ModeleDevisResource.logo_url. MEME PATRON EXACT QUE 'devis.bon-accord'
+    // et 'devis.pdf' juste au-dessus : 'auth:sanctum' PUIS 'signed', les
+    // DEUX (SEC-L4-01) — Auth::user() ne doit jamais valoir null sur ce
+    // chemin, sans quoi FilialePolicy::view (appelee explicitement dans
+    // Modules\Suivi\Http\Controllers\ModeleDevisController::livrerLogo())
+    // ne pourrait jamais s'executer. VIT DANS suivi (et non core comme
+    // devis.pdf) : le logo n'a pas d'equivalent dans core, et cette route
+    // n'est de toute facon PAS sous 'module:suivi' — un logo de filiale
+    // reste consultable meme en installation Pilocom seul si la filiale a
+    // malgre tout une ligne suivi_modele_devis (cas marginal, mais 404 par
+    // Global Scope si suivi n'est jamais arrive a y ecrire quoi que ce
+    // soit).
+    Route::get('/filiales/{filiale}/modele-devis/logo', [ModeleDevisController::class, 'livrerLogo'])
+        ->name('modele-devis.logo')
+        ->middleware(['auth:sanctum', 'signed']);
+
+    // --- Decision utilisateur directe du 22/10/2026 (docs/decisions.md) —
+    // point de livraison signe du logo DE LA FILIALE ELLE-MEME (distinct de
+    // 'modele-devis.logo' ci-dessus, qui est le logo de l'en-tete PDF d'un
+    // devis : deux colonnes differentes, core_filiale.logo_path vs
+    // suivi_modele_devis.logo_path). MEME PATRON EXACT QUE 'devis.bon-accord'
+    // / 'devis.pdf' / 'modele-devis.logo' : 'auth:sanctum' PUIS 'signed', les
+    // DEUX (SEC-L4-01) — Auth::user() ne doit jamais valoir null sur ce
+    // chemin, sans quoi FilialePolicy::view (appelee explicitement dans
+    // Modules\Core\Http\Controllers\FilialeController::livrerLogo()) ne
+    // pourrait jamais s'executer. VIT DANS core (Filiale est un concept
+    // core) et HORS de tout middleware 'module:' : reste accessible meme en
+    // installation Pilocom seule.
+    Route::get('/filiales/{id}/logo', [FilialeController::class, 'livrerLogo'])
+        ->name('filiales.logo')
+        ->middleware(['auth:sanctum', 'signed']);
+
+    // --- SPEC-DEVIS-2026-0001 (2026-10-09) — point de livraison signe du
+    // cachet numerise de la filiale, Modules\Suivi\Http\Resources\
+    // ModeleDevisResource.cachet_url. MEME PATRON EXACT QUE
+    // 'modele-devis.logo' juste au-dessus, meme raisonnement SEC-L4-01 :
+    // 'auth:sanctum' PUIS 'signed', les DEUX — Auth::user() ne doit jamais
+    // valoir null sur ce chemin, sans quoi FilialePolicy::view (appelee
+    // explicitement dans Modules\Suivi\Http\Controllers\
+    // ModeleDevisController::livrerCachet()) ne pourrait jamais s'executer.
+    // VIT DANS suivi (et non core), PAS SOUS 'module:suivi' — meme motif
+    // que le logo : un cachet de filiale reste consultable meme en
+    // installation Pilocom seul si la filiale a malgre tout une ligne
+    // suivi_modele_devis.
+    Route::get('/filiales/{filiale}/modele-devis/cachet', [ModeleDevisController::class, 'livrerCachet'])
+        ->name('modele-devis.cachet')
+        ->middleware(['auth:sanctum', 'signed']);
+
+    // Decision LLM Council D1 (16/11/2026) — point de livraison signe d'un
+    // document de piste (meme patron que devis.pdf / devis.bon-accord :
+    // auth:sanctum + signed, disque prive hors webroot ET-09).
+    Route::get('/suivi/documents/{id}/telecharger', [DocumentPisteController::class, 'telecharger'])
+        ->whereNumber('id')
+        ->name('suivi.documents.telecharger')
+        ->middleware(['auth:sanctum', 'signed']);
+
     Route::middleware(['auth:sanctum', 'contexte.filiale'])->group(function (): void {
         Route::post('/auth/deconnexion', [AuthController::class, 'deconnexion']);
+        Route::put('/auth/mot-de-passe', [AuthController::class, 'changerMotDePasse']);
 
         // --- Profil ---
         Route::get('/moi', [ProfilController::class, 'moi']);
+        Route::put('/moi', [ProfilController::class, 'mettreAJour']);
 
         // --- Organisation : filiales ---
         Route::get('/filiales', [FilialeController::class, 'index']);
         Route::post('/filiales', [FilialeController::class, 'store']);
+        Route::post('/filiales/onboarding', [FilialeController::class, 'onboarding']);
+        // AVANT /filiales/{id} eut suffi (aucune route GET /filiales/{id} au
+        // singulier n'existe dans ce contrat, seul PATCH en porte un) : place
+        // ici par lisibilite, juste apres les routes de liste/creation.
+        // Mission dev-backend (ecran admin_groupe /filiales-groupe,
+        // 15/10/2026, docs/decisions.md) — bandeau groupe (connexions/echecs
+        // 30 jours, comptes verrouilles), RESERVE A admin_groupe
+        // (FilialePolicy::voirIndicateursGroupe).
+        Route::get('/filiales/indicateurs-groupe', [FilialeController::class, 'indicateursGroupe']);
         Route::patch('/filiales/{id}', [FilialeController::class, 'update']);
+        // Decision utilisateur directe du 22/10/2026 (docs/decisions.md) —
+        // televersement du logo DE LA FILIALE ELLE-MEME (core_filiale.
+        // logo_path, colonne dormante depuis la migration d'origine, jamais
+        // reliee a une route jusqu'ici). FilialePolicy::update REUTILISEE
+        // DIRECTEMENT (admin_groupe seul). Le point de LIVRAISON
+        // ('filiales.logo') vit plus haut, hors de ce groupe, meme raison
+        // que modele-devis.logo/devis.pdf/devis.bon-accord : une URL signee
+        // n'a pas besoin de contexte.filiale, seulement de auth:sanctum +
+        // signed.
+        Route::post('/filiales/{id}/logo', [FilialeController::class, 'televerserLogo']);
 
         // --- Modules ---
         Route::get('/filiales/{id}/modules', [ModuleFilialeController::class, 'index']);
         Route::put('/filiales/{id}/modules', [ModuleFilialeController::class, 'update']);
+
+        // --- Parametrage : parametre_filiale (ecran s34, hors contrat API-L1
+        // d'origine, ajoute sous autorisation explicite dev-frontend -- voir
+        // ParametreFilialeController). Ecriture ajoutee le 2026-10-01 pour le
+        // role administrateur_filiale (FilialePolicy::gererParametres),
+        // supprime le 14/10/2026 : la capacite est desormais portee par
+        // dg_filiale, meme methode. ---
+        Route::get('/filiales/{id}/parametres', [ParametreFilialeController::class, 'index']);
+        Route::patch('/filiales/{id}/parametres', [ParametreFilialeController::class, 'update']);
+
+        // --- Mission dev-backend (ecran 95 « Modele de devis ») : upsert
+        // implicite en lecture (meme esprit que parametre_filiale), un seul
+        // modele par filiale (suivi_modele_devis.filiale_id UNIQUE).
+        // Autorisation : FilialePolicy::view / gererParametres, REUTILISEE
+        // DIRECTEMENT (pas de nouvelle Policy, voir ModeleDevisController).
+        // Le point de LIVRAISON du logo (GET signe, route 'modele-devis.logo')
+        // vit plus haut, hors de ce groupe, meme raison que devis.pdf/
+        // devis.bon-accord : une URL signee n'a pas besoin de
+        // contexte.filiale, seulement de auth:sanctum + signed. ---
+        Route::get('/filiales/{id}/modele-devis', [ModeleDevisController::class, 'show']);
+        Route::patch('/filiales/{id}/modele-devis', [ModeleDevisController::class, 'update']);
+        Route::post('/filiales/{id}/modele-devis/logo', [ModeleDevisController::class, 'televerserLogo']);
+        // SPEC-DEVIS-2026-0001 — meme patron exact que la ligne logo ci-dessus.
+        Route::post('/filiales/{id}/modele-devis/cachet', [ModeleDevisController::class, 'televerserCachet']);
+
+        // --- Journal d'audit (ecran s35, hors contrat API-L1 d'origine,
+        // ajoute le 2026-10-01 : « le journal audit est pour les admins » —
+        // voir JournalAuditPolicy / JournalAuditController pour le perimetre
+        // exact (admin_groupe, dg_filiale uniquement -- administrateur_
+        // filiale, qui portait ce droit jusqu'au 13/10/2026, est supprime
+        // le 14/10/2026). ---
+        Route::get('/journal-audit', [JournalAuditController::class, 'index']);
 
         // --- Organisation : equipes ---
         Route::get('/equipes', [EquipeController::class, 'index']);
@@ -159,6 +279,15 @@ Route::prefix('v1')->group(function (): void {
         // --- Utilisateurs ---
         Route::get('/utilisateurs', [UtilisateurController::class, 'index']);
         Route::post('/utilisateurs', [UtilisateurController::class, 'store']);
+        // Mission dev-backend (ecran admin_groupe /utilisateurs, 15/10/2026,
+        // docs/decisions.md) — bandeau groupe (pourcentage de double
+        // authentification parmi les roles sensibles, commerciaux sans
+        // double authentification, comptes verrouilles), RESERVE A
+        // admin_groupe (UtilisateurPolicy::voirIndicateursGroupe). AUCUN
+        // GET /utilisateurs/{id} au singulier n'existe dans ce contrat :
+        // aucune ambiguite de routage avec les segments {id}/... ci-dessous.
+        Route::get('/utilisateurs/indicateurs-groupe', [UtilisateurController::class, 'indicateursGroupe']);
+        Route::get('/utilisateurs/{id}', [UtilisateurController::class, 'show'])->whereNumber('id');
         Route::patch('/utilisateurs/{id}', [UtilisateurController::class, 'update']);
         Route::post('/utilisateurs/{id}/desactiver', [UtilisateurController::class, 'desactiver']);
         Route::get('/utilisateurs/{id}/perimetre', [PerimetreController::class, 'show']);
@@ -193,13 +322,29 @@ Route::prefix('v1')->group(function (): void {
         // --- Lot L2 : Tiers (RG-21, RG-25, CA-31, CA-32, CA-36, CA-37) ---
         Route::get('/tiers', [TiersController::class, 'index']);
         Route::post('/tiers', [TiersController::class, 'store']);
+        // AVANT /tiers/{id} (sans contrainte numerique sur {id} ici) :
+        // sinon "valeurs-filtres" serait capture comme {id} par le premier
+        // chemin enregistre, l'ordre de declaration faisant foi pour Laravel.
+        Route::get('/tiers/valeurs-filtres', [TiersController::class, 'valeursFiltres']);
         Route::get('/tiers/{id}', [TiersController::class, 'show']);
         Route::patch('/tiers/{id}', [TiersController::class, 'update']);
         Route::post('/tiers/{id}/archiver', [TiersController::class, 'archiver']);
         Route::post('/tiers/{id}/convertir', [TiersController::class, 'convertir']);
         Route::post('/tiers/{id}/conversion/valider', [TiersController::class, 'validerConversion']);
 
+        // --- Onglet « Historique » de la fiche tiers (ecran 26), AJOUTE le
+        // 08/10/2026 (API-L2.json operationId=listerJournalAuditTiers).
+        // INDEPENDANTE de /journal-audit ci-dessus : AUCUN RECOURS a
+        // JournalAuditPolicy::viewAny (non reouverte, non elargie). Securite
+        // propre a cette route : TiersPolicy::view sur le tiers du chemin
+        // (JournalAuditController::pourTiers), filtrage SERVEUR strict sur
+        // objet_type='tiers' ET objet_id={id} — voir le docblock du
+        // controleur pour le detail complet de ce qui rend l'ouverture sure.
+        Route::get('/tiers/{id}/journal-audit', [JournalAuditController::class, 'pourTiers']);
+
         // --- Lot L2 : Contacts ---
+        Route::get('/contacts', [ContactController::class, 'indexGlobal']);
+        Route::get('/contacts/{id}', [ContactController::class, 'show'])->whereNumber('id');
         Route::get('/tiers/{id}/contacts', [ContactController::class, 'index']);
         Route::post('/tiers/{id}/contacts', [ContactController::class, 'store']);
         Route::patch('/contacts/{id}', [ContactController::class, 'update']);
@@ -276,6 +421,10 @@ Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module:suivi', 'contexte
     Route::post('/affectations/{id}/cloturer', [AffectationCompteController::class, 'cloturer']);
 
     Route::get('/portefeuilles/charge', [ChargePortefeuilleController::class, 'index']);
+    // Mission BACKEND-suivi (ecart maquette 42 second tableau « Comptes non
+    // travailles », 12/10/2026) — API-L3.json ajout ADDITIF, voir le
+    // docblock de ChargePortefeuilleController::comptesNonTravailles().
+    Route::get('/portefeuilles/comptes-non-travailles', [ChargePortefeuilleController::class, 'comptesNonTravailles']);
 
     Route::get('/demandes-attribution', [DemandeAttributionController::class, 'index']);
     Route::post('/demandes-attribution', [DemandeAttributionController::class, 'store']);
@@ -287,6 +436,32 @@ Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module:suivi', 'contexte
     Route::get('/pistes/{id}/spectre', [SpectrePisteController::class, 'show']);
     Route::put('/pistes/{id}/spectre', [SpectrePisteController::class, 'remplacer']);
     Route::get('/pistes/{id}/couverture', [CouvertureController::class, 'show']);
+
+    // Mission dev-backend (ecran 22 « Synthese » de la fiche tiers, bloc
+    // « Environnement actuel », demande validee par l'utilisateur le
+    // 2026-10-07) — API-L3.json tag Environnement. suivi_solution_existante
+    // etait deja migree (AMB-L3-02) mais n'avait aucune route : LECTURE
+    // publiee en premier. Meme regime d'autorisation que /tiers/{id}/spectre :
+    // SolutionExistantePolicy::view, calquee sur SpectrePolicy (detention du
+    // compte OU piste active chez ce tiers).
+    Route::get('/tiers/{id}/environnement', [SolutionExistanteController::class, 'index']);
+    // CREATION ajoutee le meme jour (bouton « Ajouter une solution » du
+    // frontend) : double garde SolutionExistantePolicy::view (tiers) +
+    // SolutionExistantePolicy::create (role), voir le docblock du
+    // controleur. Aucun PATCH/DELETE : mission ulterieure separee.
+    Route::post('/tiers/{id}/environnement', [SolutionExistanteController::class, 'store']);
+
+    // Decisions LLM Council D1, D2, D3 (16/11/2026) — GED Piste & Tiers,
+    // Qualification financiere Tiers et Planning hebdomadaire unifie.
+    Route::get('/pistes/{id}/documents', [DocumentPisteController::class, 'indexParPiste'])->whereNumber('id');
+    Route::post('/pistes/{id}/documents', [DocumentPisteController::class, 'store'])->whereNumber('id');
+    Route::get('/tiers/{id}/documents', [DocumentPisteController::class, 'indexParTiers'])->whereNumber('id');
+    Route::post('/documents/{id}/archiver', [DocumentPisteController::class, 'archiver'])->whereNumber('id');
+
+    Route::get('/tiers/{id}/qualification', [QualificationTiersController::class, 'show'])->whereNumber('id');
+    Route::put('/tiers/{id}/qualification', [QualificationTiersController::class, 'update'])->whereNumber('id');
+
+    Route::get('/planning/semaine', [PlanningController::class, 'semaine']);
 
     Route::get('/actions', [ActionSuiviController::class, 'index']);
     Route::post('/actions', [ActionSuiviController::class, 'store']);
@@ -302,6 +477,26 @@ Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module:suivi', 'contexte
     Route::post('/articles', [ArticleController::class, 'store']);
     Route::post('/articles/import', [ArticleController::class, 'import']);
     Route::patch('/articles/{id}', [ArticleController::class, 'update'])->whereNumber('id');
+
+    // --- Mission dev-backend (ecran 96 « Textes types ») — CRUD complet de
+    // suivi_texte_type. SUPPRESSION PHYSIQUE AUTORISEE (DELETE), a la
+    // difference du reste de ce groupe (RG-22 ne vise pas un texte
+    // d'edition reutilisable) : voir Modules\Suivi\Http\Controllers\
+    // TexteTypeController.
+    //
+    // PLACEMENT : la mission demandait « le meme bloc que les autres
+    // /referentiels/* » (le groupe core, lignes 184-207 plus haut, SANS
+    // middleware module:). DIVERGENCE ASSUMEE ET SIGNALEE : suivi_texte_type
+    // est une table du schema suivi (RG-22 § modele_donnees), et ce groupe
+    // est deja SOUS 'module:suivi' (404, jamais 403, en installation
+    // Pilocom seul) — l'inscrire plutot dans le groupe core ungated
+    // l'exposerait a une filiale qui n'a jamais achete le CRM Groupe. Le
+    // prefixe /referentiels/textes-types est conserve pour la coherence du
+    // nommage cote frontend ; seul le GROUPE de montage differe.
+    Route::get('/referentiels/textes-types', [TexteTypeController::class, 'index']);
+    Route::post('/referentiels/textes-types', [TexteTypeController::class, 'store']);
+    Route::patch('/referentiels/textes-types/{id}', [TexteTypeController::class, 'update'])->whereNumber('id');
+    Route::delete('/referentiels/textes-types/{id}', [TexteTypeController::class, 'destroy'])->whereNumber('id');
 
     // Lot L4b (mission BACKEND-L4b) — lignes de devis, totaux, versions.
     // .claude/orchestration/contrats/API-L4.json fait foi. AUCUNE route
@@ -327,6 +522,15 @@ Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module:suivi', 'contexte
     Route::post('/devis/{id}/soumettre', [ValidationDevisController::class, 'soumettre'])->whereNumber('id');
     Route::post('/devis/{id}/validation', [ValidationDevisController::class, 'decider'])->whereNumber('id');
 
+    // AJOUT (ecart A, ecran 83) — API-L4 chemin additif : l'historique
+    // complet du circuit (toutes les lignes, tous cycles) rejouable A TOUT
+    // MOMENT, pas seulement dans la reponse immediate de soumettre()/
+    // decider(). Autorisation : DevisPolicy::view (meme droit que GET
+    // /devis/{id}, PAS ValidationDevisPolicy::viewAny qui restreint a ce
+    // que l'appelant peut DECIDER — trop etroit pour une simple lecture
+    // d'historique).
+    Route::get('/devis/{id}/validations', [ValidationDevisController::class, 'historique'])->whereNumber('id');
+
     // Lot L4d-2 (mission BACKEND-L4d-2) — generation du PDF du devis.
     // API-L4 fait foi (tag Document, ET-09, ET-12, RG-32, ADR-L4-02,
     // ADR-L4-06, ADR-L4-07). SOUS module:suivi : generer un PDF est une
@@ -336,12 +540,26 @@ Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module:suivi', 'contexte
     Route::post('/devis/{id}/pdf', [PdfDevisController::class, 'generer'])->whereNumber('id');
 
     // Lot L7d (mission L7d) — API-L7.json fait foi. Tableaux de bord de
-    // suivi (EF-12.1, EF-12.2) et indicateurs (EF-12.4). MEME GROUPE que le
-    // reste du module suivi : module:suivi EN PREMIER (404 en installation
-    // « Pilocom seul », jamais 403), contexte.filiale ENSUITE.
+    // suivi (EF-12.1, EF-12.2). MEME GROUPE que le reste du module suivi :
+    // module:suivi EN PREMIER (404 en installation « Pilocom seul », jamais
+    // 403), contexte.filiale ENSUITE. GET /indicateurs (EF-12.4) ET GET
+    // /indicateurs/evolution-mensuelle EN SONT SORTIES (BUG-L7-04,
+    // docs/decisions.md, 22/10/2026) : voir leur propre groupe dedie
+    // 'module.repli_perimetre:suivi' plus bas.
     Route::get('/tableaux-de-bord/commercial', [TableauDeBordController::class, 'commercial']);
+    // ADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur
+    // explicite) — API-L7.json fait foi. MEME GROUPE, MEME MIDDLEWARE que la
+    // route juste au-dessus (module:suivi EN PREMIER, contexte.filiale
+    // ENSUITE) : frequence d'activites jour par jour, pour alimenter un
+    // diagramme frontend.
+    Route::get('/tableaux-de-bord/commercial/frequence-activites', [TableauDeBordController::class, 'frequenceActivites']);
+    // ADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur
+    // explicite — capture d'ecran precise a reproduire, PAS une maquette
+    // generique) — API-L7.json fait foi. MEME GROUPE, MEME MIDDLEWARE que
+    // les deux routes juste au-dessus (module:suivi EN PREMIER, contexte.
+    // filiale ENSUITE) : fiche commerciale complete d'UN commercial.
+    Route::get('/tableaux-de-bord/commercial/fiche', [TableauDeBordController::class, 'fiche']);
     Route::get('/tableaux-de-bord/equipe', [TableauDeBordController::class, 'equipe']);
-    Route::get('/indicateurs', [TableauDeBordController::class, 'indicateurs']);
 
     // Lot L7e (mission L7e) — x-exports « suivi » d'API-L7.json (EF-14.2,
     // ADR-L7-04, ARB-L7-07). CINQ ROUTES EXPLICITES, jamais une route a
@@ -355,6 +573,82 @@ Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module:suivi', 'contexte
     Route::get('/exports/activites', [ExportController::class, 'activites']);
     Route::get('/exports/actions', [ExportController::class, 'actions']);
     Route::get('/exports/devis', [ExportController::class, 'devis']);
+});
+
+/*
+|--------------------------------------------------------------------------
+| Correctif audit-UX F-12 — GET/POST /suivi/pistes/{id}/commentaires-
+| supervision, GROUPE DEDIE
+|--------------------------------------------------------------------------
+|
+| SORTIES du groupe 'module:suivi' ci-dessus (ou elles vivaient depuis leur
+| ajout initial) : un dirigeant_groupe (compte multi-filiale, filiale_id
+| NULL) sans X-Filiale-Id etait rejete en 404 par Modules\Core\Http\
+| Middleware\ModuleActif AVANT MEME D'ATTEINDRE CommentaireSupervisionPolicy
+| (qui, elle, autorise deja correctement ce role via superviseFiliale()) —
+| CU-55 lui est donc inatteignable alors que son compte et ses droits sont
+| corrects (confirme empiriquement : le MEME appel avec X-Filiale-Id force
+| passe le controle de module).
+|
+| 'module.piste_ciblee:suivi' (Modules\Core\Http\Middleware\
+| ModuleActifSurPisteCiblee), PAS 'module.repli_perimetre:suivi' : cette
+| route cible UNE piste precise deja identifiee par {id}, jamais un
+| agregat perimetre-entier — repondre a « le module est-il actif » exige de
+| consulter la filiale DE CETTE PISTE, ni celle (souvent NULL) de
+| l'appelant, ni un repli sur l'ensemble de son perimetre de supervision.
+| NE REMPLACE NI NE MODIFIE 'module' NI 'module.repli_perimetre' : CES DEUX
+| ROUTES SONT LES SEULES DE CE GROUPE (CTRL = 2, meme discipline que
+| Modules\Core\Http\Middleware\ModuleActifSurLePerimetre et BUG-L7-04).
+*/
+Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module.piste_ciblee:suivi', 'contexte.filiale'])->group(function (): void {
+    Route::get('/pistes/{id}/commentaires-supervision', [CommentaireSupervisionController::class, 'index'])->whereNumber('id');
+    Route::post('/pistes/{id}/commentaires-supervision', [CommentaireSupervisionController::class, 'store'])->whereNumber('id');
+});
+
+/*
+|--------------------------------------------------------------------------
+| BUG-L7-04 (docs/decisions.md, 22/10/2026) — GET /suivi/indicateurs et GET
+| /suivi/indicateurs/evolution-mensuelle, GROUPE DEDIE
+|--------------------------------------------------------------------------
+|
+| SORTIES du groupe 'module:suivi' ci-dessus (ou elles vivaient depuis L7d) :
+| un dirigeant_groupe pur (compte multi-filiale, filiale_id NULL) sans
+| X-Filiale-Id etait rejete en 404 par Modules\Core\Http\Middleware\
+| ModuleActif AVANT MEME D'ATTEINDRE le controleur, alors que
+| Modules\Suivi\Http\Controllers\TableauDeBordController::indicateurs()/
+| evolutionMensuelle() savent DEJA agreger sur tout le perimetre
+| (Utilisateur::perimetreCommercial()) quand aucune filiale n'est demandee —
+| la vue par defaut « Toutes les filiales » du frontend etait donc
+| inatteignable pour ce role, meme avec ?filiale_id[] explicite en requete
+| (le blocage se produit AVANT la validation de la requete).
+|
+| 'module.repli_perimetre:suivi' (Modules\Core\Http\Middleware\
+| ModuleActifAvecRepliSurPerimetre) EN PREMIER, comme tout middleware
+| 'module' : filiale UNIQUE resolue (X-Filiale-Id ou filiale_id propre d'un
+| role mono-filiale) -> MEME controle que ModuleActif, comportement
+| INCHANGE ; AUCUNE filiale resolue -> repli sur perimetreDeSupervision(),
+| passage si le module est actif sur AU MOINS UNE de ses filiales. 404 dans
+| les deux cas d'echec, JAMAIS 403 (meme doctrine que ModuleActif).
+| NE REMPLACE NI NE MODIFIE 'module' NI 'module.consolide' : CES DEUX
+| ROUTES SONT LES SEULES DE CE GROUPE (CTRL = 2, meme discipline que
+| Modules\Core\Http\Middleware\ModuleActifSurLePerimetre). Les quatre autres
+| routes du tag « Tableaux de bord suivi » (commercial, commercial/
+| frequence-activites, commercial/fiche, equipe) restent SOUS 'module:suivi'
+| ci-dessus, INCHANGEES : routes a sujet unique, un repli perimetre-entier
+| n'aurait aucun sens semantique sur elles.
+|
+| API-L7.json N'EST PAS MODIFIE : la reponse HTTP attendue (200, agregation
+| perimetre-entier quand aucune filiale n'est demandee) etait DEJA celle
+| documentee par le contrat — seul le gate middleware interne empechait de
+| l'atteindre, aucune rupture ni ajout de signature publique.
+*/
+Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module.repli_perimetre:suivi', 'contexte.filiale'])->group(function (): void {
+    Route::get('/indicateurs', [TableauDeBordController::class, 'indicateurs']);
+    // ADDENDUM (mission BACKEND-suivi, Ecart 1 « Devis emis et acceptes par
+    // mois », 12/10/2026) — API-L7.json fait foi. AVANT /indicateurs n'aurait
+    // aucune incidence (segments distincts), place APRES par lisibilite
+    // (meme racine de chemin).
+    Route::get('/indicateurs/evolution-mensuelle', [TableauDeBordController::class, 'evolutionMensuelle']);
 });
 
 /*
@@ -408,9 +702,15 @@ Route::prefix('v1/pilotage')->middleware(['auth:sanctum', 'module:pilotage', 'co
 |
 | .claude/orchestration/contrats/API-L6.json fait foi. MEME GROUPE DE
 | MIDDLEWARE que L5 (module:pilotage EN PREMIER, avant contexte.filiale et
-| toute Policy). AUCUNE ROUTE DELETE (RG-P20). AUCUNE ROUTE DE MODIFICATION
-| ni DE REVISION n'est publiee (ECART-L6-01, ECART-L6-02, absentes a dessein
-| de docs/api.md).
+| toute Policy). AUCUNE ROUTE DELETE (RG-P20). ECART-L6-01 (route de
+| MODIFICATION) FERME le 25/10/2026 (decision utilisateur) : PATCH
+| /pilotage/hypotheses/{id} delegue a AgregatJeuHypotheses::modifier(), deja
+| ecrit et deja garde par JeuHypothesesPolicy::update(), simplement jamais
+| relie avant cette date. ECART-L6-02 (route de REVISION d'un jeu ACTIF)
+| FERMEE le 26/10/2026 (decision utilisateur) : POST
+| /pilotage/hypotheses/{id}/reviser delegue a RevisionJeuHypotheses::reviser(),
+| deja ecrit et deja teste, simplement jamais relie non plus avant cette
+| date.
 |
 | PIEGE DE ROUTAGE EVITE : /pilotage/cascade (GET) et /pilotage/cascade/simuler
 | (POST) partagent un prefixe mais pas de {id} — aucune ambiguite de
@@ -419,8 +719,10 @@ Route::prefix('v1/pilotage')->middleware(['auth:sanctum', 'module:pilotage', 'co
 Route::prefix('v1/pilotage')->middleware(['auth:sanctum', 'module:pilotage', 'contexte.filiale'])->group(function (): void {
     Route::get('/hypotheses', [HypothesesController::class, 'index']);
     Route::post('/hypotheses', [HypothesesController::class, 'store']);
+    Route::patch('/hypotheses/{id}', [HypothesesController::class, 'modifier'])->whereNumber('id');
     Route::post('/hypotheses/{id}/soumettre', [HypothesesController::class, 'soumettre'])->whereNumber('id');
     Route::post('/hypotheses/{id}/valider', [HypothesesController::class, 'valider'])->whereNumber('id');
+    Route::post('/hypotheses/{id}/reviser', [HypothesesController::class, 'reviser'])->whereNumber('id');
     Route::get('/hypotheses/{id}/observe', [HypothesesController::class, 'observer'])->whereNumber('id');
 
     Route::get('/cascade', [CascadeController::class, 'show']);
@@ -436,6 +738,10 @@ Route::prefix('v1/pilotage')->middleware(['auth:sanctum', 'module:pilotage', 'co
     Route::get('/tableaux-de-bord/commercial', [PilotageTableauDeBordController::class, 'commercial']);
     Route::get('/tableaux-de-bord/responsable', [PilotageTableauDeBordController::class, 'responsable']);
     Route::get('/tableaux-de-bord/direction', [PilotageTableauDeBordController::class, 'direction']);
+    // Ajoute le 2026-10-05 (ecran « Synthese PDF », decision utilisateur) —
+    // meme Policy, meme jeu, memes filtres que la route JSON ci-dessus, voir
+    // Modules\Pilotage\Services\SynthesePdf.
+    Route::get('/tableaux-de-bord/direction/pdf', [PilotageTableauDeBordController::class, 'directionPdf']);
     Route::get('/evolution-mensuelle', [PilotageTableauDeBordController::class, 'evolutionMensuelle']);
 
     // Lot L7e (mission L7e) — x-exports « pilotage » d'API-L7.json
@@ -454,19 +760,27 @@ Route::prefix('v1/pilotage')->middleware(['auth:sanctum', 'module:pilotage', 'co
 | ADR-L7-11)
 |--------------------------------------------------------------------------
 |
-| DEUX groupes DEDIES, chacun UNE SEULE route, portant le middleware NOUVEAU
+| DEUX groupes DEDIES, portant le middleware NOUVEAU
 | 'module.consolide:<module>' (Modules\Core\Http\Middleware\
 | ModuleActifSurLePerimetre) EN PREMIER — jamais 'module:<module>'. Les
 | middlewares 'module' et 'contexte.filiale' des groupes ci-dessus restent
 | INCHANGES AU BIT PRES (CTRL-L7-A). AUCUNE autre route ne rejoint ces deux
-| groupes, ni en L7 ni apres, sans un nouvel addendum
-| (CTRL-L7-B2 = 2, CTRL-L7-B3 = 2).
+| groupes, ni en L7 ni apres, sans un nouvel addendum.
 |
-| X-Filiale-Id RETRECIT la consolidation sur ces deux routes (regle
-| renversee par ADR-L7-11) : le client qui veut le groupe ne l'envoie pas.
+| ADDENDUM (mission BI dirigeant_groupe, 13/10/2026, decision utilisateur
+| explicite) — CTRL-L7-B2 PASSE DE 2 A 3 : /tableaux-de-bord/
+| classement-commerciaux (API-L7 operationId=classementCommerciauxSuivi)
+| REJOINT LE GROUPE v1/suivi CI-DESSOUS, MEME MIDDLEWARE, MEME POLICY
+| (voirGroupe) QUE /groupe — classement des commerciaux de TOUT le
+| perimetre de supervision, AUCUN ?filiale_id ici. CTRL-L7-B3 (groupe
+| pilotage) RESTE A 1, INCHANGE.
+|
+| X-Filiale-Id RETRECIT la consolidation sur ces routes (regle renversee
+| par ADR-L7-11) : le client qui veut le groupe ne l'envoie pas.
 */
 Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module.consolide:suivi', 'contexte.filiale'])->group(function (): void {
     Route::get('/tableaux-de-bord/groupe', [TableauDeBordController::class, 'groupe']);
+    Route::get('/tableaux-de-bord/classement-commerciaux', [TableauDeBordController::class, 'classementCommerciaux']);
 });
 
 Route::prefix('v1/pilotage')->middleware(['auth:sanctum', 'module.consolide:pilotage', 'contexte.filiale'])->group(function (): void {

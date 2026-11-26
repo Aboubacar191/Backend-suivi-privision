@@ -12,7 +12,7 @@ use Modules\Core\Models\Activite;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L2 § modele_donnees « core.activite » — RG-10 : « la date d'une
+ * ARCHI-L2 § modele_donnees « core_activite » — RG-10 : « la date d'une
  * activite n'est jamais dans le futur. Modification libre pendant le delai
  * parametre, puis correctif trace uniquement. » AUCUNE de ces deux regles
  * n'a de contrainte de base qui les porte (now() n'est pas immutable pour un
@@ -121,8 +121,8 @@ class EnregistrementActivite
         if ($date->isFuture()) {
             throw new DonneeInvalideMetier(
                 'date_activite_future',
-                'La date d\'une activite ne peut pas etre dans le futur (RG-10).',
-                ['date_heure' => ['La date d\'une activite ne peut pas etre dans le futur.']],
+                'La date d\'une activité ne peut pas être dans le futur (RG-10).',
+                ['date_heure' => ['La date d\'une activité ne peut pas être dans le futur.']],
             );
         }
     }

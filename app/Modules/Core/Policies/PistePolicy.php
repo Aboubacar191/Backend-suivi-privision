@@ -32,7 +32,7 @@ class PistePolicy
     {
         return RolesCumules::unAuMoins($utilisateur, fn (string $role): bool => match ($role) {
             'commercial' => $piste->porteur_id === $utilisateur->id || $piste->estCoCommercial($utilisateur),
-            'responsable_commercial' => $piste->releveDeLequipe($utilisateur->equipe_id),
+            'responsable_commercial' => $piste->releveDUneDesEquipes($utilisateur->equipeIdsDirigees()),
             'dg_filiale' => $utilisateur->filiale_id !== null && $utilisateur->filiale_id === $piste->filiale_id,
             'dirigeant_groupe' => $utilisateur->superviseFiliale($piste->filiale_id),
             'admin_groupe' => false,
@@ -52,7 +52,7 @@ class PistePolicy
     {
         return RolesCumules::unAuMoins($utilisateur, fn (string $role): bool => match ($role) {
             'commercial' => $piste->porteur_id === $utilisateur->id || $piste->estCoCommercial($utilisateur),
-            'responsable_commercial' => $piste->releveDeLequipe($utilisateur->equipe_id),
+            'responsable_commercial' => $piste->releveDUneDesEquipes($utilisateur->equipeIdsDirigees()),
             'dg_filiale' => $utilisateur->filiale_id !== null && $utilisateur->filiale_id === $piste->filiale_id,
             'admin_groupe' => false,
             default => false,
@@ -66,7 +66,7 @@ class PistePolicy
     {
         return RolesCumules::unAuMoins($utilisateur, fn (string $role): bool => match ($role) {
             'commercial' => $piste->porteur_id === $utilisateur->id || $piste->estCoCommercial($utilisateur),
-            'responsable_commercial' => $piste->releveDeLequipe($utilisateur->equipe_id),
+            'responsable_commercial' => $piste->releveDUneDesEquipes($utilisateur->equipeIdsDirigees()),
             'dg_filiale' => $utilisateur->filiale_id !== null && $utilisateur->filiale_id === $piste->filiale_id,
             'admin_groupe' => false,
             default => false,
@@ -81,7 +81,7 @@ class PistePolicy
     public function changerPorteur(Utilisateur $utilisateur, Piste $piste): bool
     {
         return RolesCumules::unAuMoins($utilisateur, fn (string $role): bool => match ($role) {
-            'responsable_commercial' => $piste->releveDeLequipe($utilisateur->equipe_id),
+            'responsable_commercial' => $piste->releveDUneDesEquipes($utilisateur->equipeIdsDirigees()),
             'dg_filiale' => $utilisateur->filiale_id !== null && $utilisateur->filiale_id === $piste->filiale_id,
             'admin_groupe' => false,
             default => false,
@@ -92,7 +92,7 @@ class PistePolicy
     {
         return RolesCumules::unAuMoins($utilisateur, fn (string $role): bool => match ($role) {
             'commercial' => $piste->porteur_id === $utilisateur->id || $piste->estCoCommercial($utilisateur),
-            'responsable_commercial' => $piste->releveDeLequipe($utilisateur->equipe_id),
+            'responsable_commercial' => $piste->releveDUneDesEquipes($utilisateur->equipeIdsDirigees()),
             'dg_filiale' => $utilisateur->filiale_id !== null && $utilisateur->filiale_id === $piste->filiale_id,
             'admin_groupe' => false,
             default => false,

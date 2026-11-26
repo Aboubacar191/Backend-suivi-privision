@@ -57,7 +57,7 @@ class ParametreFiliale
 
     /**
      * RG-31 — retourne les deux seuils, en FCFA entiers (regle 6 de
-     * CLAUDE.md). Les valeurs de core.parametre_filiale sont contraintes en
+     * CLAUDE.md). Les valeurs de core_parametre_filiale sont contraintes en
      * base a des chaines tout-chiffres pour le type 'entier'/'montant'
      * (chk_parametre_filiale_valeur_entier) : la conversion (int) est donc
      * sans risque de flottant, ce n'est PAS un floatval().
@@ -74,7 +74,7 @@ class ParametreFiliale
         if (! $lignes->has(self::CLE_NIVEAU_1) || ! $lignes->has(self::CLE_NIVEAU_2)) {
             throw new ConflitDonnees(
                 'seuil_validation_devis_absent',
-                "La filiale #{$filialeId} n'a pas les deux seuils de validation de devis configures (RG-31)."
+                "La filiale #{$filialeId} n'a pas les deux seuils de validation de devis configurés (RG-31)."
             );
         }
 
@@ -84,7 +84,7 @@ class ParametreFiliale
         if ($niveau2 <= $niveau1) {
             throw new ConflitDonnees(
                 'seuils_validation_incoherents',
-                "La filiale #{$filialeId} a un seuil de niveau 2 ({$niveau2}) inferieur ou egal au seuil de niveau 1 ({$niveau1})."
+                "La filiale #{$filialeId} a un seuil de niveau 2 ({$niveau2}) inférieur ou égal au seuil de niveau 1 ({$niveau1})."
             );
         }
 

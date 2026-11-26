@@ -14,15 +14,15 @@ use Modules\Core\Models\Concerns\AppartientAFiliale;
 use Modules\Core\Policies\Concerns\RolesCumules;
 
 /**
- * ARCHI-L2 § modele_donnees « core.piste » — docs/schema-donnees.md
+ * ARCHI-L2 § modele_donnees « core_piste » — docs/schema-donnees.md
  * lignes 219-227.
  *
  * AUCUNE colonne equipe_id (ADR-L0-11) : l'equipe d'une piste se DERIVE des
- * intervenants actifs de core.affectation_piste. Pas de scope de derivation
+ * intervenants actifs de core_affectation_piste. Pas de scope de derivation
  * ici : hors perimetre de cette mission (Policies/Services).
  *
  * porteur_id est une valeur COURANTE DENORMALISEE, la source de verite etant
- * core.affectation_piste. L'invariant (porteur_id == utilisateur_id de
+ * core_affectation_piste. L'invariant (porteur_id == utilisateur_id de
  * l'unique ligne role='porteur' AND date_fin IS NULL) est verrouille par
  * Core\Services\AffectationPiste (mission separee), pas par ce modele.
  *
@@ -56,7 +56,7 @@ class Piste extends Model
     /** @use HasFactory<PisteFactory> */
     use HasFactory;
 
-    protected $table = 'core.piste';
+    protected $table = 'core_piste';
 
     protected $fillable = [
         'filiale_id',
@@ -231,7 +231,7 @@ class Piste extends Model
      * ARCHI-L5 § ADR-L5-07 — predicat 'commercial' des Policies de pilotage
      * portant sur un objet « de piste » (entree_pipeline, evaluation,
      * probabilite_historique) : $objet->piste->estIntervenantActif($u),
-     * derive de core.affectation_piste SANS date_fin, porteur OU
+     * derive de core_affectation_piste SANS date_fin, porteur OU
      * co-commercial, jamais une colonne denormalisee. Union de
      * porteur_id === $utilisateur->id et estCoCommercial(), EXACTEMENT le
      * predicat deja recopie six fois dans PistePolicy (view/update/
@@ -256,6 +256,28 @@ class Piste extends Model
             && $this->affectationsActives->contains(
                 fn (AffectationPiste $affectation): bool => $affectation->utilisateur?->equipe_id === $equipeId
             );
+    }
+
+    /**
+     * Variante de releveDeLequipe() pour un responsable_commercial, dont
+     * l'equipe pertinente n'est PAS $utilisateur->equipe_id (appartenance
+     * d'un membre) mais les equipes qu'il DIRIGE
+     * (Utilisateur::equipeIdsDirigees(), core_equipe.responsable_id) —
+     * correctif audit-UX F-05 : un responsable n'est pas necessairement
+     * lui-meme membre de l'equipe qu'il dirige, et passer son equipe_id
+     * (souvent NULL) a releveDeLequipe() la faisait toujours echouer.
+     *
+     * @param  list<int>  $equipeIds
+     */
+    public function releveDUneDesEquipes(array $equipeIds): bool
+    {
+        if ($equipeIds === []) {
+            return false;
+        }
+
+        return $this->affectationsActives->contains(
+            fn (AffectationPiste $affectation): bool => in_array($affectation->utilisateur?->equipe_id, $equipeIds, true)
+        );
     }
 
     /**
@@ -287,23 +309,27 @@ class Piste extends Model
                 $requete->orWhere('porteur_id', $utilisateur->getKey());
                 $requete->orWhereExists(function ($sous) use ($utilisateur): void {
                     $sous->selectRaw('1')
-                        ->from('core.affectation_piste as ap')
-                        ->whereColumn('ap.piste_id', 'core.piste.id')
+                        ->from('core_affectation_piste as ap')
+                        ->whereColumn('ap.piste_id', 'core_piste.id')
                         ->where('ap.role', 'co_commercial')
                         ->whereNull('ap.date_fin')
                         ->where('ap.utilisateur_id', $utilisateur->getKey());
                 });
             }
 
-            if (RolesCumules::unRoleParmi($utilisateur, ['responsable_commercial']) && $utilisateur->equipe_id !== null) {
-                $requete->orWhereExists(function ($sous) use ($utilisateur): void {
-                    $sous->selectRaw('1')
-                        ->from('core.affectation_piste as ap')
-                        ->join('core.utilisateur as u', 'u.id', '=', 'ap.utilisateur_id')
-                        ->whereColumn('ap.piste_id', 'core.piste.id')
-                        ->whereNull('ap.date_fin')
-                        ->where('u.equipe_id', $utilisateur->equipe_id);
-                });
+            if (RolesCumules::unRoleParmi($utilisateur, ['responsable_commercial'])) {
+                $equipeIdsDirigees = $utilisateur->equipeIdsDirigees();
+
+                if ($equipeIdsDirigees !== []) {
+                    $requete->orWhereExists(function ($sous) use ($equipeIdsDirigees): void {
+                        $sous->selectRaw('1')
+                            ->from('core_affectation_piste as ap')
+                            ->join('core_utilisateur as u', 'u.id', '=', 'ap.utilisateur_id')
+                            ->whereColumn('ap.piste_id', 'core_piste.id')
+                            ->whereNull('ap.date_fin')
+                            ->whereIn('u.equipe_id', $equipeIdsDirigees);
+                    });
+                }
             }
 
             if (RolesCumules::unRoleParmi($utilisateur, ['dg_filiale', 'dirigeant_groupe'])) {

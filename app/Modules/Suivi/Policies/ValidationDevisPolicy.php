@@ -44,7 +44,7 @@ class ValidationDevisPolicy
         return RolesCumules::unAuMoins($utilisateur, fn (string $role): bool => match ($role) {
             'commercial' => false,
             'responsable_commercial' => $validation->niveau === 1
-                && $validation->devis->releveDeLequipe($utilisateur->equipe_id)
+                && $validation->devis->releveDUneDesEquipes($utilisateur->equipeIdsDirigees())
                 && $utilisateur->getKey() !== $validation->devis->created_by,
             'dg_filiale' => $utilisateur->filiale_id !== null
                 && $utilisateur->filiale_id === $validation->filiale_id

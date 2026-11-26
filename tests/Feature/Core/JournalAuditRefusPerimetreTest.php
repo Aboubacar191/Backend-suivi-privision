@@ -7,13 +7,15 @@ use Illuminate\Support\Facades\DB;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Groupe;
 use Modules\Core\Models\PerimetreSupervision;
+use Modules\Core\Models\Piste;
+use Modules\Core\Models\Tiers;
 use Modules\Core\Models\Utilisateur;
 use Tests\Support\CreeLesRoles;
 use Tests\TestCase;
 
 /**
  * BUG-L1-01 (QA-L1, iteration 1) — CA-14, RGL1-03, ET-06. Les DEUX chemins
- * qui violaient core.journal_audit.chk_journal_audit_objet (objet_id NULL
+ * qui violaient core_journal_audit.chk_journal_audit_objet (objet_id NULL
  * alors qu'objet_type ne l'etait pas) sont couverts ICI de facon
  * PERMANENTE : un refus de perimetre doit produire, EN BASE, une ligne
  * action='refus_perimetre' portant l'adresse IP — jamais seulement un 403
@@ -65,7 +67,7 @@ class JournalAuditRefusPerimetreTest extends TestCase
         $reponse->assertStatus(403);
         $reponse->assertJsonPath('code', 'RG-06');
 
-        $this->assertDatabaseHas('core.journal_audit', [
+        $this->assertDatabaseHas('core_journal_audit', [
             'utilisateur_id' => $dirigeant->getKey(),
             'action' => 'refus_perimetre',
             'ip' => '198.51.100.42',
@@ -94,7 +96,7 @@ class JournalAuditRefusPerimetreTest extends TestCase
         $reponse->assertStatus(403);
         $reponse->assertJsonPath('code', 'RG-06');
 
-        $this->assertDatabaseHas('core.journal_audit', [
+        $this->assertDatabaseHas('core_journal_audit', [
             'utilisateur_id' => $responsable->getKey(),
             'action' => 'refus_perimetre',
             'ip' => '198.51.100.43',
@@ -104,7 +106,69 @@ class JournalAuditRefusPerimetreTest extends TestCase
         // d'ecriture croisee entre filiales).
         $this->assertSame(
             0,
-            DB::table('core.origine_contact')->where('filiale_id', $filialeB->getKey())->count()
+            DB::table('core_origine_contact')->where('filiale_id', $filialeB->getKey())->count()
         );
+    }
+
+    // Correctif audit-UX F-04 — chemin le plus FREQUENT (dette-bugs.md,
+    // BUG-L4-15 : 6 des 9 refus inter-filiaux mesures) et jusque-la NON
+    // couvert ici : un refus par le Global Scope FiltragePerimetreFiliale
+    // (ligne existante, simplement hors perimetre -> ModelNotFoundException
+    // ordinaire -> 404 RGL1-02), sans passer par aucune Policy explicite.
+    public function test_refus_par_global_scope_sur_ressource_existante_est_journalise(): void
+    {
+        $groupe = Groupe::factory()->create();
+        $filialeA = Filiale::factory()->for($groupe)->create();
+        $filialeB = Filiale::factory()->for($groupe)->create();
+
+        $commercialA = Utilisateur::factory()->for($filialeA, 'filiale')->create();
+        $commercialA->assignRole('commercial');
+        $jeton = $commercialA->createToken('api')->plainTextToken;
+
+        $tiersB = Tiers::factory()->create(['filiale_id' => $filialeB->getKey()]);
+        $pisteB = Piste::factory()->create([
+            'filiale_id' => $filialeB->getKey(),
+            'tiers_id' => $tiersB->getKey(),
+        ]);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$jeton)
+            ->withServerVariables(['REMOTE_ADDR' => '198.51.100.44'])
+            ->getJson('/api/v1/pistes/'.$pisteB->getKey());
+
+        $reponse->assertStatus(404);
+        $reponse->assertJsonPath('code', 'RGL1-02');
+
+        $this->assertDatabaseHas('core_journal_audit', [
+            'utilisateur_id' => $commercialA->getKey(),
+            'action' => 'refus_perimetre',
+            'objet_type' => Piste::class,
+            'objet_id' => $pisteB->getKey(),
+            'ip' => '198.51.100.44',
+        ]);
+    }
+
+    // Un ID qui n'a jamais existe reste un 404 "ordinaire" : rien a
+    // journaliser, ce n'est pas un refus de perimetre.
+    public function test_id_jamais_existant_ne_produit_aucune_ligne_de_refus_perimetre(): void
+    {
+        $groupe = Groupe::factory()->create();
+        $filialeA = Filiale::factory()->for($groupe)->create();
+
+        $commercialA = Utilisateur::factory()->for($filialeA, 'filiale')->create();
+        $commercialA->assignRole('commercial');
+        $jeton = $commercialA->createToken('api')->plainTextToken;
+
+        $idInexistant = 999999;
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$jeton)
+            ->getJson('/api/v1/pistes/'.$idInexistant);
+
+        $reponse->assertStatus(404);
+        $reponse->assertJsonPath('code', 'RGL1-02');
+
+        $this->assertDatabaseMissing('core_journal_audit', [
+            'objet_type' => Piste::class,
+            'objet_id' => $idInexistant,
+        ]);
     }
 }

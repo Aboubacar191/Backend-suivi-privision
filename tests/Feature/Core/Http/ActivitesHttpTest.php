@@ -4,7 +4,9 @@ namespace Tests\Feature\Core\Http;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Modules\Core\Models\Activite;
+use Modules\Core\Models\AffectationPiste;
 use Modules\Core\Models\Contact;
+use Modules\Core\Models\Equipe;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Groupe;
 use Modules\Core\Models\Piste;
@@ -93,6 +95,12 @@ class ActivitesHttpTest extends TestCase
         $reponse->assertStatus(201);
         $reponse->assertJsonPath('piste_id', $piste->getKey());
         $reponse->assertJsonPath('tiers_id', $this->tiers->getKey());
+
+        // Correctif audit-UX F-03 — la fiche detail doit pouvoir afficher le
+        // nom du tiers et l'intitule de la piste, pas seulement leurs ID bruts.
+        $reponse->assertJsonPath('piste.id', (string) $piste->getKey());
+        $reponse->assertJsonPath('piste.titre', $piste->intitule);
+        $reponse->assertJsonPath('nom_compte', $this->tiers->raison_sociale);
     }
 
     public function test_participant_avec_zero_ou_deux_identites_est_refuse(): void
@@ -127,8 +135,8 @@ class ActivitesHttpTest extends TestCase
 
         $reponse->assertStatus(201);
         $this->assertCount(2, $reponse->json('participants'));
-        $this->assertDatabaseHas('core.participant_activite', ['contact_id' => $contact->getKey()]);
-        $this->assertDatabaseHas('core.participant_activite', ['utilisateur_id' => $this->commercial->getKey()]);
+        $this->assertDatabaseHas('core_participant_activite', ['contact_id' => $contact->getKey()]);
+        $this->assertDatabaseHas('core_participant_activite', ['utilisateur_id' => $this->commercial->getKey()]);
     }
 
     /**
@@ -205,5 +213,173 @@ class ActivitesHttpTest extends TestCase
             ->getJson('/api/v1/activites?du=2026-06-10&au=2026-06-01');
 
         $reponse->assertStatus(422);
+    }
+
+    /**
+     * BUG DE SECURITE CORRIGE (fuite entre collegues de la meme filiale) —
+     * sans filtre, un commercial ne doit recevoir que ses propres activites
+     * et celles des pistes ou il est porteur ou co-commercial actif, jamais
+     * celles d'un collegue de la meme filiale sur une piste ou il
+     * n'intervient pas. Modules\Core\Models\Activite::visiblesPar().
+     */
+    public function test_un_commercial_sans_filtre_ne_voit_que_ses_propres_activites(): void
+    {
+        $collegue = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        $collegue->assignRole('commercial');
+
+        $pisteOuJeSuisPorteur = Piste::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->tiers->getKey(),
+            'porteur_id' => $this->commercial->getKey(),
+        ]);
+
+        $pisteOuJeSuisCoCommercial = Piste::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->tiers->getKey(),
+            'porteur_id' => $collegue->getKey(),
+        ]);
+        AffectationPiste::factory()->coCommercial()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'piste_id' => $pisteOuJeSuisCoCommercial->getKey(),
+            'utilisateur_id' => $this->commercial->getKey(),
+        ]);
+
+        $pisteDuCollegueSeul = Piste::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->tiers->getKey(),
+            'porteur_id' => $collegue->getKey(),
+        ]);
+
+        $jeSuisAuteurSansPiste = Activite::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->tiers->getKey(),
+            'type_activite_id' => $this->typeActivite->getKey(),
+            'auteur_id' => $this->commercial->getKey(),
+        ]);
+
+        $collegueSurMaPisteDontJeSuisPorteur = Activite::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->tiers->getKey(),
+            'type_activite_id' => $this->typeActivite->getKey(),
+            'piste_id' => $pisteOuJeSuisPorteur->getKey(),
+            'auteur_id' => $collegue->getKey(),
+        ]);
+
+        $collegueSurPisteOuJeSuisCoCommercial = Activite::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->tiers->getKey(),
+            'type_activite_id' => $this->typeActivite->getKey(),
+            'piste_id' => $pisteOuJeSuisCoCommercial->getKey(),
+            'auteur_id' => $collegue->getKey(),
+        ]);
+
+        $activiteHorsPerimetre = Activite::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->tiers->getKey(),
+            'type_activite_id' => $this->typeActivite->getKey(),
+            'piste_id' => $pisteDuCollegueSeul->getKey(),
+            'auteur_id' => $collegue->getKey(),
+        ]);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->getJson('/api/v1/activites');
+
+        $reponse->assertOk();
+        $ids = array_column($reponse->json('data'), 'id');
+
+        $this->assertContains($jeSuisAuteurSansPiste->getKey(), $ids);
+        $this->assertContains($collegueSurMaPisteDontJeSuisPorteur->getKey(), $ids);
+        $this->assertContains($collegueSurPisteOuJeSuisCoCommercial->getKey(), $ids);
+        $this->assertNotContains($activiteHorsPerimetre->getKey(), $ids, 'Fuite entre collegues de la meme filiale : non corrigee.');
+        $this->assertSame(3, $reponse->json('meta.total'));
+    }
+
+    /**
+     * BUG DE SECURITE CORRIGE — un responsable_commercial ne voit, sans
+     * filtre, que les activites de SON equipe (derivee de l'auteur ou des
+     * intervenants actifs de la piste rattachee), pas celles d'une autre
+     * equipe de la meme filiale.
+     */
+    public function test_un_responsable_commercial_sans_filtre_ne_voit_que_lequipe_de_son_equipe(): void
+    {
+        $equipeA = Equipe::factory()->for($this->filiale, 'filiale')->create();
+        $equipeB = Equipe::factory()->for($this->filiale, 'filiale')->create();
+
+        $responsable = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey(), 'equipe_id' => $equipeA->getKey()]);
+        $responsable->assignRole('responsable_commercial');
+
+        $membreEquipeA = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey(), 'equipe_id' => $equipeA->getKey()]);
+        $membreEquipeB = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey(), 'equipe_id' => $equipeB->getKey()]);
+
+        $pisteDeLequipeA = Piste::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->tiers->getKey(),
+            'porteur_id' => $membreEquipeA->getKey(),
+        ]);
+
+        $pisteDeLequipeB = Piste::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->tiers->getKey(),
+            'porteur_id' => $membreEquipeB->getKey(),
+        ]);
+
+        $activiteDeLequipeAParAuteur = Activite::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->tiers->getKey(),
+            'type_activite_id' => $this->typeActivite->getKey(),
+            'auteur_id' => $membreEquipeA->getKey(),
+        ]);
+
+        $activiteDeLequipeAParPiste = Activite::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->tiers->getKey(),
+            'type_activite_id' => $this->typeActivite->getKey(),
+            'piste_id' => $pisteDeLequipeA->getKey(),
+            'auteur_id' => $membreEquipeB->getKey(),
+        ]);
+
+        $activiteDeLequipeB = Activite::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->tiers->getKey(),
+            'type_activite_id' => $this->typeActivite->getKey(),
+            'piste_id' => $pisteDeLequipeB->getKey(),
+            'auteur_id' => $membreEquipeB->getKey(),
+        ]);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($responsable))
+            ->getJson('/api/v1/activites');
+
+        $reponse->assertOk();
+        $ids = array_column($reponse->json('data'), 'id');
+
+        $this->assertContains($activiteDeLequipeAParAuteur->getKey(), $ids);
+        $this->assertContains($activiteDeLequipeAParPiste->getKey(), $ids);
+        $this->assertNotContains($activiteDeLequipeB->getKey(), $ids, 'Fuite vers une autre equipe de la meme filiale : non corrigee.');
+        $this->assertSame(2, $reponse->json('meta.total'));
+    }
+
+    /**
+     * admin_groupe : nature Commerciale, ensemble VIDE partout dans ce
+     * module (Utilisateur::perimetreCommercial(), ActivitePolicy::view()).
+     * La LISTE doit refleter la meme absence d'octroi.
+     */
+    public function test_un_admin_groupe_sans_filtre_ne_voit_aucune_activite(): void
+    {
+        $admin = Utilisateur::factory()->compteGroupe()->create();
+        $admin->assignRole('admin_groupe');
+
+        Activite::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->tiers->getKey(),
+            'type_activite_id' => $this->typeActivite->getKey(),
+            'auteur_id' => $this->commercial->getKey(),
+        ]);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($admin))
+            ->getJson('/api/v1/activites');
+
+        $reponse->assertOk();
+        $this->assertSame([], $reponse->json('data'));
+        $this->assertSame(0, $reponse->json('meta.total'));
     }
 }

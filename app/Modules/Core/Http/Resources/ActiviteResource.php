@@ -30,6 +30,21 @@ class ActiviteResource extends JsonResource
             'filiale_id' => $this->filiale_id,
             'piste_id' => $this->piste_id,
             'tiers_id' => $this->tiers_id,
+            // Correctif audit-UX F-03 — la fiche detail n'affichait que les
+            // identifiants bruts (piste_id/tiers_id), jamais leur intitule /
+            // raison sociale, alors que les deux relations existent deja sur
+            // Activite (Modules\Core\Models\Activite::piste()/tiers()) :
+            // crm-b2b-frontend les attend deja sous ces memes noms
+            // (activite-liste.component.ts lit `a.piste?.titre` et
+            // `a.nom_compte`), seule la Resource ne les projetait pas.
+            'piste' => $this->whenLoaded(
+                'piste',
+                fn () => $this->piste === null ? null : [
+                    'id' => (string) $this->piste->id,
+                    'titre' => $this->piste->intitule,
+                ],
+            ),
+            'nom_compte' => $this->whenLoaded('tiers', fn () => $this->tiers?->raison_sociale),
             'type_activite' => $this->whenLoaded(
                 'typeActivite',
                 fn () => $this->typeActivite === null ? null : new ReferentielResumeResource($this->typeActivite),

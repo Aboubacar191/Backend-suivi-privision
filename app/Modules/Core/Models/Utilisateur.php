@@ -15,7 +15,7 @@ use Modules\Core\Policies\Concerns\RolesCumules;
 use Spatie\Permission\Traits\HasRoles;
 
 /**
- * ARCHI-L1 § modele_donnees « core.utilisateur » et ADR-L1-01 : SEUL modele
+ * ARCHI-L1 § modele_donnees « core_utilisateur » et ADR-L1-01 : SEUL modele
  * authentifiable de l'application. REMPLACE App\Models\User (supprime), qui
  * n'est plus reference nulle part.
  *
@@ -37,7 +37,7 @@ class Utilisateur extends Authenticatable implements ExposeFilialesAutorisees
     use HasRoles;
     use Notifiable;
 
-    protected $table = 'core.utilisateur';
+    protected $table = 'core_utilisateur';
 
     /**
      * AUCUNE colonne remember_token (docs/schema-donnees.md, non
@@ -150,6 +150,21 @@ class Utilisateur extends Authenticatable implements ExposeFilialesAutorisees
     }
 
     /**
+     * Identifiants des equipes DIRIGEES (core_equipe.responsable_id), par
+     * opposition a $this->equipe_id qui decrit l'appartenance d'un MEMBRE.
+     * Un responsable_commercial qui dirige une equipe n'est pas forcement
+     * lui-meme membre de cette equipe : $this->equipe_id vaut alors NULL,
+     * et toute Policy/scope qui l'utilise pour trouver « l'equipe du
+     * responsable » ne trouve jamais rien (BUG audit-UX F-05/F-06).
+     *
+     * @return list<int>
+     */
+    public function equipeIdsDirigees(): array
+    {
+        return $this->equipesResponsable()->pluck('id')->all();
+    }
+
+    /**
      * @return HasMany<PerimetreSupervision, $this>
      */
     public function perimetreSupervision(): HasMany
@@ -160,8 +175,8 @@ class Utilisateur extends Authenticatable implements ExposeFilialesAutorisees
     /**
      * ARCHI-L1 § filtres_cumules.filtre_2_perimetre.filialesAutorisees —
      * union des ensembles de chaque role porte (conventions.roles_cumules) :
-     *   - admin_groupe : toutes les filiales (core.filiale) ;
-     *   - dirigeant_groupe : core.perimetre_supervision (peut etre VIDE — il
+     *   - admin_groupe : toutes les filiales (core_filiale) ;
+     *   - dirigeant_groupe : core_perimetre_supervision (peut etre VIDE — il
      *     ne voit alors rien, et surtout pas tout, cas limite n.2) ;
      *   - commercial / responsable_commercial / dg_filiale : sa propre
      *     filiale.
@@ -186,14 +201,14 @@ class Utilisateur extends Authenticatable implements ExposeFilialesAutorisees
         if ($this->hasRole('dirigeant_groupe')) {
             // ARCHI-L7-ADDENDUM, ADR-L7-11 decision (7) — appelle
             // perimetreDeSupervision() au lieu de relire
-            // core.perimetre_supervision : STRICTEMENT EQUIVALENT a
+            // core_perimetre_supervision : STRICTEMENT EQUIVALENT a
             // l'interieur de ce `if` (meme table, meme filtre, meme
             // colonne), et l'appel partage desormais la memoisation de
             // perimetreDeSupervision() au lieu de relire la table une
             // seconde fois. SANS cette de-duplication, Modules\Core\Http\
             // Middleware\ModuleActifSurLePerimetre (qui appelle
             // perimetreDeSupervision()) suivi du Global Scope (qui appelle
-            // filialesAutorisees()) liraient core.perimetre_supervision
+            // filialesAutorisees()) liraient core_perimetre_supervision
             // DEUX FOIS sur le chemin de consolidation, aggravant
             // BUG-L1-12 sur les deux routes les plus lourdes du lot.
             $filiales = array_merge($filiales, $this->perimetreDeSupervision());
@@ -208,7 +223,7 @@ class Utilisateur extends Authenticatable implements ExposeFilialesAutorisees
 
     /**
      * NULL pour un compte groupe (dirigeant_groupe, admin_groupe) —
-     * docs/schema-donnees.md § core.utilisateur.
+     * docs/schema-donnees.md § core_utilisateur.
      */
     public function filialeId(): ?int
     {
@@ -217,7 +232,7 @@ class Utilisateur extends Authenticatable implements ExposeFilialesAutorisees
 
     /**
      * ARCHI-L1-ADDENDUM, ADR-L1-11 point (3) — lecture NUE de
-     * core.perimetre_supervision pour cet utilisateur, SANS AUCUNE UNION.
+     * core_perimetre_supervision pour cet utilisateur, SANS AUCUNE UNION.
      * Rend [] si le compte ne porte pas dirigeant_groupe (et pour tout
      * autre compte : cas limite n.2 de SPEC-L1, un perimetre vide est un
      * etat legitime). C'est la SEULE lecture SQL de perimetre du systeme :
@@ -329,7 +344,7 @@ class Utilisateur extends Authenticatable implements ExposeFilialesAutorisees
     }
 
     /**
-     * ADR-L1-04 (contrat gele) — core.utilisateur N'UTILISE PAS
+     * ADR-L1-04 (contrat gele) — core_utilisateur N'UTILISE PAS
      * AppartientAFiliale ni son Global Scope : la regle de visibilite n'est
      * pas « la filiale » mais « selon le role : son equipe, sa filiale, ou
      * tout ». Seul point d'entree autorise pour lister des utilisateurs

@@ -65,7 +65,7 @@ use Tests\TestCase;
  * MECANISME MESURE (docs/securite-droits.md § 2, ordre des trois filtres) :
  * module actif -> perimetre (Global Scope
  * Modules\Core\Models\Scopes\FiltragePerimetreFiliale) -> role (Policy).
- * suivi.article, suivi.ligne_devis, suivi.validation_devis et core.devis
+ * suivi_article, suivi_ligne_devis, suivi_validation_devis et core_devis
  * sont de nature COMMERCIALE : leur Global Scope lit perimetreCommercial(),
  * vide pour ce compte, donc whereIn('filiale_id', []) — zero ligne. Sur un
  * chemin portant {id}, le controleur commence par un findOrFail() soumis a
@@ -252,7 +252,7 @@ class CodesRefusAdminGroupeL4Test extends TestCase
     private function assertRefusDePolicy(TestResponse $reponse): void
     {
         $reponse->assertJsonPath('code', 'RG-06');
-        $reponse->assertJsonPath('message', "Cette action n'est pas autorisee.");
+        $reponse->assertJsonPath('message', "Cette action n'est pas autorisée.");
     }
 
     /**
@@ -317,8 +317,8 @@ class CodesRefusAdminGroupeL4Test extends TestCase
      * Cette sonde MESURE la premiere moitie de cette phrase : sous
      * l'identite de l'admin_groupe (contexte restreint a la filiale, comme
      * le fait le middleware 'contexte.filiale'), le Global Scope rend
-     * l'ensemble VIDE sur core.devis, suivi.article, suivi.ligne_devis et
-     * suivi.validation_devis — ALORS QUE les lignes existent bel et bien en
+     * l'ensemble VIDE sur core_devis, suivi_article, suivi_ligne_devis et
+     * suivi_validation_devis — ALORS QUE les lignes existent bel et bien en
      * base (comptage SQL direct, hors Eloquent).
      *
      * Sans elle, on constaterait un 404 sans avoir montre que la recherche
@@ -330,10 +330,10 @@ class CodesRefusAdminGroupeL4Test extends TestCase
         $this->devisEnValidationAvecLigneEnAttente();
 
         // Les lignes EXISTENT : comptage SQL direct, hors Global Scope.
-        $this->assertGreaterThan(0, DB::table('suivi.article')->count());
-        $this->assertGreaterThan(0, DB::table('core.devis')->count());
-        $this->assertGreaterThan(0, DB::table('suivi.ligne_devis')->count());
-        $this->assertGreaterThan(0, DB::table('suivi.validation_devis')->count());
+        $this->assertGreaterThan(0, DB::table('suivi_article')->count());
+        $this->assertGreaterThan(0, DB::table('core_devis')->count());
+        $this->assertGreaterThan(0, DB::table('suivi_ligne_devis')->count());
+        $this->assertGreaterThan(0, DB::table('suivi_validation_devis')->count());
 
         Auth::forgetGuards();
         Auth::login($this->admin);

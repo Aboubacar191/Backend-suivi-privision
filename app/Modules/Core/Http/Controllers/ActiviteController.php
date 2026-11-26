@@ -22,7 +22,7 @@ use Modules\Core\Services\ServiceParticipantActivite;
  */
 class ActiviteController extends ControllerAbstrait
 {
-    private const RELATIONS = ['typeActivite', 'auteur', 'participants.contact', 'participants.utilisateur'];
+    private const RELATIONS = ['typeActivite', 'auteur', 'piste', 'tiers', 'participants.contact', 'participants.utilisateur'];
 
     public function __construct(
         private readonly EnregistrementActivite $enregistrement,
@@ -41,7 +41,12 @@ class ActiviteController extends ControllerAbstrait
             'au' => ['sometimes', 'date', 'after_or_equal:du'],
         ]);
 
-        $query = Activite::query()->with(self::RELATIONS);
+        // BUG DE SECURITE CORRIGE : Activite::visiblesPar() restreint
+        // desormais la LISTE a la meme semantique que ActivitePolicy::view()
+        // (appartientA()/releveDeLequipe()), au lieu du seul Global Scope de
+        // filiale. Voir le docbloc de Activite::visiblesPar() pour le detail
+        // de la fuite constatee et de la fermeture appliquee.
+        $query = Activite::visiblesPar($this->utilisateurCourant($request))->with(self::RELATIONS);
 
         if (($pisteId = $request->integer('piste_id')) > 0) {
             $query->where('piste_id', $pisteId);

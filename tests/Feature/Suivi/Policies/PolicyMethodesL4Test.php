@@ -60,6 +60,10 @@ class PolicyMethodesL4Test extends TestCase
 
         $this->responsable = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey(), 'equipe_id' => $this->equipe->getKey()]);
         $this->responsable->assignRole('responsable_commercial');
+        // Le responsable DIRIGE l'equipe (core_equipe.responsable_id) : correctif
+        // audit-UX F-05/F-06, sans quoi ValidationDevisPolicy::valider() ne
+        // trouvait jamais l'equipe du responsable via son seul equipe_id.
+        $this->equipe->update(['responsable_id' => $this->responsable->getKey()]);
 
         $this->dgFiliale = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
         $this->dgFiliale->assignRole('dg_filiale');

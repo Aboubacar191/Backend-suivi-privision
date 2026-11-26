@@ -2,14 +2,18 @@
 
 namespace Modules\Core\Services;
 
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Modules\Core\Models\Concerns\AppartientAFiliale;
 use Modules\Core\Models\JournalAudit as JournalAuditModele;
+use Modules\Core\Models\Scopes\FiltragePerimetreFiliale;
 
 /**
  * ARCHI-L1 § filtres_cumules.filtre_2_perimetre.journalisation_du_refus.
  *
- * Point d'ecriture UNIQUE de core.journal_audit. Les Policies ne l'appellent
+ * Point d'ecriture UNIQUE de core_journal_audit. Les Policies ne l'appellent
  * pas a la main : elles passent par
  * Modules\Core\Policies\Concerns\VerifiePerimetre::dansLePerimetre(), qui
  * appelle refusPerimetre() puis rend false. Le middleware
@@ -82,7 +86,7 @@ class JournalAudit
      * Ecriture generale, utilisee par les autres services (connexion,
      * echec_connexion, deconnexion, desactivation_utilisateur,
      * modification_perimetre, activation_module — ARCHI-L1 § modele_donnees
-     * « core.journal_audit »).
+     * « core_journal_audit »).
      *
      * @param  array<string, mixed>|null  $avant
      * @param  array<string, mixed>|null  $apres
@@ -122,6 +126,72 @@ class JournalAudit
                 'objet_id' => $objetId,
                 'exception' => $exception->getMessage(),
             ]);
+        }
+    }
+
+    /**
+     * Correctif audit-UX F-04 — un refus d'acces inter-filiale par le Global
+     * Scope Modules\Core\Models\Scopes\FiltragePerimetreFiliale se traduit
+     * par une ModelNotFoundException ORDINAIRE (la ligne est simplement
+     * absente du jeu de resultats scope) : il ne passe par AUCUN des points
+     * d'ecriture ci-dessus (ni VerifiePerimetre::dansLePerimetre() — refus
+     * EXPLICITE d'une Policy -, ni ContexteFiliale — X-Filiale-Id force).
+     * docs/securite-droits.md § 4 promet pourtant qu'« un acces refuse par
+     * perimetre est journalise » SANS distinguer la voie (403 explicite ou
+     * 404 par Global Scope) — et dette-bugs.md::BUG-L4-15 mesure que la voie
+     * 404-par-Global-Scope est la PLUS frequente (6 chemins sur 9 mesures).
+     *
+     * Point d'entree UNIQUE (bootstrap/app.php, renderer
+     * Symfony\...\NotFoundHttpException) : AUCUN des ~70 sites
+     * `::query()->findOrFail()` du depot n'est modifie — c'est precisement
+     * le but d'un Global Scope que son effet de bord (ici la journalisation
+     * du refus qu'il vient de produire) ne depende pas de chaque site
+     * d'appel. Handler::prepareException() (Laravel) conserve la
+     * ModelNotFoundException d'origine comme `getPrevious()` de la
+     * NotFoundHttpException qu'il construit : c'est elle qu'on recoit ici.
+     *
+     * AUCUN oracle ajoute : la reponse HTTP (toujours 404 RGL1-02, identique
+     * que la cause soit un ID jamais existe ou une ligne hors perimetre)
+     * n'est jamais influencee par cette methode, qui n'a QUE l'effet de bord
+     * d'ecrire le journal quand la ligne EXISTE reellement ailleurs (sinon
+     * ce n'est pas un refus de perimetre, juste une ressource absente, et il
+     * n'y a rien a journaliser).
+     */
+    public function journaliserSiRefusDeFiltragePerimetre(?\Throwable $cause, string $ip): void
+    {
+        if (! $cause instanceof ModelNotFoundException) {
+            return;
+        }
+
+        $utilisateur = Auth::user();
+        if ($utilisateur === null) {
+            return;
+        }
+
+        $modeleClasse = $cause->getModel();
+        if (! class_exists($modeleClasse) || ! in_array(AppartientAFiliale::class, class_uses_recursive($modeleClasse), true)) {
+            return;
+        }
+
+        foreach ($cause->getIds() as $id) {
+            $ligne = $modeleClasse::query()
+                ->withoutGlobalScope(FiltragePerimetreFiliale::class)
+                ->whereKey($id)
+                ->first();
+
+            // Genuinement absente (jamais existe, ou supprimee) : pas un
+            // refus de perimetre, rien a journaliser.
+            if ($ligne === null) {
+                continue;
+            }
+
+            $this->refusPerimetre(
+                utilisateurId: $utilisateur->getKey(),
+                filialeVisee: $ligne->getAttribute('filiale_id'),
+                objetType: $modeleClasse,
+                objetId: $ligne->getKey(),
+                ip: $ip,
+            );
         }
     }
 

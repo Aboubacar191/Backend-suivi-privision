@@ -10,7 +10,10 @@ use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Modules\Core\Http\Middleware\ContexteFiliale;
 use Modules\Core\Http\Middleware\ModuleActif;
+use Modules\Core\Http\Middleware\ModuleActifAvecRepliSurPerimetre;
 use Modules\Core\Http\Middleware\ModuleActifSurLePerimetre;
+use Modules\Core\Http\Middleware\ModuleActifSurPisteCiblee;
+use Modules\Core\Services\JournalAudit;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -54,6 +57,17 @@ return Application::configure(basePath: dirname(__DIR__))
             // routes de consolidation (CTRL-L7-B2 = 2). ModuleActif
             // ci-dessus reste INCHANGE AU BIT PRES (CTRL-L7-A).
             'module.consolide' => ModuleActifSurLePerimetre::class,
+            // BUG-L7-04 (docs/decisions.md, 22/10/2026) — cablage HYBRIDE,
+            // reserve EXCLUSIVEMENT a GET /suivi/indicateurs et GET /suivi/
+            // indicateurs/evolution-mensuelle (routes/api.php, CTRL = 2
+            // routes). ModuleActif ET ModuleActifSurLePerimetre ci-dessus
+            // restent INCHANGES.
+            'module.repli_perimetre' => ModuleActifAvecRepliSurPerimetre::class,
+            // Correctif audit-UX F-12 — cablage RESERVE EXCLUSIVEMENT a
+            // GET/POST /suivi/pistes/{id}/commentaires-supervision
+            // (routes/api.php). ModuleActif ET ModuleActifAvecRepliSurPerimetre
+            // ci-dessus restent INCHANGES.
+            'module.piste_ciblee' => ModuleActifSurPisteCiblee::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
@@ -91,7 +105,7 @@ return Application::configure(basePath: dirname(__DIR__))
             return response()->json([
                 'message' => $message !== '' && $message !== 'This action is unauthorized.'
                     ? $message
-                    : 'Cette action n\'est pas autorisee.',
+                    : 'Cette action n\'est pas autorisée.',
                 'code' => 'RG-06',
             ], 403);
         });
@@ -103,10 +117,26 @@ return Application::configure(basePath: dirname(__DIR__))
         // action_requise BUG-L1-02). Il n'a jamais ete atteint ; le
         // renderer NotFoundHttpException ci-dessous couvre deja les deux cas
         // (route absente ET findOrFail en echec) avec le meme code RGL1-02.
-        $exceptions->render(fn (NotFoundHttpException $e, Request $request): JsonResponse => response()->json([
-            'message' => 'Ressource introuvable.',
-            'code' => 'RGL1-02',
-        ], 404));
+        //
+        // Correctif audit-UX F-04 — getPrevious() recupere ICI la
+        // ModelNotFoundException d'origine (conservee par
+        // Handler::prepareException() avant la conversion decrite
+        // ci-dessus) : c'est le SEUL endroit ou elle est encore accessible,
+        // et donc le point d'entree unique pour journaliser un refus de
+        // perimetre par Global Scope (Modules\Core\Services\JournalAudit::
+        // journaliserSiRefusDeFiltragePerimetre(), docs/securite-droits.md
+        // § 4). La reponse JSON reste BYTE-IDENTIQUE : aucun oracle ajoute.
+        $exceptions->render(function (NotFoundHttpException $e, Request $request): JsonResponse {
+            app(JournalAudit::class)->journaliserSiRefusDeFiltragePerimetre(
+                $e->getPrevious(),
+                $request->ip() ?? '',
+            );
+
+            return response()->json([
+                'message' => 'Ressource introuvable.',
+                'code' => 'RGL1-02',
+            ], 404);
+        });
 
         $exceptions->render(fn (ValidationException $e, Request $request): JsonResponse => response()->json([
             'message' => 'Les donnees sont invalides.',

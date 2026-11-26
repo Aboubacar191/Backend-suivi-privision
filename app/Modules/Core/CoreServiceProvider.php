@@ -7,6 +7,7 @@ use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 use Laravel\Sanctum\Sanctum;
 use Modules\Core\Console\Commands\PurgerNotifications;
+use Modules\Core\Console\Commands\ReattribuerAdministrateurFilialeVersDgFiliale;
 use Modules\Core\Contracts\EmetteurNotification;
 use Modules\Core\Contracts\FournisseurComptesDetenus;
 use Modules\Core\Contracts\FournisseurCouvertureDecisionnelle;
@@ -20,6 +21,7 @@ use Modules\Core\Models\Equipe;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\FonctionDecisionnelle;
 use Modules\Core\Models\Groupe;
+use Modules\Core\Models\JournalAudit;
 use Modules\Core\Models\ModuleFiliale;
 use Modules\Core\Models\MotifPerte;
 use Modules\Core\Models\Notification;
@@ -34,6 +36,7 @@ use Modules\Core\Policies\DevisPolicy;
 use Modules\Core\Policies\EquipePolicy;
 use Modules\Core\Policies\FilialePolicy;
 use Modules\Core\Policies\GroupePolicy;
+use Modules\Core\Policies\JournalAuditPolicy;
 use Modules\Core\Policies\ModuleFilialePolicy;
 use Modules\Core\Policies\NotificationPolicy;
 use Modules\Core\Policies\PistePolicy;
@@ -42,9 +45,9 @@ use Modules\Core\Policies\TiersPolicy;
 use Modules\Core\Policies\UtilisateurPolicy;
 use Modules\Core\Services\EmissionNotification;
 use Modules\Core\Services\ParametresFilialeEnBase;
+use Modules\Core\Services\PortefeuillePistes;
 use Modules\Core\Services\Repli\ComptesDetenusIndisponibles;
 use Modules\Core\Services\Repli\CouvertureIndisponible;
-use Modules\Core\Services\Repli\PortefeuillePistesIndisponible;
 
 /**
  * Point d'entree du module core (app/Modules/Core).
@@ -64,10 +67,16 @@ class CoreServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        // ARCHI-L1 § contrats_reportes.RG_23_et_EF_1_7, ADR-L1-07 — replis
-        // par defaut, jusqu'a ce que L2 (pistes) et L3 (comptes) les
-        // remplacent dans leurs propres ServiceProvider.
-        $this->app->bind(FournisseurPortefeuillePistes::class, PortefeuillePistesIndisponible::class);
+        // ARCHI-L1 § contrats_reportes.RG_23_et_EF_1_7, ADR-L1-07 — repli
+        // d'origine jusqu'a ce que L2 (pistes) et L3 (comptes) remplacent la
+        // liaison. core_piste appartient a Core (ADR-L0-11), sans dependre
+        // d'aucun module optionnel : contrairement a FournisseurComptesDetenus
+        // (rebranche dans SuiviServiceProvider), l'implementation reelle des
+        // pistes est donc liee ICI MEME, dans Core. Correctif audit-UX F-11 :
+        // le repli etait reste en place malgre core_piste existant depuis L2,
+        // laissant RG-23 s'autoriser tacitement sur une verification
+        // indeterminee plutot que de refuser.
+        $this->app->bind(FournisseurPortefeuillePistes::class, PortefeuillePistes::class);
         $this->app->bind(FournisseurComptesDetenus::class, ComptesDetenusIndisponibles::class);
 
         // ARCHI-L3 § ADR-L3-02 — repli par defaut, jusqu'a ce que L3 (suivi)
@@ -75,7 +84,7 @@ class CoreServiceProvider extends ServiceProvider
         // comportement d'une installation « Pilocom seul » (EF-P1.5).
         $this->app->bind(FournisseurCouvertureDecisionnelle::class, CouvertureIndisponible::class);
 
-        // ADR-L6-08, BUG-L6-01 — core.parametre_filiale est migree depuis
+        // ADR-L6-08, BUG-L6-01 — core_parametre_filiale est migree depuis
         // L4 (2026_09_18_000052) : le contrat est desormais lie a
         // l'implementation REELLE qui LIT la table, avec repli sur
         // Modules\Core\Services\Repli\ParametresFilialeParDefaut (le DEFAUT
@@ -84,7 +93,7 @@ class CoreServiceProvider extends ServiceProvider
         // POUR LA DUREE DE LA REQUETE, jamais persistee entre requetes.
         $this->app->singleton(ResolveurParametreFiliale::class, ParametresFilialeEnBase::class);
 
-        // ARCHI-L7 § ADR-L7-01 -- UNIQUE ecrivain de core.notification pour
+        // ARCHI-L7 § ADR-L7-01 -- UNIQUE ecrivain de core_notification pour
         // tout le projet. suivi et pilotage n'injectent QUE cette interface
         // (jamais Modules\Core\Models\Notification directement) : c'est ce
         // qui maintient a zero, sans amenagement, les seuils
@@ -115,12 +124,19 @@ class CoreServiceProvider extends ServiceProvider
      * n'est pas le repertoire par defaut app/Console/Commands que Laravel
      * decouvre tout seul : l'enregistrement explicite est necessaire, meme
      * patron que Modules\Pilotage\PilotageServiceProvider::enregistrerCommandes().
+     *
+     * ReattribuerAdministrateurFilialeVersDgFiliale (14/10/2026) : commande
+     * UNE FOIS, PAS planifiee (a la difference de PurgerNotifications) —
+     * vehicule du correctif de donnees qui precede la suppression du role
+     * administrateur_filiale de RolesSeeder. Reste enregistree apres son
+     * execution (idempotente, inoffensive sur un rejeu).
      */
     private function enregistrerCommandes(): void
     {
         if ($this->app->runningInConsole()) {
             $this->commands([
                 PurgerNotifications::class,
+                ReattribuerAdministrateurFilialeVersDgFiliale::class,
             ]);
         }
     }
@@ -129,7 +145,7 @@ class CoreServiceProvider extends ServiceProvider
      * ARCHI-L1 § filtres_cumules.filtre_3_role — une Policy par modele,
      * ReferentielPolicy enregistree cinq fois (ADR-L1-06).
      *
-     * ARCHI-L1-ADDENDUM, ADR-L1-12 — core.perimetre_supervision N'A PAS de
+     * ARCHI-L1-ADDENDUM, ADR-L1-12 — core_perimetre_supervision N'A PAS de
      * Policy propre, VOLONTAIREMENT : l'autorisation de voir/gerer le
      * perimetre d'un utilisateur est deja portee, seule, par
      * UtilisateurPolicy::voirPerimetre/gererPerimetre (le sujet reel de
@@ -138,7 +154,7 @@ class CoreServiceProvider extends ServiceProvider
      * IDENTIQUE, jamais atteinte par aucune route (mesuree par sonde de
      * substitution, storage/app/qa-l1/C5-SONDE-POLICY.txt) : supprimee ici
      * plutot que maintenue morte. Un Gate::allows() sur
-     * core.perimetre_supervision refuse donc par defaut pour TOUS les
+     * core_perimetre_supervision refuse donc par defaut pour TOUS les
      * roles (comportement Laravel standard, desormais teste explicitement —
      * voir tests/Feature/Core/PerimetreSupervisionSansPolicyTest.php).
      */
@@ -172,6 +188,12 @@ class CoreServiceProvider extends ServiceProvider
         // TableauDeBordPolicy et ExportPolicy de suivi et de pilotage, sont
         // enregistrees sur leur classe de Service).
         Gate::policy(Notification::class, NotificationPolicy::class);
+
+        // Ecran s35 « Journal d'audit », ajoute le 2026-10-01 (decision
+        // utilisateur). Voir JournalAuditPolicy pour la justification du
+        // perimetre (admin_groupe, dg_filiale uniquement — administrateur_
+        // filiale est supprime le 14/10/2026, voir RolesSeeder).
+        Gate::policy(JournalAudit::class, JournalAuditPolicy::class);
     }
 
     /**

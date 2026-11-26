@@ -33,7 +33,7 @@ class EmissionDevisRequest extends FormRequest
             $dateEmission = $this->input('date_emission');
 
             if ($dateEmission !== null && Carbon::parse($dateEmission)->isFuture()) {
-                $validator->errors()->add('date_emission', "La date d'emission ne peut pas etre dans le futur.");
+                $validator->errors()->add('date_emission', "La date d'émission ne peut pas être dans le futur.");
             }
         });
     }

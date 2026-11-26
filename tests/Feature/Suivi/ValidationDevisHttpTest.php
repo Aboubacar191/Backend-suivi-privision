@@ -86,6 +86,13 @@ class ValidationDevisHttpTest extends TestCase
         ]);
         $utilisateur->assignRole($role);
 
+        // Correctif audit-UX F-05/F-06 : un responsable_commercial decide
+        // pour l'equipe qu'il DIRIGE (core_equipe.responsable_id), jamais
+        // pour celle dont $utilisateur->equipe_id le dit simple membre.
+        if ($role === 'responsable_commercial' && $equipe !== null) {
+            $equipe->update(['responsable_id' => $utilisateur->getKey()]);
+        }
+
         return $utilisateur;
     }
 
@@ -521,6 +528,67 @@ class ValidationDevisHttpTest extends TestCase
 
         $reponse = $this->requeteAvec($responsable)
             ->postJson('/api/v1/suivi/devis/'.$devis->getKey().'/validation', ['decision' => 'approuve']);
+
+        $reponse->assertStatus(404);
+    }
+
+    // ------------------------------------------------------------------
+    // ECART A — GET /suivi/devis/{id}/validations, historique rejouable
+    // a tout moment (AJOUT ADDITIF).
+    // ------------------------------------------------------------------
+
+    /**
+     * VIDE avant soumission (pas une erreur), COMPLET apres soumission ET
+     * apres decision, avec `createur` present sur CHAQUE ligne — meme
+     * apres que le devis a quitte 'en_validation' (ce qu'aucun autre GET
+     * ne permettait de relire a posteriori).
+     */
+    public function test_historique_validations_vide_avant_soumission_puis_complet_apres(): void
+    {
+        $auteur = $this->creerUtilisateur($this->filialeA, 'commercial', $this->equipeA);
+        $devis = $this->creerDevisAvecLigne($this->filialeA, $auteur, 100_000, null); // ligne_hors_catalogue
+
+        // (1) Jamais soumis : liste VIDE, 200, pas 404.
+        $avant = $this->requeteAvec($auteur)->getJson('/api/v1/suivi/devis/'.$devis->getKey().'/validations');
+        $avant->assertStatus(200);
+        $avant->assertJsonPath('data', []);
+
+        $this->requeteAvec($auteur)->postJson('/api/v1/suivi/devis/'.$devis->getKey().'/soumettre')->assertStatus(202);
+
+        // (2) Apres soumission : une ligne 'en_attente', niveau 1, createur
+        // present (c'est l'auteur, jamais null).
+        $apresSoumission = $this->requeteAvec($auteur)->getJson('/api/v1/suivi/devis/'.$devis->getKey().'/validations');
+        $apresSoumission->assertStatus(200);
+        $apresSoumission->assertJsonCount(1, 'data');
+        $apresSoumission->assertJsonPath('data.0.decision', 'en_attente');
+        $apresSoumission->assertJsonPath('data.0.valideur', null);
+        $apresSoumission->assertJsonPath('data.0.createur.id', $auteur->getKey());
+
+        $responsable = $this->creerUtilisateur($this->filialeA, 'responsable_commercial', $this->equipeA);
+        $this->requeteAvec($responsable)
+            ->postJson('/api/v1/suivi/devis/'.$devis->getKey().'/validation', ['decision' => 'approuve', 'commentaire' => 'Conforme.'])
+            ->assertStatus(200);
+
+        // (3) Apres decision : l'historique est TOUJOURS lisible (le devis
+        // est 'valide', ce qu'aucun autre GET ne restituait) — meme ligne,
+        // decidee, createur ET valideur presents.
+        $apresDecision = $this->requeteAvec($auteur)->getJson('/api/v1/suivi/devis/'.$devis->getKey().'/validations');
+        $apresDecision->assertStatus(200);
+        $apresDecision->assertJsonCount(1, 'data');
+        $apresDecision->assertJsonPath('data.0.decision', 'approuve');
+        $apresDecision->assertJsonPath('data.0.valideur.id', $responsable->getKey());
+        $apresDecision->assertJsonPath('data.0.createur.id', $auteur->getKey());
+    }
+
+    public function test_historique_validations_dune_autre_filiale_rend_404(): void
+    {
+        $auteurA = $this->creerUtilisateur($this->filialeA, 'commercial', $this->equipeA);
+        $devisA = $this->creerDevisAvecLigne($this->filialeA, $auteurA, 100_000, null);
+        $this->requeteAvec($auteurA)->postJson('/api/v1/suivi/devis/'.$devisA->getKey().'/soumettre')->assertStatus(202);
+
+        $dgB = $this->creerUtilisateur($this->filialeB, 'dg_filiale');
+
+        $reponse = $this->requeteAvec($dgB)->getJson('/api/v1/suivi/devis/'.$devisA->getKey().'/validations');
 
         $reponse->assertStatus(404);
     }
