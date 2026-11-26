@@ -137,7 +137,7 @@ class PilotageHttpTest extends TestCase
     public function test_module_pilotage_inactif_rend_404_jamais_403_sur_la_liste_des_lignes_offre(): void
     {
         $filiale = Filiale::factory()->for($this->groupe)->create();
-        // Aucune ligne core.module_filiale pour 'pilotage' : vaut inactive.
+        // Aucune ligne core_module_filiale pour 'pilotage' : vaut inactive.
         $utilisateur = Utilisateur::factory()->create(['filiale_id' => $filiale->getKey()]);
         $utilisateur->assignRole('commercial');
 
@@ -311,6 +311,110 @@ class PilotageHttpTest extends TestCase
         $reponse->assertOk();
         $libelles = array_column((array) $reponse->json('data'), 'libelle');
         $this->assertContains('Ligne B', $libelles);
+    }
+
+    // -----------------------------------------------------------------
+    // Correctif audit-pilocom F-P01 — un dirigeant_groupe PUR (filiale_id
+    // NULL, aucun role mono-filiale cumule) etait rejete en 404 par
+    // Modules\Core\Http\Middleware\ModuleActif AVANT MEME d'atteindre le
+    // controleur quand AUCUN en-tete X-Filiale-Id n'etait fourni. Les deux
+    // tests de cumul ci-dessus (lignes 262-314) ne couvraient PAS ce cas :
+    // le premier passe par dg_filiale (mono-filiale, ignore l'en-tete),
+    // le second FOURNIT l'en-tete explicitement. Routes de lecture
+    // deplacees sous 'module.repli_perimetre:pilotage' (meme middleware
+    // deja utilise pour 'suivi', BUG-L7-04) : repli sur
+    // perimetreDeSupervision() quand aucune filiale n'est resolue.
+    // -----------------------------------------------------------------
+
+    private function dirigeantGroupeSupervisant(Filiale ...$filiales): Utilisateur
+    {
+        $admin = Utilisateur::factory()->compteGroupe()->create();
+        $admin->assignRole('admin_groupe');
+
+        $dirigeant = Utilisateur::factory()->compteGroupe()->create();
+        $dirigeant->assignRole('dirigeant_groupe');
+
+        foreach ($filiales as $filiale) {
+            PerimetreSupervision::query()->create([
+                'utilisateur_id' => $dirigeant->getKey(),
+                'filiale_id' => $filiale->getKey(),
+                'attribue_par' => $admin->getKey(),
+                'attribue_at' => now(),
+            ]);
+        }
+
+        return $dirigeant;
+    }
+
+    public function test_fp01_dirigeant_groupe_pur_sans_x_filiale_id_lit_les_lignes_offre_de_son_perimetre(): void
+    {
+        $this->creerLigneOffre($this->filialeA, 'Ligne A');
+        $this->creerLigneOffre($this->filialeB, 'Ligne B');
+
+        $dirigeant = $this->dirigeantGroupeSupervisant($this->filialeA, $this->filialeB);
+
+        // AUCUN en-tete X-Filiale-Id : requeteAvec() sans second argument.
+        $reponse = $this->requeteAvec($dirigeant)->getJson('/api/v1/pilotage/lignes-offre');
+
+        $reponse->assertOk();
+        $libelles = array_column((array) $reponse->json('data'), 'libelle');
+        $this->assertContains('Ligne A', $libelles);
+        $this->assertContains('Ligne B', $libelles);
+    }
+
+    public function test_fp01_dirigeant_groupe_pur_sans_x_filiale_id_lit_baremes_hypotheses_et_cascade(): void
+    {
+        $dirigeant = $this->dirigeantGroupeSupervisant($this->filialeA, $this->filialeB);
+
+        $this->requeteAvec($dirigeant)->getJson('/api/v1/pilotage/baremes')->assertOk();
+        $this->requeteAvec($dirigeant)->getJson('/api/v1/pilotage/hypotheses')->assertOk();
+        $this->requeteAvec($dirigeant)->getJson('/api/v1/pilotage/pipeline')->assertOk();
+
+        // GET /cascade exige en plus un jeu d'hypotheses ACTIF couvrant la
+        // date du jour (RG-P14, hors de portee de ce test) : aucun n'existe
+        // ici, donc 409 ConflitDonnees est la reponse ATTENDUE. Ce qui
+        // compte pour F-P01 est qu'elle ne soit PLUS 404 RGL1-02 (le
+        // middleware de module aurait alors bloque la requete avant meme
+        // d'atteindre cette regle metier).
+        $this->requeteAvec($dirigeant)->getJson('/api/v1/pilotage/cascade')->assertStatus(409);
+    }
+
+    public function test_fp01_dirigeant_groupe_sans_perimetre_de_supervision_rend_404(): void
+    {
+        // Aucune ligne core_perimetre_supervision creee : perimetreDeSupervision()
+        // rend [] — NON-REGRESSION, aucun acces nouveau pour un role qui n'en
+        // avait pas.
+        $dirigeant = $this->dirigeantGroupeSupervisant();
+
+        $this->requeteAvec($dirigeant)->getJson('/api/v1/pilotage/lignes-offre')->assertStatus(404);
+        $this->requeteAvec($dirigeant)->getJson('/api/v1/pilotage/hypotheses')->assertStatus(404);
+    }
+
+    public function test_fp01_dirigeant_groupe_module_inactif_sur_tout_le_perimetre_rend_404(): void
+    {
+        $filialeC = Filiale::factory()->for($this->groupe)->create();
+        $filialeD = Filiale::factory()->for($this->groupe)->create();
+        // AUCUNE ligne core_module_filiale pour C ni D : module 'pilotage'
+        // INACTIF sur les deux (RGL1-02, « une ligne absente vaut inactive »).
+        $dirigeant = $this->dirigeantGroupeSupervisant($filialeC, $filialeD);
+
+        $this->requeteAvec($dirigeant)->getJson('/api/v1/pilotage/lignes-offre')->assertStatus(404);
+    }
+
+    public function test_fp01_roles_mono_filiale_restent_inchanges_sans_en_tete(): void
+    {
+        // AUCUN role mono-filiale ne passe par la branche perimetre : chacun
+        // porte deja sa propre filiale_id, resolue exactement comme avant ce
+        // correctif.
+        $commercial = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $commercial->assignRole('commercial');
+        $dgFiliale = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $dgFiliale->assignRole('dg_filiale');
+
+        foreach ([$commercial, $dgFiliale] as $utilisateur) {
+            $this->requeteAvec($utilisateur)->getJson('/api/v1/pilotage/lignes-offre')->assertOk();
+            $this->requeteAvec($utilisateur)->getJson('/api/v1/pilotage/baremes')->assertOk();
+        }
     }
 
     // -----------------------------------------------------------------

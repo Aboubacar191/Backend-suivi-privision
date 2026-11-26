@@ -670,27 +670,58 @@ Route::prefix('v1/suivi')->middleware(['auth:sanctum', 'module.repli_perimetre:s
 | route a parametre est le FILET qui rend cet ordre indifferent.
 */
 Route::prefix('v1/pilotage')->middleware(['auth:sanctum', 'module:pilotage', 'contexte.filiale'])->group(function (): void {
-    Route::get('/lignes-offre', [LigneOffreController::class, 'index']);
     Route::post('/lignes-offre', [LigneOffreController::class, 'store']);
     Route::patch('/lignes-offre/{id}', [LigneOffreController::class, 'update'])->whereNumber('id');
 
-    Route::get('/baremes', [BaremeController::class, 'index']);
     Route::post('/baremes/entree', [BaremeEntreeController::class, 'store']);
     Route::post('/baremes/scoring', [GrilleScoringController::class, 'store']);
     Route::post('/baremes/{id}/activer', [BaremeController::class, 'activer'])->whereNumber('id');
-
-    // PIEGE DE ROUTAGE : avant /pistes/{id}/...
-    Route::get('/pistes/en-attente-entree', [PisteEnAttenteEntreeController::class, 'index']);
 
     Route::post('/pistes/{id}/entree', [EntreePipelineController::class, 'store'])->whereNumber('id');
     Route::patch('/pistes/{id}/entree', [EntreePipelineController::class, 'update'])->whereNumber('id');
     Route::patch('/pistes/{id}/entree/base', [EntreePipelineController::class, 'corrigerBase'])->whereNumber('id');
 
-    Route::get('/pistes/{id}/evaluations', [EvaluationController::class, 'index'])->whereNumber('id');
     Route::post('/pistes/{id}/evaluations', [EvaluationController::class, 'store'])->whereNumber('id');
+});
 
+/*
+|--------------------------------------------------------------------------
+| Correctif audit-pilocom F-P01 — lecture perimetre du lot L5, GROUPE DEDIE
+|--------------------------------------------------------------------------
+|
+| SORTIES du groupe 'module:pilotage' ci-dessus : memes raisons EXACTES que
+| BUG-L7-04 (deja corrige pour 2 routes du module suivi) — un dirigeant_groupe
+| (compte groupe, filiale_id NULL) sans X-Filiale-Id etait rejete en 404 par
+| Modules\Core\Http\Middleware\ModuleActif AVANT MEME d'atteindre le
+| controleur, alors que Policy et Global Scope (perimetreCommercial(), EGAL a
+| perimetreDeSupervision() pour ce role) l'autorisent deja correctement —
+| cf la table des acteurs du cahier des charges Pilocom, § 9 (L sur Lignes
+| d'offre, Bareme d'entree, Entree au pipeline, Probabilite de base,
+| Evaluations de score).
+|
+| 'module.repli_perimetre:pilotage' (Modules\Core\Http\Middleware\
+| ModuleActifAvecRepliSurPerimetre, DEJA utilise pour 'suivi', jamais
+| modifie ici, seulement reutilise avec un module different) : filiale
+| UNIQUE resolue (X-Filiale-Id ou filiale_id propre d'un role mono-filiale)
+| -> comportement INCHANGE ; aucune filiale resolue -> repli sur
+| perimetreDeSupervision(), passage si le module est actif sur AU MOINS UNE
+| de ses filiales. 404 dans les deux cas d'echec, JAMAIS 403.
+|
+| Routes d'ECRITURE (POST/PATCH) RESTENT dans le groupe 'module:pilotage'
+| ci-dessus, INCHANGEES : un repli perimetre-entier n'a aucun sens pour une
+| ecriture, qui vise toujours UNE filiale precise (et reste de toute facon
+| fermee a dirigeant_groupe par la Policy, pas par ce middleware).
+|
+| PIEGE DE ROUTAGE CONSERVE : /pistes/en-attente-entree AVANT
+| /pistes/{id}/evaluations|probabilite (declares dans le groupe suivant) —
+| ->whereNumber('id') sur les routes a parametre rend cet ordre indifferent.
+*/
+Route::prefix('v1/pilotage')->middleware(['auth:sanctum', 'module.repli_perimetre:pilotage', 'contexte.filiale'])->group(function (): void {
+    Route::get('/lignes-offre', [LigneOffreController::class, 'index']);
+    Route::get('/baremes', [BaremeController::class, 'index']);
+    Route::get('/pistes/en-attente-entree', [PisteEnAttenteEntreeController::class, 'index']);
+    Route::get('/pistes/{id}/evaluations', [EvaluationController::class, 'index'])->whereNumber('id');
     Route::get('/pistes/{id}/probabilite', [ProbabiliteController::class, 'show'])->whereNumber('id');
-
     Route::get('/pipeline', [PipelineController::class, 'index']);
 });
 
@@ -717,24 +748,37 @@ Route::prefix('v1/pilotage')->middleware(['auth:sanctum', 'module:pilotage', 'co
 | resolution, les deux verbes HTTP et les deux segments distincts suffisent.
 */
 Route::prefix('v1/pilotage')->middleware(['auth:sanctum', 'module:pilotage', 'contexte.filiale'])->group(function (): void {
-    Route::get('/hypotheses', [HypothesesController::class, 'index']);
     Route::post('/hypotheses', [HypothesesController::class, 'store']);
     Route::patch('/hypotheses/{id}', [HypothesesController::class, 'modifier'])->whereNumber('id');
     Route::post('/hypotheses/{id}/soumettre', [HypothesesController::class, 'soumettre'])->whereNumber('id');
     Route::post('/hypotheses/{id}/valider', [HypothesesController::class, 'valider'])->whereNumber('id');
     Route::post('/hypotheses/{id}/reviser', [HypothesesController::class, 'reviser'])->whereNumber('id');
+
+    Route::post('/cascade/simuler', [CascadeController::class, 'simuler']);
+});
+
+/*
+|--------------------------------------------------------------------------
+| Correctif audit-pilocom F-P01 — lecture perimetre du lot L6, GROUPE DEDIE
+|--------------------------------------------------------------------------
+|
+| MEME correctif, MEME raison et MEME middleware reutilise que le groupe de
+| lecture L5 juste au-dessus : 'module.repli_perimetre:pilotage' remplace
+| 'module:pilotage' pour TOUTE route de lecture perimetre du lot L6
+| (hypotheses, cascade, suivi-periode, tableaux de bord, evolution
+| mensuelle, exports). Les routes d'ECRITURE (POST/PATCH ci-dessus) restent
+| INCHANGEES sous 'module:pilotage'.
+*/
+Route::prefix('v1/pilotage')->middleware(['auth:sanctum', 'module.repli_perimetre:pilotage', 'contexte.filiale'])->group(function (): void {
+    Route::get('/hypotheses', [HypothesesController::class, 'index']);
     Route::get('/hypotheses/{id}/observe', [HypothesesController::class, 'observer'])->whereNumber('id');
 
     Route::get('/cascade', [CascadeController::class, 'show']);
-    Route::post('/cascade/simuler', [CascadeController::class, 'simuler']);
 
     Route::get('/suivi-periode', [SuiviPeriodeController::class, 'show']);
 
     // Lot L7d (mission L7d) — API-L7.json fait foi. Tableaux de bord de
-    // pilotage (EF-P8.1 a EF-P8.3) et evolution mensuelle (EF-P8.5). MEME
-    // GROUPE que le reste du module pilotage : module:pilotage EN PREMIER
-    // (404 en installation « CRM seul », jamais 403), contexte.filiale
-    // ENSUITE.
+    // pilotage (EF-P8.1 a EF-P8.3) et evolution mensuelle (EF-P8.5).
     Route::get('/tableaux-de-bord/commercial', [PilotageTableauDeBordController::class, 'commercial']);
     Route::get('/tableaux-de-bord/responsable', [PilotageTableauDeBordController::class, 'responsable']);
     Route::get('/tableaux-de-bord/direction', [PilotageTableauDeBordController::class, 'direction']);
@@ -745,10 +789,7 @@ Route::prefix('v1/pilotage')->middleware(['auth:sanctum', 'module:pilotage', 'co
     Route::get('/evolution-mensuelle', [PilotageTableauDeBordController::class, 'evolutionMensuelle']);
 
     // Lot L7e (mission L7e) — x-exports « pilotage » d'API-L7.json
-    // (EF-P8.6, ADR-L7-04, ARB-L7-07). TROIS ROUTES EXPLICITES. MEME
-    // GROUPE que le reste du module pilotage : module:pilotage EN PREMIER
-    // (404 en installation « CRM seul », jamais 403), contexte.filiale
-    // ENSUITE.
+    // (EF-P8.6, ADR-L7-04, ARB-L7-07). TROIS ROUTES EXPLICITES.
     Route::get('/exports/pipeline', [PilotageExportController::class, 'pipeline']);
     Route::get('/exports/cascade', [PilotageExportController::class, 'cascade']);
     Route::get('/exports/suivi-mensuel', [PilotageExportController::class, 'suiviMensuel']);
