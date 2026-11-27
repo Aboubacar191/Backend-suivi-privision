@@ -49,25 +49,46 @@ final class CycleVieJeuHypotheses
      * ex_jeu_hypotheses_periode_active, ADR-L6-02). Aucun jeu : 409
      * 'aucun_jeu_actif' — on ne suppose pas un objectif (meme geste que
      * 'aucun_bareme_actif' en L5).
+     *
+     * Correctif audit-pilocom F-P02 — "deterministe" ne tenait QUE pour un
+     * appelant scope a UNE filiale (ex_jeu_hypotheses_periode_active garantit
+     * au plus un jeu actif PAR FILIALE a la fois) : le ->first() d'origine
+     * devenait un choix ARBITRAIRE (ordre SQL, aucun critere metier) pour un
+     * dirigeant_groupe supervisant plusieurs filiales ayant CHACUNE un jeu
+     * actif simultanement. Chemin jamais atteint avant le correctif F-P01
+     * (404 immediat du middleware de module, routes/api.php) ; reellement
+     * executable depuis que ce role atteint /cascade, /suivi-periode et
+     * /hypotheses/{id}/observe sans X-Filiale-Id. 409 'jeu_actif_ambigu'
+     * (meme classe d'exception que 'aucun_jeu_actif' ci-dessous, par
+     * symetrie) plutot qu'un resultat silencieux : le client doit forcer
+     * X-Filiale-Id pour lever l'ambiguite, jamais le serveur ne doit choisir
+     * a sa place.
      */
     public function jeuActifCouvrant(): JeuHypotheses
     {
         $aujourdHui = Carbon::now()->toDateString();
 
-        $jeu = JeuHypotheses::with(['repartitionCommercial', 'valideur'])
+        $jeux = JeuHypotheses::with(['repartitionCommercial', 'valideur'])
             ->where('statut', 'actif')
             ->where('date_debut', '<=', $aujourdHui)
             ->where('date_fin', '>=', $aujourdHui)
-            ->first();
+            ->get();
 
-        if ($jeu === null) {
+        if ($jeux->isEmpty()) {
             throw new ConflitDonnees(
                 'aucun_jeu_actif',
                 "Aucun jeu d'hypotheses actif ne couvre la date du jour pour cette filiale (RG-P14)."
             );
         }
 
-        return $jeu;
+        if ($jeux->count() > 1) {
+            throw new ConflitDonnees(
+                'jeu_actif_ambigu',
+                "Plusieurs filiales de votre perimetre ont chacune un jeu d'hypotheses actif pour la date du jour : precisez l'en-tete X-Filiale-Id pour lever l'ambiguite."
+            );
+        }
+
+        return $jeux->first();
     }
 
     /**
@@ -85,16 +106,19 @@ final class CycleVieJeuHypotheses
     /**
      * EF-P6.5, RG-P14 — en_validation -> actif (decision 'approuve') ou
      * en_validation -> brouillon (decision 'rejete'). Le corps de
-     * POST /valider est { decision }, sans commentaire de refus (AMB-L6-05).
+     * POST /valider est { decision, commentaire? } depuis la resolution
+     * d'AMB-L6-02 (decision utilisateur du 25/10/2026) : 'commentaire' est
+     * FACULTATIF sur approbation, OBLIGATOIRE sur rejet (impose par
+     * Pilotage\Http\Requests\ValiderJeuHypothesesRequest, jamais ici).
      *
      * @param  'approuve'|'rejete'  $decision
      */
-    public function valider(JeuHypotheses $jeu, Utilisateur $directeurGeneral, string $decision): JeuHypotheses
+    public function valider(JeuHypotheses $jeu, Utilisateur $directeurGeneral, string $decision, ?string $commentaire = null): JeuHypotheses
     {
         $this->exigerStatut($jeu, 'en_validation');
 
         if ($decision === 'rejete') {
-            $jeu->update(['statut' => 'brouillon']);
+            $jeu->update(['statut' => 'brouillon', 'commentaire' => $commentaire]);
 
             return $jeu->refresh();
         }
@@ -103,7 +127,7 @@ final class CycleVieJeuHypotheses
         $this->verifierAbsenceDeChevauchement($jeu);
 
         try {
-            return DB::transaction(function () use ($jeu, $directeurGeneral): JeuHypotheses {
+            return DB::transaction(function () use ($jeu, $directeurGeneral, $commentaire): JeuHypotheses {
                 // ADR-L6-02 : l'archivage du jeu sortant PRECEDE l'activation du
                 // nouveau, dans la MEME transaction — sans quoi la contrainte
                 // d'exclusion RG-P14 refuserait le chevauchement des deux
@@ -120,6 +144,7 @@ final class CycleVieJeuHypotheses
                     'statut' => 'actif',
                     'valide_par' => $directeurGeneral->getKey(),
                     'valide_at' => Carbon::now(),
+                    'commentaire' => $commentaire,
                 ]);
 
                 // ADR-L6-07, SECOND DECLENCHEUR : le job est dispatche APRES le
@@ -132,7 +157,8 @@ final class CycleVieJeuHypotheses
                 return $jeu->refresh();
             });
         } catch (QueryException $exception) {
-            if (($exception->errorInfo[0] ?? null) === '23P01') {
+            $sqlState = (string) ($exception->errorInfo[0] ?? $exception->getCode());
+            if ($sqlState === '23P01' || str_contains($exception->getMessage(), 'ex_jeu_hypotheses_periode_active')) {
                 throw new DonneeInvalideMetier(
                     'periode_chevauchante',
                     "La periode du jeu chevauche celle d'un autre jeu actif de la filiale (RG-P14)."

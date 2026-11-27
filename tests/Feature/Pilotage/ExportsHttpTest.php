@@ -8,6 +8,7 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Groupe;
 use Modules\Core\Models\JournalAudit;
 use Modules\Core\Models\ModuleFiliale;
+use Modules\Core\Models\PerimetreSupervision;
 use Modules\Core\Models\Piste;
 use Modules\Core\Models\Tiers;
 use Modules\Core\Models\Utilisateur;
@@ -94,7 +95,7 @@ class ExportsHttpTest extends TestCase
      */
     private function assertJournalExport(string $ressource, int $nombreLignes): void
     {
-        $ligne = DB::table('core.journal_audit')->where('action', 'export')->where('objet_type', $ressource)->latest('id')->first();
+        $ligne = DB::table('core_journal_audit')->where('action', 'export')->where('objet_type', $ressource)->latest('id')->first();
 
         $this->assertNotNull($ligne, "Aucune ligne de journal_audit pour l'export {$ressource}.");
 
@@ -334,7 +335,7 @@ class ExportsHttpTest extends TestCase
      * Global Scope de perimetre commercial lui rend un ensemble vide,
      * jeuActifCouvrant() rendrait alors 409 AVANT toute Policy — cas
      * different, non pertinent ici). LE CAS NEGATIF REEL DE CETTE ROUTE EST
-     * DONC $this->commercial SANS ligne pilotage.repartition_commercial
+     * DONC $this->commercial SANS ligne pilotage_repartition_commercial
      * pour ce jeu : Modules\Pilotage\Policies\JeuHypothesesPolicy::view()
      * refuse explicitement la branche 'commercial' dans ce cas (403).
      */
@@ -359,6 +360,44 @@ class ExportsHttpTest extends TestCase
 
         $reponse->assertStatus(409);
         $reponse->assertJsonPath('code', 'aucun_jeu_actif');
+    }
+
+    /**
+     * Correctif audit-pilocom F-P02 — CycleVieJeuHypotheses::jeuActifCouvrant()
+     * ne distinguait pas « aucun jeu actif » de « plusieurs filiales du
+     * perimetre ont chacune un jeu actif simultane » : ->first() choisissait
+     * arbitrairement, sans jamais le signaler. Chemin jamais atteint avant le
+     * correctif F-P01 (dirigeant_groupe sans X-Filiale-Id etait rejete en 404
+     * par le middleware de module AVANT d'arriver ici) ; reellement
+     * executable depuis que ce role atteint ces routes en repli perimetre.
+     */
+    public function test_cascade_deux_filiales_supervisees_avec_jeu_actif_simultane_rend_409_ambigu(): void
+    {
+        $filialeB = Filiale::factory()->for($this->groupe)->create();
+        ModuleFiliale::query()->create(['filiale_id' => $filialeB->getKey(), 'module' => 'pilotage', 'actif' => true]);
+
+        $this->jeuActif($this->filiale, 111_000_000);
+        $this->jeuActif($filialeB, 222_000_000);
+
+        $admin = Utilisateur::factory()->compteGroupe()->create();
+        $admin->assignRole('admin_groupe');
+        $dirigeant = Utilisateur::factory()->compteGroupe()->create();
+        $dirigeant->assignRole('dirigeant_groupe');
+        foreach ([$this->filiale, $filialeB] as $f) {
+            PerimetreSupervision::query()->create([
+                'utilisateur_id' => $dirigeant->getKey(),
+                'filiale_id' => $f->getKey(),
+                'attribue_par' => $admin->getKey(),
+                'attribue_at' => now(),
+            ]);
+        }
+
+        // AUCUN X-Filiale-Id : repli sur le perimetre de supervision entier
+        // (correctif F-P01, module.repli_perimetre:pilotage).
+        $reponse = $this->requeteAvec($dirigeant)->get('/api/v1/pilotage/exports/cascade');
+
+        $reponse->assertStatus(409);
+        $reponse->assertJsonPath('code', 'jeu_actif_ambigu');
     }
 
     // ---------------------------------------------------------------
@@ -482,10 +521,10 @@ class ExportsHttpTest extends TestCase
         }
 
         foreach (array_chunk($lignesPiste, 1000) as $lot) {
-            DB::table('core.piste')->insert($lot);
+            DB::table('core_piste')->insert($lot);
         }
 
-        $idsPistes = DB::table('core.piste')->where('filiale_id', $this->filiale->getKey())->pluck('id');
+        $idsPistes = DB::table('core_piste')->where('filiale_id', $this->filiale->getKey())->pluck('id');
         $lignesEntree = $idsPistes->map(fn (int $id): array => [
             'filiale_id' => $this->filiale->getKey(),
             'piste_id' => $id,
@@ -503,7 +542,7 @@ class ExportsHttpTest extends TestCase
         ])->all();
 
         foreach (array_chunk($lignesEntree, 1000) as $lot) {
-            DB::table('pilotage.entree_pipeline')->insert($lot);
+            DB::table('pilotage_entree_pipeline')->insert($lot);
         }
 
         $reponse = $this->requeteAvec($this->commercial)->get('/api/v1/pilotage/exports/pipeline');
