@@ -10,7 +10,7 @@ abstract class TestCase extends BaseTestCase
     /**
      * ARCHI-L4-ADDENDUM § seuils_qualite.ecritures_de_suivi_sur_core_devis_hors_liste_fermee
      * — CTRL-L4-B. Garde DYNAMIQUE sur l'evenement Eloquent 'saving' de
-     * core.devis, enregistree ici, point d'entree UNIQUE de toute la suite
+     * core_devis, enregistree ici, point d'entree UNIQUE de toute la suite
      * (tests/Pest.php lie chaque test de Feature a cette classe).
      *
      * POURQUOI 'saving' ET getDirty(), PAS UN GREP : un grep ne voit que la
@@ -63,7 +63,7 @@ abstract class TestCase extends BaseTestCase
 
                 self::fail(
                     'CTRL-L4-B (ARCHI-L4-ADDENDUM seuils_qualite.ecritures_de_suivi_sur_core_devis_hors_liste_fermee) : '.
-                    "{$frame['class']} ecrit sur core.devis des colonnes hors de la liste fermee d'ARCHI-L4 : ".
+                    "{$frame['class']} ecrit sur core_devis des colonnes hors de la liste fermee d'ARCHI-L4 : ".
                     "{$liste} (appel depuis {$origine})."
                 );
             }

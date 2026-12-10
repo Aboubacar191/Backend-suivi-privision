@@ -7,6 +7,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Modules\Core\Exceptions\ConflitDonnees;
 use Modules\Core\Exceptions\DonneeInvalideMetier;
+use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Utilisateur;
 use Modules\Pilotage\Jobs\CalculerSuiviPeriode;
 use Modules\Pilotage\Models\JeuHypotheses;
@@ -28,12 +29,16 @@ use Modules\Pilotage\Models\JeuHypotheses;
  * apres activation est une REVISION (Pilotage\Services\RevisionJeuHypotheses,
  * mission separee), jamais un retour en arriere de celui-ci.
  *
- * ARB-L6-02/03, PRODUCTEUR DU CODE 'periode_chevauchante' : controle ANTICIPE
- * de RG-P14 sur valider(decision: 'approuve'), qui NOMME les dates du jeu en
- * conflit dans le message. L'interception du SQLSTATE 23P01
- * (exclusion_violation, contrainte ex_jeu_hypotheses_periode_active) reste le
- * FILET, pour la course entre deux activations concurrentes que le controle
- * anticipe ne peut pas voir (FIX-L6-08, deplacement a comportement constant).
+ * ARB-L6-02/03, PRODUCTEUR DU CODE 'periode_chevauchante' : controle de
+ * RG-P14 sur valider(decision: 'approuve'), qui NOMME les dates du jeu en
+ * conflit dans le message. M-02 (audit Pilotage du 2026-12-10) : ce controle
+ * s'executait AVANT la transaction, sur un simple SELECT — pas un verrou ;
+ * il tourne desormais A L'INTERIEUR, juste apres un verrou pessimiste sur la
+ * ligne Filiale qui serialise toute paire de validations concurrentes de la
+ * meme filiale. L'interception du SQLSTATE 23P01 (exclusion_violation,
+ * PostgreSQL) OU 45000 (SIGNAL du trigger MySQL qui la remplace sur ce
+ * SGBD) reste un FILET de defense en profondeur, pour toute course que ce
+ * verrou ne couvrirait pas (FIX-L6-08, deplacement a comportement constant).
  *
  * ARB-L6-10, PRODUCTEUR : jeuActifCouvrant() resout DETERMINISTIQUEMENT le
  * jeu 'actif' couvrant la date du jour, pour le compte de
@@ -77,7 +82,7 @@ final class CycleVieJeuHypotheses
         if ($jeux->isEmpty()) {
             throw new ConflitDonnees(
                 'aucun_jeu_actif',
-                "Aucun jeu d'hypotheses actif ne couvre la date du jour pour cette filiale (RG-P14)."
+                "Aucun jeu d'hypotheses actif ne couvre la date du jour pour cette filiale."
             );
         }
 
@@ -123,11 +128,24 @@ final class CycleVieJeuHypotheses
             return $jeu->refresh();
         }
 
-        // ARB-L6-02/03 : controle ANTICIPE de RG-P14, AVANT toute ecriture.
-        $this->verifierAbsenceDeChevauchement($jeu);
-
         try {
             return DB::transaction(function () use ($jeu, $directeurGeneral, $commentaire): JeuHypotheses {
+                // M-02 (audit Pilotage du 2026-12-10) : un simple SELECT...EXISTS
+                // avant la transaction (ancien emplacement de cet appel) n'est pas
+                // un verrou — deux validations concurrentes de la MEME filiale
+                // passaient toutes deux le controle avant que l'une des deux
+                // n'ait ecrit. On verrouille ici la ligne Filiale (qui existe
+                // TOUJOURS, contrairement a une ligne JeuHypotheses 'actif' —
+                // le cas justement absent quand il n'y a encore aucun jeu actif)
+                // pour serialiser toute paire de validations de cette filiale ;
+                // le controle de chevauchement qui suit s'execute alors contre
+                // un etat garanti stable jusqu'au commit.
+                Filiale::query()->whereKey($jeu->filiale_id)->lockForUpdate()->firstOrFail();
+
+                // ARB-L6-02/03 : controle de RG-P14, desormais a l'abri de la
+                // course grace au verrou ci-dessus.
+                $this->verifierAbsenceDeChevauchement($jeu);
+
                 // ADR-L6-02 : l'archivage du jeu sortant PRECEDE l'activation du
                 // nouveau, dans la MEME transaction — sans quoi la contrainte
                 // d'exclusion RG-P14 refuserait le chevauchement des deux
@@ -157,11 +175,15 @@ final class CycleVieJeuHypotheses
                 return $jeu->refresh();
             });
         } catch (QueryException $exception) {
+            // 23P01 = exclusion_violation (contrainte d'exclusion PostgreSQL,
+            // ADR-L6-02) ; 45000 = SIGNAL leve par le trigger MySQL
+            // trg_jeu_hypotheses_exclusion_* qui le remplace sur ce SGBD.
             $sqlState = (string) ($exception->errorInfo[0] ?? $exception->getCode());
-            if ($sqlState === '23P01' || str_contains($exception->getMessage(), 'ex_jeu_hypotheses_periode_active')) {
+            if (in_array($sqlState, ['23P01', '45000'], true)
+                || str_contains($exception->getMessage(), 'ex_jeu_hypotheses_periode_active')) {
                 throw new DonneeInvalideMetier(
                     'periode_chevauchante',
-                    "La periode du jeu chevauche celle d'un autre jeu actif de la filiale (RG-P14)."
+                    "La periode du jeu chevauche celle d'un autre jeu actif de la filiale."
                 );
             }
 
@@ -189,7 +211,7 @@ final class CycleVieJeuHypotheses
         if ($conflit !== null) {
             throw new DonneeInvalideMetier(
                 'periode_chevauchante',
-                "La periode du jeu chevauche celle du jeu actif #{$conflit->id} ({$conflit->date_debut->toDateString()} au {$conflit->date_fin->toDateString()}) (RG-P14)."
+                "La periode du jeu chevauche celle du jeu actif #{$conflit->id} ({$conflit->date_debut->toDateString()} au {$conflit->date_fin->toDateString()})."
             );
         }
     }

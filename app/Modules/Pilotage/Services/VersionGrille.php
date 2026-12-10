@@ -39,9 +39,14 @@ final class VersionGrille
                     'filiale_id' => $filialeId,
                     'grille_id' => $grille->getKey(),
                     'libelle' => $critereDonnees['libelle'],
-                    'description' => $critereDonnees['description'],
+                    // M-06 (audit Pilotage du 2026-12-10) : EcritureGrilleScoringRequest
+                    // valide ces deux champs en 'nullable', jamais 'required' — un
+                    // client qui les omet (plutot que d'envoyer explicitement null,
+                    // comme le fait le front actuel) n'a plus cette cle du tout dans
+                    // validated(). Lecture defensive, sans changer le contrat.
+                    'description' => $critereDonnees['description'] ?? null,
                     'ordre' => $critereDonnees['ordre'],
-                    'source_preremplissage' => $critereDonnees['source_preremplissage'],
+                    'source_preremplissage' => $critereDonnees['source_preremplissage'] ?? null,
                     'created_by' => $auteur->getKey(),
                     'updated_by' => $auteur->getKey(),
                 ]);
@@ -79,7 +84,7 @@ final class VersionGrille
         if ($active === null) {
             throw new ConflitDonnees(
                 'aucune_grille_active',
-                'Aucune grille active a copier pour cette filiale (RG-P06).'
+                'Aucune grille active a copier pour cette filiale.'
             );
         }
 

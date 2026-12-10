@@ -29,22 +29,30 @@ abstract class ControllerAbstrait extends Controller
     }
 
     /**
-     * API-L7 parameters.FilialeContexte — MEME RESOLUTION QUE Modules\Core\
-     * Http\Middleware\ModuleActif::resoudreFilialeDuContexte() (CTRL-L7-A,
-     * gele, non reutilisable comme service) : X-Filiale-Id si present et
-     * numerique, sinon la propre filiale de l'appelant. PAR CONSTRUCTION,
-     * cette methode n'est appelee QUE sur des routes /suivi/* ou /pilotage/*
-     * DEJA PASSEES SOUS 'module:<nom>' — cette resolution y a donc DEJA
-     * reussi (un role multi-filiale sans en-tete y recoit 404 avant
-     * d'atteindre un controleur), et le resultat ici est TOUJOURS non nul en
-     * pratique sur ces groupes de routes.
+     * API-L7 parameters.FilialeContexte.
+     *
+     * M-05 (audit Pilotage du 2026-12-10) : cette methode relisait l'en-tete
+     * brut sans tenir compte du role de l'appelant, alors que
+     * Modules\Core\Http\Middleware\ContexteFiliale ('contexte.filiale',
+     * applique juste avant tout controleur) a DEJA tranche sa portee —
+     * regle 1 (CA-16) : pour un role MONO-filiale, l'en-tete est ignore
+     * « meme forge » ; regle 5 : pour un role multi-filiale porteur d'un
+     * en-tete valide, filialesAutorisees() est DEJA retrecie a cette seule
+     * filiale. On ne relit donc plus jamais l'en-tete en aveugle : on ne le
+     * retient que s'il figure dans le perimetre QUE ce middleware a deja
+     * autorise — ce qui, pour un role mono-filiale, revient a l'ignorer
+     * puisque ce perimetre n'y contient jamais que sa propre filiale.
      */
     protected function filialeDuContexte(Request $request, Utilisateur $utilisateur): int
     {
         $enTete = $request->header('X-Filiale-Id');
 
         if ($enTete !== null && ctype_digit((string) $enTete)) {
-            return (int) $enTete;
+            $filialeId = (int) $enTete;
+
+            if (in_array($filialeId, $utilisateur->filialesAutorisees(), true)) {
+                return $filialeId;
+            }
         }
 
         return (int) $utilisateur->filiale_id;

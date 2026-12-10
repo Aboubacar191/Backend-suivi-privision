@@ -18,17 +18,28 @@
         </include>
     </source>
     <php>
+        <ini name="memory_limit" value="512M"/>
         <env name="APP_ENV" value="testing"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="BROADCAST_CONNECTION" value="null"/>
         <env name="CACHE_STORE" value="array"/>
-        <!-- BUG-L1-10 (QA-L1, iteration 1) : php artisan test executait
+        <!-- CORRECTIF audit Pilotage du 2026-12-10 (m-04) : ce bloc decrivait
+             encore PostgreSQL alors que DB_CONNECTION vaut "mysql" plus bas
+             depuis une migration d'infrastructure non documentee a l'epoque
+             — CLAUDE.md § Pile technique annonce toujours PostgreSQL 16 ;
+             cet ecart reste a trancher par l'equipe (revenir a Postgres, ou
+             mettre CLAUDE.md a jour). Ce commentaire est corrige pour
+             refleter ce qui S'EXECUTE REELLEMENT aujourd'hui ; les SQLSTATE
+             et incidents nommes ci-dessous (BUG-L1-10, BUG-L3-01) restaient
+             exacts au moment ou ils ont ete constates, sous Postgres.
+
+             BUG-L1-10 (QA-L1, iteration 1) : php artisan test executait
              RefreshDatabase sur crm_pilocom — la base de DEVELOPPEMENT elle
              meme (celle de .env) — faute de surcharge, la detruisant a
-             chaque lancement. DB_CONNECTION reste pgsql (CLAUDE.md : aucune
-             bascule SQLite) ; seul DB_DATABASE change, vers une base de TEST
-             dediee creee dans le MEME conteneur PostgreSQL (port hote 5433).
+             chaque lancement. DB_CONNECTION vaut "mysql" (pas pgsql, voir
+             correctif ci-dessus) ; seul DB_DATABASE change, vers une base de
+             TEST dediee creee dans le MEME conteneur MySQL (port hote 3307).
              .env.testing porte deja DB_DATABASE=crm_pilocom_test ; les deux
              valeurs ci-dessous sont volontairement redondantes avec lui :
              phpunit.xml est charge par TOUT lanceur de tests (y compris hors
@@ -41,12 +52,13 @@
              UNIQUE "crm_pilocom_test" partagee par toute la suite fait que
              deux executions simultanees (deux migrate:fresh concurrents) se
              corrompent mutuellement ("migrations" qui disparait en cours de
-             route, "duplicate table", "unique violation
-             pg_class_relname_nsp_index"). DB_DATABASE ci-dessous reste
-             volontairement "crm_pilocom_test" : ce n'est plus la base sur
-             laquelle les tests s'executent reellement, seulement la
-             connexion "vehicule" par laquelle Postgres exige de passer pour
-             emettre un CREATE/DROP DATABASE. L'entree canonique pour
+             route, "table deja existante" ou "duplicate table" —
+             tests/base-de-test-isolee.sh, deja MySQL depuis sa premiere
+             version, pilote cette correction via PDO mysql). DB_DATABASE
+             ci-dessous reste volontairement "crm_pilocom_test" : ce n'est
+             plus la base sur laquelle les tests s'executent reellement,
+             seulement la connexion "vehicule" par laquelle MySQL exige de
+             passer pour emettre un CREATE/DROP DATABASE. L'entree canonique pour
              executer la suite est desormais tests/base-de-test-isolee.sh :
              il active le "parallel testing" natif de Laravel (variables
              LARAVEL_PARALLEL_TESTING=1 et TEST_TOKEN=<jeton unique>, cf.
@@ -57,7 +69,7 @@
              script retombe sur "crm_pilocom_test" telle quelle : le defaut
              de secours d'avant BUG-L3-01, toujours isole du developpement,
              simplement pas isole d'une execution concurrente. -->
-        <env name="DB_CONNECTION" value="pgsql"/>
+        <env name="DB_CONNECTION" value="mysql"/>
         <env name="DB_DATABASE" value="crm_pilocom_test"/>
         <env name="DB_URL" value=""/>
         <env name="MAIL_MAILER" value="array"/>
