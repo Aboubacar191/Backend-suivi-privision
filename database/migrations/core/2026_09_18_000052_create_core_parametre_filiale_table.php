@@ -86,11 +86,14 @@ return new class extends Migration
         DB::statement("ALTER TABLE core_parametre_filiale ADD CONSTRAINT chk_parametre_filiale_valeur_booleen
                        CHECK (type <> 'booleen' OR valeur IN ('0','1'))");
 
+        // Deploiement 2026-12-11 : REGEXP_LIKE() est une fonction MySQL 8,
+        // refusee par MariaDB dans une clause CHECK (erreur 1901). L'operateur
+        // REGEXP est, lui, supporte nativement par les deux SGBD.
         DB::statement("ALTER TABLE core_parametre_filiale ADD CONSTRAINT chk_parametre_filiale_valeur_entier
-                       CHECK (type NOT IN ('entier','montant') OR REGEXP_LIKE(valeur, '^[0-9]+$'))");
+                       CHECK (type NOT IN ('entier','montant') OR valeur REGEXP '^[0-9]+$')");
 
         DB::statement("ALTER TABLE core_parametre_filiale ADD CONSTRAINT chk_parametre_filiale_valeur_decimal
-                       CHECK (type <> 'decimal' OR REGEXP_LIKE(valeur, '^[0-9]+(\\\\.[0-9]{1,4})?$'))");
+                       CHECK (type <> 'decimal' OR valeur REGEXP '^[0-9]+(\\\\.[0-9]{1,4})?$')");
     }
 
     public function down(): void

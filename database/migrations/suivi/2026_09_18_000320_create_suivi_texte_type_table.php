@@ -41,8 +41,11 @@ return new class extends Migration
         DB::statement('ALTER TABLE suivi_texte_type ADD CONSTRAINT uq_texte_type_filiale_cle
                        UNIQUE (filiale_id, cle)');
 
+        // Deploiement 2026-12-11 : REGEXP_LIKE() est une fonction MySQL 8,
+        // refusee par MariaDB dans une clause CHECK (erreur 1901). L'operateur
+        // REGEXP est, lui, supporte nativement par les deux SGBD.
         DB::statement("ALTER TABLE suivi_texte_type ADD CONSTRAINT chk_texte_type_cle_format
-                       CHECK (REGEXP_LIKE(cle, '^[a-z0-9_]+$'))");
+                       CHECK (cle REGEXP '^[a-z0-9_]+$')");
 
         DB::statement("ALTER TABLE suivi_texte_type ADD CONSTRAINT chk_texte_type_contenu_non_vide
                        CHECK (TRIM(contenu) <> '')");
