@@ -89,6 +89,26 @@ class VuePipelineTest extends TestCase
             {
                 return 3;
             }
+
+            public function delaiClientAncienMois(int $filialeId): int
+            {
+                return 24;
+            }
+
+            public function lignesLibresAutorisees(int $filialeId): bool
+            {
+                return true;
+            }
+
+            public function seuilValidationDevisNiveau1(int $filialeId): ?int
+            {
+                return null;
+            }
+
+            public function seuilValidationDevisNiveau2(int $filialeId): ?int
+            {
+                return null;
+            }
         };
 
         $this->service = new VuePipeline(new CalculProbabilite, new ValeurPiste($resolveur));

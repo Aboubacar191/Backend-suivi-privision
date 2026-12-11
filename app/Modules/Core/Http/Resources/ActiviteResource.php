@@ -53,6 +53,12 @@ class ActiviteResource extends JsonResource
             // (@property Carbon, colonne timestampTz NOT NULL) : appel
             // direct, jamais nullsafe.
             'date_heure' => $this->date_heure->toJSON(),
+            // Audit du 2026-12-02 — statut STOCKE (migration
+            // 2026_12_02_000057), jamais recalcule ici : 'planifie' tant que
+            // non realisee/annulee, seul Core\Services\EnregistrementActivite
+            // ecrit cette colonne.
+            'statut' => $this->statut,
+            'motif_annulation' => $this->motif_annulation,
             'duree_minutes' => $this->duree_minutes,
             'objet' => $this->objet,
             'compte_rendu' => $this->compte_rendu,

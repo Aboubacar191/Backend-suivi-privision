@@ -2,7 +2,7 @@
 
 ## Principe
 
-Un seul projet Laravel, une seule base PostgreSQL, trois modules isolés. Le module
+Un seul projet Laravel, une seule base MySQL 8.4, trois modules isolés. Le module
 `core` est le propriétaire du dictionnaire de données : `suivi` et `pilotage` le
 référencent, jamais l'inverse, et jamais l'un l'autre.
 
@@ -14,18 +14,11 @@ référencent, jamais l'inverse, et jamais l'un l'autre.
                  └────────────────────────┘
 ```
 
-## Schémas PostgreSQL
+## Préfixes de tables MySQL (`ADR-MYSQL-01`)
 
-Un schéma par module : `core`, `suivi`, `pilotage`. Installer un produit revient à
-exécuter les migrations de `core` plus celles de son module. Les schémas absents
-n'existent tout simplement pas en base.
+Un préfixe par module au sein de la base MySQL unique (`crm_pilocom` / `crm_pilocom_test`) : `core_*`, `suivi_*`, `pilotage_*` (et tables d'infrastructure Laravel/Spatie sans préfixe). Installer un produit revient à exécuter les migrations de `core` plus celles de son module.
 
-```php
-// config/database.php — connexion pgsql
-'search_path' => 'core,suivi,pilotage,public',
-```
-
-Chaque modèle déclare son schéma : `protected $table = 'pilotage.evaluation';`
+Chaque modèle déclare explicitement sa table : `protected $table = 'pilotage_evaluation';`
 
 ## Activation des modules
 

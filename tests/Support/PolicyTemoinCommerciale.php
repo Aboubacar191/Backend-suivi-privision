@@ -14,7 +14,7 @@ use Modules\Core\Policies\Concerns\RolesCumules;
  *     anticipe) : absence d'octroi, element neutre de l'union, ne casse
  *     jamais le cumul admin_groupe + dirigeant_groupe ;
  *   - 'dirigeant_groupe' => $u->superviseFiliale(...), qui ne consulte QUE
- *     core.perimetre_supervision (perimetreDeSupervision()) — JAMAIS
+ *     core_perimetre_supervision (perimetreDeSupervision()) — JAMAIS
  *     filialesAutorisees(), qui est l'ensemble UNI entre tous les roles et
  *     dont la lecture depuis cette branche etait la cause exacte de CA-19
  *     (invariant de non-contamination).

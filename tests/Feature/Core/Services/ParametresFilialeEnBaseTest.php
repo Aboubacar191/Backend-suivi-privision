@@ -9,12 +9,13 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Groupe;
 use Modules\Core\Models\ParametreFiliale;
 use Modules\Core\Services\ParametresFilialeEnBase;
+use Modules\Core\Services\Repli\ParametresFilialeParDefaut;
 use Tests\TestCase;
 
 /**
  * ADR-L6-08, BUG-L6-01 — CoreServiceProvider liait TOUJOURS
  * ResolveurParametreFiliale a son repli (Modules\Core\Services\Repli\
- * ParametresFilialeParDefaut), alors que core.parametre_filiale est migree
+ * ParametresFilialeParDefaut), alors que core_parametre_filiale est migree
  * depuis L4 : les treize parametres etaient INERTES, sans qu'aucun test ne
  * puisse le voir — le repli rend des valeurs plausibles.
  *
@@ -130,7 +131,7 @@ class ParametresFilialeEnBaseTest extends TestCase
 
     /**
      * ADR-L6-08 — TROIS METHODES AJOUTEES AU CONTRAT. Liste blanche CHECK
-     * de core.parametre_filiale (migration 2026_09_18_000052) : les trois
+     * de core_parametre_filiale (migration 2026_09_18_000052) : les trois
      * cles 'seuil_ecart_hypothese_pct', 'seuil_ecart_alerte_pct' et
      * 'delai_score_perime_jours' y figurent DEJA, aucune n'est ajoutee.
      */
@@ -255,5 +256,118 @@ class ParametresFilialeEnBaseTest extends TestCase
             ->update(['valeur' => '24']);
 
         $this->assertSame(18, $resolveur->dureeComptabilisationMois($this->filiale->getKey()));
+    }
+
+    /**
+     * Mission dev-backend (ecrans 95/96/97) — QUATRE METHODES AJOUTEES.
+     * RG-26, EF-4.6 : defaut documente 24 (docs/schema-donnees.md ligne 155).
+     */
+    public function test_le_delai_client_ancien_est_lu_dans_le_parametre_de_la_filiale(): void
+    {
+        ParametreFiliale::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'cle' => 'delai_client_ancien_mois',
+            'valeur' => '36',
+            'type' => 'entier',
+            'module' => 'core',
+        ]);
+
+        $resolveur = $this->app->make(ResolveurParametreFiliale::class);
+
+        $this->assertSame(36, $resolveur->delaiClientAncienMois($this->filiale->getKey()));
+    }
+
+    public function test_le_delai_client_ancien_rend_le_defaut_documente_en_labsence_de_ligne(): void
+    {
+        $resolveur = $this->app->make(ResolveurParametreFiliale::class);
+
+        $this->assertSame(24, $resolveur->delaiClientAncienMois($this->filiale->getKey()));
+    }
+
+    public function test_lignes_libres_autorisees_est_lue_comme_booleen(): void
+    {
+        ParametreFiliale::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'cle' => 'lignes_libres_autorisees',
+            'valeur' => '0',
+            'type' => 'booleen',
+            'module' => 'suivi',
+        ]);
+
+        $resolveur = $this->app->make(ResolveurParametreFiliale::class);
+
+        $this->assertFalse($resolveur->lignesLibresAutorisees($this->filiale->getKey()));
+    }
+
+    public function test_lignes_libres_autorisees_rend_le_defaut_documente_en_labsence_de_ligne(): void
+    {
+        $resolveur = $this->app->make(ResolveurParametreFiliale::class);
+
+        $this->assertTrue($resolveur->lignesLibresAutorisees($this->filiale->getKey()));
+    }
+
+    /**
+     * RG-31, EF-11.7 — AUCUN DEFAUT : null en l'absence de ligne, JAMAIS une
+     * valeur supposee (docs/schema-donnees.md lignes 174-176).
+     */
+    public function test_le_seuil_validation_devis_niveau_1_est_lu_dans_le_parametre_de_la_filiale(): void
+    {
+        ParametreFiliale::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'cle' => 'seuil_validation_devis_niveau_1',
+            'valeur' => '5000000',
+            'type' => 'montant',
+            'module' => 'suivi',
+        ]);
+
+        $resolveur = $this->app->make(ResolveurParametreFiliale::class);
+
+        $this->assertSame(5000000, $resolveur->seuilValidationDevisNiveau1($this->filiale->getKey()));
+    }
+
+    public function test_le_seuil_validation_devis_niveau_1_rend_null_en_labsence_de_ligne(): void
+    {
+        $resolveur = $this->app->make(ResolveurParametreFiliale::class);
+
+        $this->assertNull($resolveur->seuilValidationDevisNiveau1($this->filiale->getKey()));
+    }
+
+    public function test_le_seuil_validation_devis_niveau_2_est_lu_dans_le_parametre_de_la_filiale(): void
+    {
+        ParametreFiliale::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'cle' => 'seuil_validation_devis_niveau_2',
+            'valeur' => '15000000',
+            'type' => 'montant',
+            'module' => 'suivi',
+        ]);
+
+        $resolveur = $this->app->make(ResolveurParametreFiliale::class);
+
+        $this->assertSame(15000000, $resolveur->seuilValidationDevisNiveau2($this->filiale->getKey()));
+    }
+
+    public function test_le_seuil_validation_devis_niveau_2_rend_null_en_labsence_de_ligne(): void
+    {
+        $resolveur = $this->app->make(ResolveurParametreFiliale::class);
+
+        $this->assertNull($resolveur->seuilValidationDevisNiveau2($this->filiale->getKey()));
+    }
+
+    /**
+     * PREUVE DU CHOIX D'ARCHITECTURE : ParametresFilialeParDefaut ne doit
+     * JAMAIS etre interrogee pour ces deux cles. $this->app->make() resout
+     * le GRAPHE COMPLET (ParametresFilialeEnBase ET son repli injecte) :
+     * si ParametresFilialeEnBase appelait $this->repli->seuilValidationDevisNiveau1()
+     * par erreur, ce test echouerait avec une LogicException au lieu de
+     * rendre null.
+     */
+    public function test_le_repli_par_defaut_leve_si_interroge_directement_sur_les_seuils_sans_defaut(): void
+    {
+        $repli = $this->app->make(ParametresFilialeParDefaut::class);
+
+        $this->expectException(\LogicException::class);
+
+        $repli->seuilValidationDevisNiveau1($this->filiale->getKey());
     }
 }

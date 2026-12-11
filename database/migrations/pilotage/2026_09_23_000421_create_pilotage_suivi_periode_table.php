@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L6 § modele_donnees « pilotage.suivi_periode » —
+// ARCHI-L6 § modele_donnees « pilotage_suivi_periode » —
 // docs/schema-donnees.md lignes 598-601. EF-P7.3 a EF-P7.6, RG-P15, RG-P16,
 // RG-P17, ET-P04. Table de SNAPSHOT (ADR-L6-03) : REECRITE (upsert) sur la
 // cle naturelle (jeu_id, mois), jamais accumulee. Nature Commerciale.
@@ -29,11 +29,11 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('pilotage.suivi_periode', function (Blueprint $table) {
+        Schema::create('pilotage_suivi_periode', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('filiale_id')->constrained('core.filiale');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
 
-            $table->foreignId('jeu_id')->constrained('pilotage.jeu_hypotheses');
+            $table->foreignId('jeu_id')->constrained('pilotage_jeu_hypotheses');
 
             $table->date('mois');
 
@@ -48,8 +48,8 @@ return new class extends Migration
             $table->string('statut', 10);
             $table->timestampTz('calcule_at');
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -61,27 +61,27 @@ return new class extends Migration
 
         // CLE NATURELLE DE L'UPSERT : deux executions le meme jour de la
         // tache planifiee produisent une ligne, pas deux (idempotence).
-        DB::statement('CREATE UNIQUE INDEX uq_suivi_periode ON pilotage.suivi_periode (jeu_id, mois)');
+        DB::statement('CREATE UNIQUE INDEX uq_suivi_periode ON pilotage_suivi_periode (jeu_id, mois)');
 
-        DB::statement('ALTER TABLE pilotage.suivi_periode ADD CONSTRAINT chk_suivi_periode_mois
+        DB::statement('ALTER TABLE pilotage_suivi_periode ADD CONSTRAINT chk_suivi_periode_mois
                        CHECK (EXTRACT(DAY FROM mois) = 1)');
 
-        DB::statement('ALTER TABLE pilotage.suivi_periode ADD CONSTRAINT chk_suivi_periode_montants
+        DB::statement('ALTER TABLE pilotage_suivi_periode ADD CONSTRAINT chk_suivi_periode_montants
                        CHECK (ca_signe >= 0 AND pipeline_brut >= 0 AND pipeline_pondere >= 0)');
 
-        DB::statement('ALTER TABLE pilotage.suivi_periode ADD CONSTRAINT chk_suivi_periode_volumes
+        DB::statement('ALTER TABLE pilotage_suivi_periode ADD CONSTRAINT chk_suivi_periode_volumes
                        CHECK (affaires >= 0 AND offres_emises >= 0 AND rdv_effectues >= 0 AND pistes_qualifiees >= 0)');
 
         // Filet contre la faute exacte que RG-P17 interdit (CDC § 12.3).
-        DB::statement('ALTER TABLE pilotage.suivi_periode ADD CONSTRAINT chk_suivi_periode_pipeline_pondere
+        DB::statement('ALTER TABLE pilotage_suivi_periode ADD CONSTRAINT chk_suivi_periode_pipeline_pondere
                        CHECK (pipeline_pondere <= pipeline_brut)');
 
-        DB::statement("ALTER TABLE pilotage.suivi_periode ADD CONSTRAINT chk_suivi_periode_statut
+        DB::statement("ALTER TABLE pilotage_suivi_periode ADD CONSTRAINT chk_suivi_periode_statut
                        CHECK (statut IN ('securise', 'vigilance', 'risque'))");
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('pilotage.suivi_periode');
+        Schema::dropIfExists('pilotage_suivi_periode');
     }
 };

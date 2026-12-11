@@ -13,8 +13,8 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L4 § modele_donnees « suivi.ligne_devis » — docs/schema-donnees.md
- * lignes 517-521. Lignes d'un devis dont l'en-tete vit dans core.devis
+ * ARCHI-L4 § modele_donnees « suivi_ligne_devis » — docs/schema-donnees.md
+ * lignes 517-521. Lignes d'un devis dont l'en-tete vit dans core_devis
  * (livre en L2).
  *
  * RG-30 EST GARANTI PAR TROIS COLONNES NOT NULL (ADR-L4-03) : designation,
@@ -51,7 +51,7 @@ class LigneDevis extends Model
     /** @use HasFactory<LigneDevisFactory> */
     use HasFactory;
 
-    protected $table = 'suivi.ligne_devis';
+    protected $table = 'suivi_ligne_devis';
 
     protected $fillable = [
         'filiale_id',

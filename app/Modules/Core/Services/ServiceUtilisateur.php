@@ -36,7 +36,7 @@ class ServiceUtilisateur
     /**
      * US-12 — creation par admin_groupe (verifie par la Policy en amont).
      *
-     * ARCHI-L1 § modele_donnees « core.equipe » : « le service verifie que
+     * ARCHI-L1 § modele_donnees « core_equipe » : « le service verifie que
      * responsable_id designe un utilisateur DE LA MEME filiale » — regle
      * symetrique appliquee ici a l'affectation d'un membre a une equipe :
      * equipe_id doit appartenir a la MEME filiale_id que celle fournie pour

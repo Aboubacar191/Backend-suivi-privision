@@ -1,4 +1,4 @@
-# Stratégie de tests
+C:\STAGE_MASTERS\Projet CRM\Conception\pilocom\CAHIER DE CHARGEC:\STAGE_MASTERS\Projet CRM\Conception\pilocom\CAHIER DE CHARGE# Stratégie de tests
 
 Pest. Un lot n'est pas terminé tant que ses tests ne passent pas. Couverture visée :
 100 % sur les services de calcul, le reste au jugé.

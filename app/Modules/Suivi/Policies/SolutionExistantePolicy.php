@@ -12,9 +12,15 @@ use Modules\Suivi\Models\SolutionExistante;
  * active chez ce tiers), porte par Modules\Suivi\Models\Concerns\
  * AccessibleParTiersCommercial. Squelette IMPOSE, sans amenagement.
  *
- * AMB-L3-02 : aucune route publiee pour cette table a ce jour (docs/api.md) —
- * cette Policy est ecrite par anticipation, comme le modele et la migration
- * (ARCHI-L2 rattache nommement la table a L3).
+ * AMB-L3-02 : view() est appelee par Modules\Suivi\Http\Controllers\
+ * SolutionExistanteController::index (GET /suivi/tiers/{id}/environnement,
+ * API-L3 tag Environnement) ; create() est desormais AUSSI appelee par
+ * SolutionExistanteController::store (POST, mission dev-backend du
+ * 07/10/2026) — en DOUBLE GARDE avec view() sur une instance non persistee
+ * (voir le docblock du controleur pour l'arbitrage retenu face a
+ * ContactPolicy::create). viewAny() et update() restent ecrites par
+ * anticipation : aucune route ne les appelle encore, mission ulterieure
+ * separee.
  */
 class SolutionExistantePolicy
 {

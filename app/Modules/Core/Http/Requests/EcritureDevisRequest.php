@@ -13,7 +13,7 @@ use Modules\Core\Models\Piste;
  * version, parent_id, date_acceptation, pdf_path et filiale_id ne sont PAS
  * acceptes. Le GATE « totaux acceptes seulement si le module suivi est
  * INACTIF » n'est PAS verifie ici (il exige une lecture d'etat
- * d'installation, core.module_filiale) : porte par
+ * d'installation, core_module_filiale) : porte par
  * Modules\Core\Services\ServiceDevis (422 totaux_calcules_par_le_module_suivi),
  * de la meme facon que RG-10 vit dans le service et non la FormRequest.
  */

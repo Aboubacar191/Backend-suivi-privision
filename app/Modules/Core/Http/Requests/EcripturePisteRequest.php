@@ -17,7 +17,7 @@ use Modules\Core\Models\Tiers;
  * tiers_id est verifie via Modules\Core\Models\Tiers (Global Scope de
  * filiale), jamais via DB::table : un tiers d'une autre filiale rend la
  * meme erreur qu'un tiers inexistant (CA-41). porteur_id et
- * co_commerciaux_ids.* restent verifies par existence SEULE (core.utilisateur
+ * co_commerciaux_ids.* restent verifies par existence SEULE (core_utilisateur
  * n'a pas de Global Scope, ADR-L1-04) : l'appartenance a la filiale de la
  * piste est verifiee par Modules\Core\Services\AffectationPiste (422, pas
  * 403, pour ne pas reveler l'existence d'un utilisateur hors perimetre).
@@ -39,9 +39,9 @@ class EcripturePisteRequest extends FormRequest
         return [
             'tiers_id' => ['required', 'integer', 'min:1', $this->regleExisteDansLePerimetre(Tiers::class)],
             'intitule' => ['required', 'string', 'min:3', 'max:200'],
-            'porteur_id' => ['required', 'integer', 'min:1', $this->regleExiste('core.utilisateur')],
+            'porteur_id' => ['required', 'integer', 'min:1', $this->regleExiste('core_utilisateur')],
             'co_commerciaux_ids' => ['sometimes', 'array'],
-            'co_commerciaux_ids.*' => ['integer', 'min:1', 'distinct', $this->regleExiste('core.utilisateur')],
+            'co_commerciaux_ids.*' => ['integer', 'min:1', 'distinct', $this->regleExiste('core_utilisateur')],
             'besoin' => ['nullable', 'string'],
             'budget_alloue' => ['nullable', 'integer', 'min:0'],
             'contraintes' => ['nullable', 'string'],

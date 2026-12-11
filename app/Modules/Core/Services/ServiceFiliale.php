@@ -11,7 +11,7 @@ use Modules\Core\Models\Utilisateur;
  * EF-1.1, US-12, RG-01 — gestion de l'organisation (filiales).
  *
  * NOUVEAU en mission S4c (couche HTTP) : aucun service dedie n'avait ete
- * livre pour core.filiale dans les deux tiers precedents du lot (seuls
+ * livre pour core_filiale dans les deux tiers precedents du lot (seuls
  * ServiceUtilisateur, ServiceReferentiel, GestionPerimetre, ActivationModule
  * et Authentification existent). CLAUDE.md § regle 2 interdit toute logique
  * metier dans un controleur : ce service est donc ajoute pour porter
@@ -19,7 +19,7 @@ use Modules\Core\Models\Utilisateur;
  *
  * BUG-L1-07 (QA-L1) : le filtrage par perimetre est desormais delegue a
  * Modules\Core\Models\Filiale::visiblesPar() (le scope explicite annonce
- * par ARCHI-L1 § modele_donnees « core.filiale », ajoute a ce modele), au
+ * par ARCHI-L1 § modele_donnees « core_filiale », ajoute a ce modele), au
  * lieu de repeter le whereIn() ici.
  */
 class ServiceFiliale
@@ -83,7 +83,7 @@ class ServiceFiliale
     public function modifier(Filiale $filiale, array $donnees, Utilisateur $auteur): Filiale
     {
         if (array_key_exists('actif', $donnees) && $donnees['actif'] === false && $filiale->actif === true) {
-            // core.utilisateur ne porte aucun Global Scope (ADR-L1-04) :
+            // core_utilisateur ne porte aucun Global Scope (ADR-L1-04) :
             // une requete directe est donc bien le chemin normal ici, pas un
             // contournement.
             $porteDesUtilisateursActifs = Utilisateur::query()

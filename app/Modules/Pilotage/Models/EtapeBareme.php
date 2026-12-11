@@ -10,7 +10,7 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L5 § modele_donnees « pilotage.etape_bareme » —
+ * ARCHI-L5 § modele_donnees « pilotage_etape_bareme » —
  * docs/schema-donnees.md lignes 544-546. EF-P3.1, EF-P3.2. Etapes ordonnees
  * d'une VERSION de barème.
  *
@@ -38,7 +38,7 @@ class EtapeBareme extends Model
 {
     use AppartientAFiliale;
 
-    protected $table = 'pilotage.etape_bareme';
+    protected $table = 'pilotage_etape_bareme';
 
     protected $fillable = [
         'filiale_id',

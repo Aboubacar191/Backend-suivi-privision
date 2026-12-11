@@ -9,12 +9,11 @@ use RuntimeException;
 /**
  * ARCHI-L2 § standards.enveloppe_erreur — 422 metier generique, { message,
  * code, erreurs }, pour une entree structurellement valide mais qui viole une
- * regle de gestion que seul un SERVICE peut verifier (jamais une base : RG-10
- * — date_activite_future, now() n'est pas immutable ; ADR-L2-04 point (2) —
- * contact_hors_tiers, fenetre TOCTOU entre la validation de la FormRequest et
- * l'ecriture). Un 422 se distingue d'un 409 : il signale une entree invalide,
- * pas un conflit d'etat — le front rejoue apres correction, il ne propose pas
- * un arbitrage.
+ * regle de gestion que seul un SERVICE peut verifier (jamais une base :
+ * ADR-L2-04 point (2) — contact_hors_tiers, fenetre TOCTOU entre la
+ * validation de la FormRequest et l'ecriture). Un 422 se distingue d'un 409 :
+ * il signale une entree invalide, pas un conflit d'etat — le front rejoue
+ * apres correction, il ne propose pas un arbitrage.
  */
 class DonneeInvalideMetier extends RuntimeException
 {

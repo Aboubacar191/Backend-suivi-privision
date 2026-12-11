@@ -9,6 +9,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Modules\Core\Http\Middleware\ContexteFiliale;
+use Modules\Core\Http\Middleware\EnTetesSecuriteHttp;
 use Modules\Core\Http\Middleware\ModuleActif;
 use Modules\Core\Http\Middleware\ModuleActifAvecRepliSurPerimetre;
 use Modules\Core\Http\Middleware\ModuleActifSurLePerimetre;
@@ -43,8 +44,46 @@ return Application::configure(basePath: dirname(__DIR__))
             ->daily()
             ->withoutOverlapping()
             ->onOneServer();
+
+        // RG-15, EF-11.13 — meme discipline que core:purger-notifications :
+        // mutation directe (statut Emis -> Expire), jamais deux fois en
+        // parallele sur des noeuds differents.
+        $schedule->command('core:expirer-devis')
+            ->daily()
+            ->withoutOverlapping()
+            ->onOneServer();
+
+        // RG-26, EF-4.6 — meme discipline. QUOTIDIENNE : le delai se compte
+        // en mois (24 par defaut), mais RG-15 ci-dessus impose deja une
+        // frequence quotidienne et une seconde cadence pour ce seul job
+        // ajouterait une variable sans gain mesurable.
+        $schedule->command('core:basculer-ancien-client')
+            ->daily()
+            ->withoutOverlapping()
+            ->onOneServer();
     })
     ->withMiddleware(function (Middleware $middleware): void {
+        // CORRECTIF (2026-12-02) — ApplicationBuilder::withMiddleware()
+        // enregistre par defaut redirectGuestsTo(fn () => route('login'))
+        // AVANT d'executer cette closure (ApplicationBuilder.php:291) :
+        // cette API n'a ni route 'login' ni vue web, et Authenticate::
+        // redirectTo() n'appelle cette redirection QUE quand
+        // $request->expectsJson() est FAUX (ex : requete sans en-tete
+        // Accept: application/json, cas reel d'un navigateur ou d'un
+        // appel curl minimal) — ce qui faisait planter CHAQUE requete non
+        // authentifiee de ce type en 500 RouteNotFoundException, AVANT
+        // meme d'atteindre le renderer AuthenticationException ci-dessous
+        // qui rend pourtant deja le bon 401 JSON. redirectGuestsTo(null)
+        // desactive cette redirection : authenticate() leve alors
+        // systematiquement AuthenticationException, seul chemin desormais
+        // possible, toujours intercepte par le renderer ci-dessous.
+        $middleware->redirectGuestsTo(null);
+
+        // P2-01/P3-01 — en-tetes de securite sur TOUTE reponse (web et api),
+        // voir EnTetesSecuriteHttp pour le detail et la source de chaque
+        // directive CSP.
+        $middleware->append(EnTetesSecuriteHttp::class);
+
         // ARCHI-L1 § filtres_cumules, EC-04 — les alias sont enregistres
         // ici ; leur mise en groupe sur /api/v1 (auth:sanctum ->
         // contexte.filiale -> module:<nom>) est faite dans routes/api.php

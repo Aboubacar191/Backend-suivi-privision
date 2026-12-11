@@ -19,10 +19,10 @@ use Modules\Pilotage\Models\LigneOffre;
  * (seuils_qualite.lecteurs_de_probabilite_dans_etape_bareme = 1) : base et
  * plafond sont COPIES ici, jamais relus ensuite (ADR-L5-02 pilier 1).
  *
- * concurrence_a_entree est une COPIE de core.piste.concurrence AU MOMENT DE
+ * concurrence_a_entree est une COPIE de core_piste.concurrence AU MOMENT DE
  * L'ENTREE, jamais une valeur saisie par le client (ARB-L5-04 : le corps de
  * la requete ne fait que CONFIRMER — verification de forme, hors de ce
- * service) : RG-P05 peut faire varier core.piste.concurrence apres coup
+ * service) : RG-P05 peut faire varier core_piste.concurrence apres coup
  * sans jamais atteindre cette base.
  */
 final class EntreeAuPipeline
@@ -68,7 +68,7 @@ final class EntreeAuPipeline
             if ($this->estViolationPisteUnique($exception)) {
                 throw new ConflitDonnees(
                     'entree_deja_ouverte',
-                    'Cette piste est deja entree au pipeline (RG-P04).'
+                    'Cette piste est deja entree au pipeline.'
                 );
             }
 
@@ -81,7 +81,7 @@ final class EntreeAuPipeline
         if ($piste->statut !== 'en_cours') {
             throw new ConflitDonnees(
                 'piste_non_qualifiee',
-                "La piste #{$piste->id} n'est pas au statut « en cours » (RG-P03)."
+                "La piste #{$piste->id} n'est pas au statut « en cours »."
             );
         }
     }
@@ -101,7 +101,7 @@ final class EntreeAuPipeline
         ) {
             throw new ConflitDonnees(
                 'aucun_bareme_actif',
-                "Aucun bareme actif ne correspond a l'etape #{$etapeBaremeId} pour cette filiale (RG-P04)."
+                "Aucun bareme actif ne correspond a l'etape #{$etapeBaremeId} pour cette filiale."
             );
         }
 
@@ -115,7 +115,7 @@ final class EntreeAuPipeline
         if ($ligneOffre === null || $ligneOffre->filiale_id !== $piste->filiale_id || ! $ligneOffre->actif) {
             throw new DonneeInvalideMetier(
                 'ligne_offre_inactive',
-                "La ligne d'offre #{$ligneOffreId} est inactive ou n'appartient pas a cette filiale (RG-P02)."
+                "La ligne d'offre #{$ligneOffreId} est inactive ou n'appartient pas a cette filiale."
             );
         }
 
@@ -180,6 +180,7 @@ final class EntreeAuPipeline
 
     private function estViolationPisteUnique(QueryException $exception): bool
     {
-        return $exception->getCode() === '23505' && str_contains($exception->getMessage(), self::CONTRAINTE_PISTE_UNIQUE);
+        return in_array((string) ($exception->errorInfo[0] ?? $exception->getCode()), ['23505', '23000'], true)
+            && str_contains($exception->getMessage(), self::CONTRAINTE_PISTE_UNIQUE);
     }
 }

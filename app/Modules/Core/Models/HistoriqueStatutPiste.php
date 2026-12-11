@@ -9,12 +9,12 @@ use Modules\Core\Enums\NatureCloisonnement;
 use Modules\Core\Models\Concerns\AppartientAFiliale;
 
 /**
- * ARCHI-L2 § modele_donnees « core.historique_statut_piste » —
+ * ARCHI-L2 § modele_donnees « core_historique_statut_piste » —
  * docs/schema-donnees.md lignes 230-231.
  *
  * Table en AJOUT SEUL (append-only) : ni UPDATE ni DELETE. C'est la trace
  * d'historisation exigee par RG-22 en contrepartie de l'absence de
- * suppression physique sur core.piste.
+ * suppression physique sur core_piste.
  *
  * @property int $id
  * @property int $filiale_id
@@ -32,7 +32,7 @@ class HistoriqueStatutPiste extends Model
 {
     use AppartientAFiliale;
 
-    protected $table = 'core.historique_statut_piste';
+    protected $table = 'core_historique_statut_piste';
 
     protected $fillable = [
         'filiale_id',

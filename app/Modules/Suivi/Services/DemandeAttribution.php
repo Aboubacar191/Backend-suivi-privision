@@ -32,7 +32,7 @@ class DemandeAttribution
     /**
      * EF-5.7, RG-29 — 'type' vaut 'attribution_compte' (role_demande NULL)
      * ou 'ouverture_piste' (role_demande OBLIGATOIRE), CHECK deja porte en
-     * base par la migration de suivi.demande_attribution.
+     * base par la migration de suivi_demande_attribution.
      *
      * ARB-L3-02 — l'index unique partiel uq_demande_attribution_en_attente
      * (tiers_id, demandeur_id, type) WHERE statut = 'en_attente' EXISTE en
@@ -116,6 +116,7 @@ class DemandeAttribution
 
     private function estViolationDemandeEnAttenteUnique(QueryException $exception): bool
     {
-        return $exception->getCode() === '23505' && str_contains($exception->getMessage(), self::CONTRAINTE_DEMANDE_EN_ATTENTE_UNIQUE);
+        return in_array((string) ($exception->errorInfo[0] ?? $exception->getCode()), ['23505', '23000'], true)
+            && str_contains($exception->getMessage(), self::CONTRAINTE_DEMANDE_EN_ATTENTE_UNIQUE);
     }
 }

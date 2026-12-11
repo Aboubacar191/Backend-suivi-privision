@@ -9,6 +9,7 @@ use Modules\Core\Http\Requests\EcritureContactRequest;
 use Modules\Core\Http\Resources\ContactResource;
 use Modules\Core\Models\Contact;
 use Modules\Core\Models\Tiers;
+use Modules\Core\Policies\Concerns\RolesCumules;
 use Modules\Core\Services\ServiceContact;
 
 /**
@@ -19,6 +20,76 @@ use Modules\Core\Services\ServiceContact;
 class ContactController extends ControllerAbstrait
 {
     public function __construct(private readonly ServiceContact $service) {}
+
+    public function indexGlobal(Request $request): JsonResponse
+    {
+        // Audit du 2026-12-03 — aucun authorize() ici (seule route de ce
+        // controleur dans ce cas) : le Global Scope de filiale (Contact::
+        // AppartientAFiliale) empechait deja toute fuite INTER-filiale,
+        // mais N'IMPORTE QUEL role authentifie pouvait lister les contacts
+        // de SA PROPRE filiale sans aucune verification de permission
+        // (CLAUDE.md regle 3 : chaque endpoint passe par une Policy).
+        $this->authorize('viewAny', Contact::class);
+
+        $request->validate([
+            'titulaire_id' => ['sometimes', 'integer', 'min:1'],
+        ]);
+
+        $query = Contact::query()->with(['tiers', 'fonctionDecisionnelle']);
+
+        // Audit du 2026-12-03 — meme correction que TiersController::index() :
+        // ContactPolicy::view() restreint responsable_commercial a
+        // Contact::releveDeLequipe() (titulaire du tiers dans SA SEULE
+        // equipe), jamais applique ici auparavant.
+        $utilisateurCourant = $this->utilisateurCourant($request);
+
+        if (
+            RolesCumules::unRoleParmi($utilisateurCourant, ['responsable_commercial'])
+            && ! RolesCumules::unRoleParmi($utilisateurCourant, ['dg_filiale', 'dirigeant_groupe', 'admin_groupe'])
+        ) {
+            $equipeId = $utilisateurCourant->equipe_id;
+
+            $query->where(fn ($q) => $equipeId !== null
+                ? $q->whereHas('tiers.titulaire', fn ($sous) => $sous->where('equipe_id', $equipeId))
+                : $q->whereRaw('1 = 0'));
+        }
+
+        $query->where('actif', $request->has('actif') ? $request->boolean('actif') : true);
+
+        // Audit du 2026-12-03 (bascule Mode Commercial/Manager, ecran
+        // Contacts) — un contact n'a pas de titulaire propre (Contact::
+        // appartientAuTitulaire), son titulaire est celui du TIERS auquel
+        // il appartient : filtre via une sous-requete sur core_tiers,
+        // jamais une jointure N+1.
+        if (($titulaireId = $request->integer('titulaire_id')) > 0) {
+            $query->whereIn('tiers_id', Tiers::query()->where('titulaire_id', $titulaireId)->select('id'));
+        }
+
+        if ($q = $request->query('q')) {
+            $terme = '%'.mb_strtolower(trim((string) $q)).'%';
+            $query->where(function ($sub) use ($terme): void {
+                $sub->whereRaw('LOWER(nom) LIKE ?', [$terme])
+                    ->orWhereRaw('LOWER(prenom) LIKE ?', [$terme])
+                    ->orWhereRaw('LOWER(email) LIKE ?', [$terme])
+                    ->orWhereRaw('LOWER(fonction) LIKE ?', [$terme]);
+            });
+        }
+
+        $page = $query->orderBy('nom')->paginate($this->parPage($request));
+
+        return $this->paginee($page, ContactResource::class, $request);
+    }
+
+    public function show(Request $request, int $id): JsonResponse
+    {
+        $contact = Contact::query()->with(['tiers', 'fonctionDecisionnelle'])->findOrFail($id);
+
+        if ($contact->tiers !== null) {
+            $this->authorize('view', $contact->tiers);
+        }
+
+        return (new ContactResource($contact))->response();
+    }
 
     public function index(Request $request, int $tiersId): JsonResponse
     {

@@ -14,7 +14,7 @@ use Modules\Core\Models\TypeActivite;
  * RG-22, US-23. piste_id et tiers_id sont HERITES de l'activite d'origine
  * (Modules\Core\Services\EnregistrementActivite::corriger()) et donc REFUSES
  * ici : un correctif qui changerait d'affaire ne corrigerait plus rien.
- * AUCUN champ de motif : core.activite n'en porte pas de colonne
+ * AUCUN champ de motif : core_activite n'en porte pas de colonne
  * (docs/schema-donnees.md), ce contrat n'en invente pas.
  */
 class CorrectifActiviteRequest extends FormRequest
@@ -42,7 +42,7 @@ class CorrectifActiviteRequest extends FormRequest
             'longitude' => ['nullable', 'numeric', 'min:-180', 'max:180', 'required_with:latitude'],
             'participants' => ['sometimes', 'array'],
             'participants.*.contact_id' => ['nullable', 'integer', 'min:1', $this->regleExisteDansLePerimetre(Contact::class)],
-            'participants.*.utilisateur_id' => ['nullable', 'integer', 'min:1', $this->regleExiste('core.utilisateur')],
+            'participants.*.utilisateur_id' => ['nullable', 'integer', 'min:1', $this->regleExiste('core_utilisateur')],
 
             'piste_id' => ['prohibited'],
             'tiers_id' => ['prohibited'],

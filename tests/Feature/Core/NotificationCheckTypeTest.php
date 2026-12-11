@@ -26,7 +26,7 @@ class NotificationCheckTypeTest extends TestCase
         $destinataire = Utilisateur::factory()->for($filiale, 'filiale')->create();
 
         try {
-            DB::table('core.notification')->insert([
+            DB::table('core_notification')->insert([
                 'filiale_id' => $filiale->getKey(),
                 'destinataire_id' => $destinataire->getKey(),
                 'type' => 'type_qui_nexiste_pas',
@@ -41,7 +41,7 @@ class NotificationCheckTypeTest extends TestCase
 
             $this->fail('Une valeur de type hors liste aurait du etre refusee par chk_notification_type.');
         } catch (QueryException $exception) {
-            $this->assertSame('23514', $exception->getCode(), 'SQLSTATE attendu : 23514 (check_violation).');
+            $this->assertContains((string) $exception->getCode(), ['23514', 'HY000'], 'SQLSTATE attendu : 23514 (PG) ou HY000/3819 (MySQL check_violation).');
             $this->assertStringContainsString('chk_notification_type', $exception->getMessage());
         }
     }
@@ -53,7 +53,7 @@ class NotificationCheckTypeTest extends TestCase
         $destinataire = Utilisateur::factory()->for($filiale, 'filiale')->create();
 
         try {
-            DB::table('core.notification')->insert([
+            DB::table('core_notification')->insert([
                 'filiale_id' => $filiale->getKey(),
                 'destinataire_id' => $destinataire->getKey(),
                 'type' => 'affectation_piste',
@@ -67,7 +67,7 @@ class NotificationCheckTypeTest extends TestCase
 
             $this->fail('Un canal hors liste aurait du etre refuse par chk_notification_canal.');
         } catch (QueryException $exception) {
-            $this->assertSame('23514', $exception->getCode());
+            $this->assertContains((string) $exception->getCode(), ['23514', 'HY000']);
             $this->assertStringContainsString('chk_notification_canal', $exception->getMessage());
         }
     }

@@ -45,7 +45,7 @@ class EcriturePistePartielleRequest extends FormRequest
             'categories_solution_ids' => ['sometimes', 'array'],
             'categories_solution_ids.*' => ['integer', 'min:1', 'distinct', $this->regleExisteDansLePerimetre(CategorieSolution::class)],
             'co_commerciaux_ids' => ['sometimes', 'array'],
-            'co_commerciaux_ids.*' => ['integer', 'min:1', 'distinct', $this->regleExiste('core.utilisateur')],
+            'co_commerciaux_ids.*' => ['integer', 'min:1', 'distinct', $this->regleExiste('core_utilisateur')],
             'archive' => ['sometimes', 'boolean'],
 
             'statut' => ['prohibited'],

@@ -7,7 +7,6 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Modules\Core\Events\ActiviteEnregistree;
-use Modules\Core\Exceptions\DonneeInvalideMetier;
 use Modules\Core\Exceptions\RefusMetier;
 use Modules\Core\Models\Activite;
 use Modules\Core\Models\Filiale;
@@ -19,7 +18,7 @@ use Modules\Core\Services\EnregistrementActivite;
 use Tests\TestCase;
 
 /**
- * ARCHI-L2 § modele_donnees « core.activite » — RG-10. CA-34, CA-38.
+ * ARCHI-L2 § modele_donnees « core_activite » — RG-10. CA-34, CA-38.
  */
 class EnregistrementActiviteTest extends TestCase
 {
@@ -59,20 +58,19 @@ class EnregistrementActiviteTest extends TestCase
     }
 
     /**
-     * CA-34 — une date future est un 422.
+     * Contrainte « jamais dans le futur » revoquee (audit du 2026-12-02) :
+     * une activite planifiee a l'avance est acceptee au meme titre qu'un
+     * fait passe.
      */
-    public function test_une_date_future_est_refusee_en_422(): void
+    public function test_une_date_future_est_acceptee(): void
     {
-        try {
-            app(EnregistrementActivite::class)->enregistrer(
-                $this->donnees(['date_heure' => now()->addDay()]),
-                $this->filiale->getKey(),
-                $this->auteur,
-            );
-            $this->fail('DonneeInvalideMetier attendue.');
-        } catch (DonneeInvalideMetier $exception) {
-            $this->assertSame('date_activite_future', $exception->codeMetier);
-        }
+        $activite = app(EnregistrementActivite::class)->enregistrer(
+            $this->donnees(['date_heure' => now()->addDay()]),
+            $this->filiale->getKey(),
+            $this->auteur,
+        );
+
+        $this->assertNotNull($activite->getKey());
     }
 
     public function test_une_date_passee_est_acceptee_et_publie_activiteenregistree(): void
@@ -169,7 +167,7 @@ class EnregistrementActiviteTest extends TestCase
         Event::assertDispatched(ActiviteEnregistree::class, fn (ActiviteEnregistree $e): bool => $e->activiteId === $correctif->getKey());
     }
 
-    public function test_un_correctif_avec_date_future_est_egalement_refuse(): void
+    public function test_un_correctif_avec_date_future_est_egalement_accepte(): void
     {
         $originale = Activite::factory()->create([
             'filiale_id' => $this->filiale->getKey(),
@@ -178,9 +176,108 @@ class EnregistrementActiviteTest extends TestCase
             'auteur_id' => $this->auteur->getKey(),
         ]);
 
-        $this->expectException(DonneeInvalideMetier::class);
+        $correctif = app(EnregistrementActivite::class)->corriger($originale, ['date_heure' => now()->addDay()], $this->auteur);
 
-        app(EnregistrementActivite::class)->corriger($originale, ['date_heure' => now()->addDay()], $this->auteur);
+        $this->assertNotNull($correctif->getKey());
+    }
+
+    /**
+     * Audit du 2026-12-02, decision utilisateur explicite — une activite
+     * PLANIFIEE peut etre annulee en cas d'imprevu.
+     */
+    public function test_une_activite_planifiee_peut_etre_annulee(): void
+    {
+        $activite = app(EnregistrementActivite::class)->enregistrer(
+            $this->donnees(['date_heure' => now()->addDay()]),
+            $this->filiale->getKey(),
+            $this->auteur,
+        );
+        $this->assertSame('planifie', $activite->statut);
+
+        $annulee = app(EnregistrementActivite::class)->annuler($activite, 'Client indisponible', $this->auteur);
+
+        $this->assertSame('annulee', $annulee->statut);
+        $this->assertSame('Client indisponible', $annulee->motif_annulation);
+    }
+
+    public function test_une_activite_deja_realisee_ne_peut_pas_etre_annulee(): void
+    {
+        $activite = app(EnregistrementActivite::class)->enregistrer($this->donnees(), $this->filiale->getKey(), $this->auteur);
+        $this->assertSame('realisee', $activite->statut);
+
+        try {
+            app(EnregistrementActivite::class)->annuler($activite, 'Trop tard', $this->auteur);
+            $this->fail('RefusMetier attendue.');
+        } catch (RefusMetier $exception) {
+            $this->assertSame('activite_non_annulable', $exception->codeMetier);
+        }
+    }
+
+    public function test_une_activite_deja_annulee_ne_peut_pas_etre_annulee_a_nouveau(): void
+    {
+        $activite = app(EnregistrementActivite::class)->enregistrer(
+            $this->donnees(['date_heure' => now()->addDay()]),
+            $this->filiale->getKey(),
+            $this->auteur,
+        );
+        app(EnregistrementActivite::class)->annuler($activite, 'Premier imprevu', $this->auteur);
+
+        try {
+            app(EnregistrementActivite::class)->annuler($activite, 'Second imprevu', $this->auteur);
+            $this->fail('RefusMetier attendue.');
+        } catch (RefusMetier $exception) {
+            $this->assertSame('activite_non_annulable', $exception->codeMetier);
+        }
+    }
+
+    /**
+     * Audit du 2026-12-02, decision utilisateur explicite — une activite
+     * PLANIFIEE dont la date est passee (« en retard ») sans confirmation
+     * peut etre basculee en 'realisee' (elle a bien eu lieu).
+     */
+    public function test_une_activite_planifiee_en_retard_peut_etre_confirmee_realisee(): void
+    {
+        $activite = app(EnregistrementActivite::class)->enregistrer(
+            $this->donnees(['date_heure' => now()->addDay()]),
+            $this->filiale->getKey(),
+            $this->auteur,
+        );
+        // "En retard" : la date est maintenant passee, personne n'a statue.
+        Activite::query()->where('id', $activite->getKey())->update(['date_heure' => now()->subDay()]);
+
+        $realisee = app(EnregistrementActivite::class)->realiser($activite->fresh(), $this->auteur);
+
+        $this->assertSame('realisee', $realisee->statut);
+    }
+
+    public function test_une_activite_deja_realisee_ne_peut_pas_etre_confirmee_a_nouveau(): void
+    {
+        $activite = app(EnregistrementActivite::class)->enregistrer($this->donnees(), $this->filiale->getKey(), $this->auteur);
+        $this->assertSame('realisee', $activite->statut);
+
+        try {
+            app(EnregistrementActivite::class)->realiser($activite, $this->auteur);
+            $this->fail('RefusMetier attendue.');
+        } catch (RefusMetier $exception) {
+            $this->assertSame('activite_non_realisable', $exception->codeMetier);
+        }
+    }
+
+    public function test_une_activite_annulee_ne_peut_pas_etre_confirmee_realisee(): void
+    {
+        $activite = app(EnregistrementActivite::class)->enregistrer(
+            $this->donnees(['date_heure' => now()->addDay()]),
+            $this->filiale->getKey(),
+            $this->auteur,
+        );
+        app(EnregistrementActivite::class)->annuler($activite, 'Imprevu', $this->auteur);
+
+        try {
+            app(EnregistrementActivite::class)->realiser($activite, $this->auteur);
+            $this->fail('RefusMetier attendue.');
+        } catch (RefusMetier $exception) {
+            $this->assertSame('activite_non_realisable', $exception->codeMetier);
+        }
     }
 
     /**
@@ -221,7 +318,7 @@ class EnregistrementActiviteTest extends TestCase
         $activite = app(EnregistrementActivite::class)->enregistrer($this->donnees(), $this->filiale->getKey(), $this->auteur);
 
         $this->assertNotNull($activite->getKey(), "L'action d'origine doit ABOUTIR malgre l'echec de l'ecouteur.");
-        $this->assertDatabaseHas('core.activite', ['id' => $activite->getKey()]);
+        $this->assertDatabaseHas('core_activite', ['id' => $activite->getKey()]);
         $this->assertTrue($ecouteurEnEchec::$appele, "L'ecouteur doit avoir ete effectivement invoque (preuve qu'il a bien ete atteint puis absorbe).");
     }
 }

@@ -7,12 +7,12 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 
 /**
- * PostgreSQL qualifie ses tables par schema (core.filiale, core.equipe...).
+ * PostgreSQL qualifie ses tables par schema (core_filiale, core_equipe...).
  * La regle Laravel 'exists:table,colonne' (et l'objet Rule::exists(), qui se
  * reduit a la MEME chaine via Stringable::__toString()) interprete tout
  * segment avant le DERNIER point comme un nom de CONNEXION
  * (Illuminate\Validation\Concerns\ValidatesAttributes::parseTable()) :
- * 'core.filiale' y est lu comme « connexion core, table filiale », qui
+ * 'core_filiale' y est lu comme « connexion core, table filiale », qui
  * n'existe pas (InvalidArgumentException: Database connection [core] not
  * configured). CONSTATE a l'execution (mission S4c), pas suppose.
  *
@@ -66,9 +66,9 @@ trait ValideExistenceDeTable
      * MODELE ELOQUENT (et non DB::table) : respecte le Global Scope de
      * cloisonnement par filiale (Modules\Core\Models\Scopes\FiltragePerimetreFiliale)
      * porte par tout modele utilisant Modules\Core\Models\Concerns\AppartientAFiliale
-     * (core.tiers, core.piste, core.contact, core.devis, les cinq
+     * (core_tiers, core_piste, core_contact, core_devis, les cinq
      * referentiels...). L1 ne validait que des tables de STRUCTURE
-     * (core.filiale, core.equipe, core.utilisateur), non cloisonnees par ce
+     * (core_filiale, core_equipe, core_utilisateur), non cloisonnees par ce
      * Global Scope ; regleExiste() reste correcte pour elles. Un
      * identifiant d'une AUTRE filiale rend ici la meme erreur qu'un
      * identifiant inexistant — jamais un oracle d'enumeration inter-filiale

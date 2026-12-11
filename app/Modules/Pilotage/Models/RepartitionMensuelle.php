@@ -13,7 +13,7 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L6 § modele_donnees « pilotage.repartition_mensuelle » —
+ * ARCHI-L6 § modele_donnees « pilotage_repartition_mensuelle » —
  * docs/schema-donnees.md ligne 588-589. EF-P6.3.
  *
  * UN MOIS EST LE PREMIER JOUR DU MOIS (standards.format_date). SOMME DES
@@ -40,7 +40,7 @@ class RepartitionMensuelle extends Model
     /** @use HasFactory<RepartitionMensuelleFactory> */
     use HasFactory;
 
-    protected $table = 'pilotage.repartition_mensuelle';
+    protected $table = 'pilotage_repartition_mensuelle';
 
     protected $fillable = [
         'filiale_id',

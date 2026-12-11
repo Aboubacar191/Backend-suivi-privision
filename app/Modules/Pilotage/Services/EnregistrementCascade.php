@@ -10,13 +10,13 @@ use Modules\Pilotage\Models\JeuHypotheses;
 
 /**
  * ADR-L6-04, seuils_qualite.ecrivains_de_cascade_calculee = 1 — SEUL
- * ECRIVAIN de pilotage.cascade_calculee, de tout le projet. Remplace les
+ * ECRIVAIN de pilotage_cascade_calculee, de tout le projet. Remplace les
  * lignes du jeu dans UNE transaction. CalculCascade N'ECRIT RIEN : c'est ce
  * qui rend POST /pilotage/cascade/simuler (EF-P7.9) sans risque de
  * persistance accidentelle.
  *
  * SEUL FICHIER, avec Pilotage\Services\AgregatJeuHypotheses, autorise a
- * supprimer des lignes de pilotage.cascade_calculee (seuils_qualite.
+ * supprimer des lignes de pilotage_cascade_calculee (seuils_qualite.
  * fichiers_de_pilotage_autorises_a_supprimer = 2) — et seulement lorsque le
  * jeu parent n'est pas 'actif' ni 'archive', ce que le trigger
  * trg_cascade_calculee_gel (famille 3, ADR-L6-05) verifie EN BASE
@@ -24,6 +24,12 @@ use Modules\Pilotage\Models\JeuHypotheses;
  * LUI (ET-P04) : elle se recalcule une derniere fois DANS la transaction
  * d'activation, avant que le statut ne passe a 'actif'
  * (Pilotage\Services\CycleVieJeuHypotheses, mission separee).
+ *
+ * TROIS APPELANTS, ET TROIS SEULEMENT (ARB-L6-06 amende le 25/10/2026,
+ * ECART-L6-01 ferme) : AgregatJeuHypotheses::creer(),
+ * AgregatJeuHypotheses::modifier(), CycleVieJeuHypotheses::valider() sur
+ * approbation. Les deux premiers operent sur un jeu encore en 'brouillon'
+ * (cascade RECALCULABLE, jamais figee) ; le troisieme la FIGE.
  */
 final class EnregistrementCascade
 {

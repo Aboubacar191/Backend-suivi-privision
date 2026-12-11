@@ -15,7 +15,7 @@ use Modules\Suivi\Models\ActionSuivi;
  * ligne 97, regle d'arbitrage de nommage d'API-L3 § info).
  *
  * L'activite designee doit exister, appartenir a la MEME FILIALE (Global
- * Scope de core.activite, nature Commerciale) et, si l'action porte une
+ * Scope de core_activite, nature Commerciale) et, si l'action porte une
  * piste, a CETTE piste — sinon 422 de forme (API-L3 le dit explicitement),
  * jamais 409.
  */

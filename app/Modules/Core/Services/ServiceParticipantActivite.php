@@ -11,11 +11,11 @@ use Modules\Core\Models\Utilisateur;
  * API-L2 components.schemas.EcritureActivite/EcritureActivitePartielle/
  * CorrectifActivite, champ « participants » — NOUVEAU en mission L2c (couche
  * HTTP), meme raison que Modules\Core\Services\ServiceEquipe : aucun service
- * dedie a core.participant_activite n'avait ete livre (RG-10 elle-meme, la
+ * dedie a core_participant_activite n'avait ete livre (RG-10 elle-meme, la
  * date et le delai, reste entierement portee par
  * Modules\Core\Services\EnregistrementActivite, non reecrit ici).
  *
- * core.participant_activite n'est PAS une des trois entites visees par RG-22
+ * core_participant_activite n'est PAS une des trois entites visees par RG-22
  * (piste, activite, devis) : c'est une table de rattachement, son
  * remplacement PHYSIQUE (delete + recreation) a chaque ecriture est donc
  * conforme au contrat, qui l'exige explicitement pour la modification

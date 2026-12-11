@@ -10,7 +10,7 @@ use Tests\Support\CreeLesRoles;
 use Tests\TestCase;
 
 /**
- * BUG-L1-07 (QA-L1) — ARCHI-L1 § modele_donnees « core.filiale » (contrat
+ * BUG-L1-07 (QA-L1) — ARCHI-L1 § modele_donnees « core_filiale » (contrat
  * gele) annonce un scope explicite Filiale::visiblesPar() ; il etait absent
  * du modele livre (BadMethodCallException garantie au premier appel).
  */

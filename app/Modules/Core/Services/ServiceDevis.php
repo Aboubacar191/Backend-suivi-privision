@@ -25,7 +25,7 @@ use Modules\Core\Models\Utilisateur;
  * module suivi est INACTIF pour la filiale du contexte (mode autonome
  * Pilocom, EF-P1.6). Interroge Modules\Core\Services\ActivationModule
  * (mission L1, non reecrit) : c'est un etat d'INSTALLATION (une ligne
- * core.module_filiale), pas une regle de format que la FormRequest pourrait
+ * core_module_filiale), pas une regle de format que la FormRequest pourrait
  * verifier sans acces a la base — la meme raison qui place RG-10
  * (date_activite_future) dans Modules\Core\Services\EnregistrementActivite
  * plutot que dans une FormRequest.
@@ -119,13 +119,13 @@ class ServiceDevis
     /**
      * ARCHI-L4-ADDENDUM § adr[0] ADR-L4-09, conventions.services_imposes_amendes
      * — RG-14, RG-33. Modules\Core\Services\ServiceDevis devient l'unique
-     * point d'insertion de core.devis du projet (seuils_qualite.
+     * point d'insertion de core_devis du projet (seuils_qualite.
      * points_d_insertion_de_core_devis = 1) : Modules\Suivi\Services\
      * VersionDevis::creer() delegue ICI l'INSERT de l'en-tete de la nouvelle
      * version et la bascule de la source, au lieu de les ecrire lui-meme.
      * N'OUVRE AUCUNE TRANSACTION (conventions.forme_de_l_appel_inter_module) :
      * elle s'execute DANS celle ouverte par l'appelant de suivi, pour que la
-     * copie des lignes (suivi.ligne_devis, restee ecrite par suivi) et la
+     * copie des lignes (suivi_ligne_devis, restee ecrite par suivi) et la
      * creation de l'en-tete soient atomiques ensemble.
      *
      * CE QU'ELLE NE FAIT PAS (conventions.ce_que_creerVersion_fait_exactement) :
@@ -191,7 +191,7 @@ class ServiceDevis
 
     /**
      * ARCHI-L4-ADDENDUM § seuils_qualite.points_d_insertion_de_core_devis
-     * — UNIQUE point d'insertion d'une ligne core.devis de tout le projet
+     * — UNIQUE point d'insertion d'une ligne core_devis de tout le projet
      * (CTRL-L4-A). L'appel existant de creer() y est deplace sans
      * changement ; creerVersion() le partage.
      *
@@ -251,7 +251,7 @@ class ServiceDevis
 
     private function estViolationIndexNumeroUnique(QueryException $exception): bool
     {
-        return (string) $exception->getCode() === '23505'
+        return in_array((string) ($exception->errorInfo[0] ?? $exception->getCode()), ['23505', '23000'], true)
             && str_contains($exception->getMessage(), self::CONTRAINTE_NUMERO_UNIQUE);
     }
 }

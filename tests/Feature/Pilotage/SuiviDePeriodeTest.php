@@ -28,7 +28,7 @@ use Tests\TestCase;
 
 /**
  * EF-P7.3 a EF-P7.6, ADR-L6-03, ADR-L6-07 — SEUL ECRIVAIN de
- * pilotage.suivi_periode. ET-P03 : le nombre de requetes doit etre IDENTIQUE
+ * pilotage_suivi_periode. ET-P03 : le nombre de requetes doit etre IDENTIQUE
  * a 10 pistes et a 500 pistes — c'est cette egalite qui prouve l'absence de
  * N+1, pas le plafond.
  */
@@ -306,7 +306,7 @@ class SuiviDePeriodeTest extends TestCase
 
     /**
      * RG-P03 — pistes_qualifiees = nombre de lignes de
-     * core.historique_statut_piste portant nouveau_statut = 'en_cours' dans
+     * core_historique_statut_piste portant nouveau_statut = 'en_cours' dans
      * le mois, JAMAIS le nombre d'entrees au pipeline.
      */
     public function test_compte_les_pistes_qualifiees_via_lhistorique_de_statut(): void

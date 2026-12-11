@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L6 § modele_donnees « pilotage.repartition_mensuelle » —
+// ARCHI-L6 § modele_donnees « pilotage_repartition_mensuelle » —
 // docs/schema-donnees.md ligne 588-589. EF-P6.3. Nature Commerciale.
 //
 // UN MOIS EST LE PREMIER JOUR DU MOIS (standards.format_date), jamais un
@@ -28,17 +28,17 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('pilotage.repartition_mensuelle', function (Blueprint $table) {
+        Schema::create('pilotage_repartition_mensuelle', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('filiale_id')->constrained('core.filiale');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
 
-            $table->foreignId('jeu_id')->constrained('pilotage.jeu_hypotheses');
+            $table->foreignId('jeu_id')->constrained('pilotage_jeu_hypotheses');
 
             $table->date('mois');
             $table->decimal('poids', 5, 4);
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -48,17 +48,17 @@ return new class extends Migration
             $table->index('updated_by');
         });
 
-        DB::statement('CREATE UNIQUE INDEX uq_repartition_mensuelle ON pilotage.repartition_mensuelle (jeu_id, mois)');
+        DB::statement('CREATE UNIQUE INDEX uq_repartition_mensuelle ON pilotage_repartition_mensuelle (jeu_id, mois)');
 
-        DB::statement('ALTER TABLE pilotage.repartition_mensuelle ADD CONSTRAINT chk_repartition_mensuelle_mois
+        DB::statement('ALTER TABLE pilotage_repartition_mensuelle ADD CONSTRAINT chk_repartition_mensuelle_mois
                        CHECK (EXTRACT(DAY FROM mois) = 1)');
 
-        DB::statement('ALTER TABLE pilotage.repartition_mensuelle ADD CONSTRAINT chk_repartition_mensuelle_poids
+        DB::statement('ALTER TABLE pilotage_repartition_mensuelle ADD CONSTRAINT chk_repartition_mensuelle_poids
                        CHECK (poids >= 0 AND poids <= 1)');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('pilotage.repartition_mensuelle');
+        Schema::dropIfExists('pilotage_repartition_mensuelle');
     }
 };

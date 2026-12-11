@@ -8,7 +8,7 @@ use Modules\Core\Models\Notification;
 
 /**
  * ARCHI-L7 § ADR-L7-06 -- PREMIERE SUPPRESSION PHYSIQUE PLANIFIEE DU
- * PROJET. Licite ici : core.notification ne figure NI dans la liste de
+ * PROJET. Licite ici : core_notification ne figure NI dans la liste de
  * CLAUDE.md article 4 (piste, activite, devis, evaluation), NI dans « ce
  * que le schema interdit » de docs/schema-donnees.md. Aucune colonne
  * deleted_at n'existe ni n'est ajoutee : c'est un DELETE, pas un archivage
@@ -51,7 +51,7 @@ final class PurgeNotifications
 
         $dureeMs = (int) ((microtime(true) - $debut) * 1000);
 
-        Log::info('core.notification.purge', [
+        Log::info('core_notification.purge', [
             'volume_supprime' => $supprimees,
             'retention_jours' => $retentionJours,
             'borne' => $borne->toDateString(),

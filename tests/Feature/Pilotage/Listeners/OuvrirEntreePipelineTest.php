@@ -38,7 +38,7 @@ class OuvrirEntreePipelineTest extends TestCase
 
     public function test_module_inactif_ne_fait_rien_et_ne_leve_pas(): void
     {
-        // Aucune ligne core.module_filiale : ActivationModule::estActif rend
+        // Aucune ligne core_module_filiale : ActivationModule::estActif rend
         // false (RGL1-02, « une ligne absente vaut inactive »).
         $piste = $this->creerPisteQualifiable();
 
@@ -46,7 +46,7 @@ class OuvrirEntreePipelineTest extends TestCase
 
         $piste->refresh();
         $this->assertSame('en_cours', $piste->statut, "L'action d'origine aboutit meme module inactif.");
-        $this->assertDatabaseCount('pilotage.entree_pipeline', 0);
+        $this->assertDatabaseCount('pilotage_entree_pipeline', 0);
     }
 
     /**
@@ -65,8 +65,8 @@ class OuvrirEntreePipelineTest extends TestCase
         $piste->refresh();
         $this->assertSame('en_cours', $piste->statut);
         // OuvrirEntreePipeline n'insere jamais (arbitrage MOA AMB-L5-01).
-        $this->assertDatabaseCount('pilotage.entree_pipeline', 0);
-        $this->assertDatabaseCount('pilotage.probabilite_historique', 0);
+        $this->assertDatabaseCount('pilotage_entree_pipeline', 0);
+        $this->assertDatabaseCount('pilotage_probabilite_historique', 0);
     }
 
     private function activerPilotage(): void

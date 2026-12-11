@@ -1,19 +1,19 @@
 <?php
 
-// ARCHI-L2 § modele_donnees « core.tiers » — RG-21, RG-25, EF-4.2, EF-4.3.
+// ARCHI-L2 § modele_donnees « core_tiers » — RG-21, RG-25, EF-4.2, EF-4.3.
 // Nature Commerciale (Modules\Core\Models\Tiers::natureCloisonnement()).
 //
 // TROIS COLONNES DE CYCLE : contact_facturation_id, piste_origine_id et
-// devis_origine_id referencent des tables creees APRES core.tiers dans
+// devis_origine_id referencent des tables creees APRES core_tiers dans
 // l'ordre impose (contact -> piste -> ... -> devis, ARCHI-L2
 // conventions.ordre_de_realisation_impose). Le contrat ne cadre
 // explicitement que piste_origine_id/devis_origine_id ("ces deux FK sont
 // ajoutees par une migration ALTER TABLE DISTINCTE"), mais le meme
-// raisonnement s'applique a contact_facturation_id : core.contact est cree
-// APRES core.tiers. Les trois colonnes sont donc posees ici en simples
+// raisonnement s'applique a contact_facturation_id : core_contact est cree
+// APRES core_tiers. Les trois colonnes sont donc posees ici en simples
 // unsignedBigInteger nullable, SANS contrainte de cle etrangere ; la
 // contrainte est ajoutee par 2026_09_16_000050_ajouter_fk_differees_tiers_et_historique_statut_tiers.php
-// une fois core.contact, core.piste et core.devis crees. Signale dans le
+// une fois core_contact, core_piste et core_devis crees. Signale dans le
 // rapport de livraison (pas une ambiguite MOA : une contrainte d'ordre de
 // migration, pas une question de perimetre metier).
 //
@@ -39,10 +39,10 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('core.tiers', function (Blueprint $table) {
+        Schema::create('core_tiers', function (Blueprint $table) {
             $table->id();
 
-            $table->foreignId('filiale_id')->constrained('core.filiale');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
 
             $table->string('code_client', 20)->nullable();
             $table->string('raison_sociale', 150);
@@ -67,7 +67,7 @@ return new class extends Migration
             $table->text('actionnariat')->nullable();
             $table->string('statut', 20)->default('prospect');
 
-            $table->foreignId('titulaire_id')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('titulaire_id')->nullable()->constrained('core_utilisateur');
 
             $table->date('converti_at')->nullable(); // date metier sans heure (standards.format_date)
 
@@ -82,8 +82,8 @@ return new class extends Migration
             $table->unsignedBigInteger('contact_facturation_id')->nullable(); // FK differee, ON DELETE RESTRICT (000050)
             $table->string('conditions_paiement', 120)->nullable();
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -96,34 +96,32 @@ return new class extends Migration
             $table->index('updated_by');
         });
 
-        DB::statement("ALTER TABLE core.tiers ADD CONSTRAINT chk_tiers_statut
+        DB::statement("ALTER TABLE core_tiers ADD CONSTRAINT chk_tiers_statut
                        CHECK (statut IN ('prospect','client','ancien_client','archive'))");
 
-        DB::statement('ALTER TABLE core.tiers ADD CONSTRAINT chk_tiers_complete_pct
+        DB::statement('ALTER TABLE core_tiers ADD CONSTRAINT chk_tiers_complete_pct
                        CHECK (complete_pct BETWEEN 0 AND 100)');
 
         // RG-21 — index unique partiel : doublon de NOM EXACT interdit par
         // filiale, sauf pour les tiers archives (predicat ADR-L2-03,
         // AMB-L2-01). C'est aussi l'index que lit la detection de doublon.
         DB::statement("CREATE UNIQUE INDEX uq_tiers_raison_sociale_active
-                       ON core.tiers (filiale_id, lower(raison_sociale))
-                       WHERE statut <> 'archive'");
+                       ON core_tiers ((CASE WHEN statut <> 'archive' THEN filiale_id END), (CASE WHEN statut <> 'archive' THEN lower(raison_sociale) END))");
 
         // « code_client varchar(20) NULL UNIQUE par filiale » (schema ligne 179).
         DB::statement('CREATE UNIQUE INDEX uq_tiers_code_client
-                       ON core.tiers (filiale_id, code_client)
-                       WHERE code_client IS NOT NULL');
+                       ON core_tiers (filiale_id, code_client)');
 
         // RG-21 — RCCM interroge a CHAQUE POST /tiers : sans index, balayage
         // complet d'une table a volume eleve. Non unique (alerte confirmable).
-        DB::statement('CREATE INDEX ix_tiers_rccm ON core.tiers (rccm) WHERE rccm IS NOT NULL');
+        DB::statement('CREATE INDEX ix_tiers_rccm ON core_tiers (rccm)');
 
         // GET /tiers ?statut est le filtre de liste le plus frequent.
-        DB::statement('CREATE INDEX ix_tiers_filiale_statut ON core.tiers (filiale_id, statut)');
+        DB::statement('CREATE INDEX ix_tiers_filiale_statut ON core_tiers (filiale_id, statut)');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('core.tiers');
+        Schema::dropIfExists('core_tiers');
     }
 };

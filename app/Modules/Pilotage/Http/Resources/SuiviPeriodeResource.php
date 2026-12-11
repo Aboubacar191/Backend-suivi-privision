@@ -16,7 +16,7 @@ use Modules\Pilotage\Services\CalculRythme;
 /**
  * API-L6 components.schemas.SuiviPeriode — GET /pilotage/suivi-periode
  * (EF-P7.3 a EF-P7.7, RG-P15 a RG-P17, ADR-L6-03, ADR-L6-06). TOUT EST
- * DERIVE A LA LECTURE SAUF pilotage.suivi_periode ELLE-MEME (snapshot
+ * DERIVE A LA LECTURE SAUF pilotage_suivi_periode ELLE-MEME (snapshot
  * persiste par la tache planifiee) : requis mensuel, rythme, degradation,
  * ecarts et leurs alertes n'ont AUCUNE colonne.
  *

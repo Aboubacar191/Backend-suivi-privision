@@ -12,7 +12,7 @@ use Modules\Core\Enums\NatureCloisonnement;
 use Modules\Core\Models\Concerns\AppartientAFiliale;
 
 /**
- * ARCHI-L2 § modele_donnees « core.tiers » — RG-21, RG-25, EF-4.2, EF-4.3.
+ * ARCHI-L2 § modele_donnees « core_tiers » — RG-21, RG-25, EF-4.2, EF-4.3.
  *
  * Colonnes de facturation (adresse_facturation, contact_facturation_id,
  * conditions_paiement) : objet valide MOA le 14/09/2026 (docs/decisions.md).
@@ -65,7 +65,7 @@ class Tiers extends Model
     /** @use HasFactory<TiersFactory> */
     use HasFactory;
 
-    protected $table = 'core.tiers';
+    protected $table = 'core_tiers';
 
     protected $fillable = [
         'filiale_id',
@@ -213,13 +213,4 @@ class Tiers extends Model
         return $this->belongsTo(Utilisateur::class, 'updated_by');
     }
 
-    /**
-     * ARCHI-L2 § ADR-L2-02, branche 'responsable_commercial' de TiersPolicy —
-     * un tiers releve de l'equipe du titulaire courant. Predicat du MODELE
-     * (GARDE 1 ne porte que sur les fichiers de Policy).
-     */
-    public function releveDeLequipe(?int $equipeId): bool
-    {
-        return $equipeId !== null && $this->titulaire?->equipe_id === $equipeId;
-    }
 }

@@ -14,7 +14,7 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L4 § modele_donnees « suivi.validation_devis » —
+ * ARCHI-L4 § modele_donnees « suivi_validation_devis » —
  * docs/schema-donnees.md lignes 523-525. Circuit de validation d'un devis
  * (RG-31), une ligne par NIVEAU et par cycle de soumission
  * (Suivi\Services\CircuitValidationDevis, mission separee).
@@ -43,7 +43,7 @@ class ValidationDevis extends Model
     /** @use HasFactory<ValidationDevisFactory> */
     use HasFactory;
 
-    protected $table = 'suivi.validation_devis';
+    protected $table = 'suivi_validation_devis';
 
     protected $fillable = [
         'filiale_id',

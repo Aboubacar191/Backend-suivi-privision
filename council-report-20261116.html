@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LLM Council Report — Fusion CRM (crm-ld-holding → Backend-suivi-privision)</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #e2e8f0;
+      --accent: #1e40af;
+      --accent-soft: #dbeafe;
+      --green: #166534;
+      --green-soft: #dcfce7;
+      --amber: #92400e;
+      --amber-soft: #fef3c7;
+      --red: #991b1b;
+      --red-soft: #fee2e2;
+      --purple: #5b21b6;
+      --purple-soft: #ede9fe;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 32px 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    .container {
+      max-width: 1080px;
+      margin: 0 auto;
+    }
+    header {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 28px 32px;
+      margin-bottom: 24px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .badge-blue { background: var(--accent-soft); color: var(--accent); }
+    .badge-green { background: var(--green-soft); color: var(--green); }
+    .badge-amber { background: var(--amber-soft); color: var(--amber); }
+    .badge-red { background: var(--red-soft); color: var(--red); }
+    .badge-purple { background: var(--purple-soft); color: var(--purple); }
+    h1 { margin: 12px 0 8px; font-size: 26px; letter-spacing: -0.02em; }
+    h2 { margin: 0 0 16px; font-size: 20px; letter-spacing: -0.01em; }
+    h3 { margin: 16px 0 8px; font-size: 16px; }
+    p { margin: 0 0 12px; color: var(--muted); }
+    .verdict-card {
+      background: var(--card);
+      border: 2px solid var(--accent);
+      border-radius: 12px;
+      padding: 28px 32px;
+      margin-bottom: 24px;
+      box-shadow: 0 4px 12px rgba(30, 64, 175, 0.06);
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+    .panel {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px 20px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 16px 0;
+      font-size: 14px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    th, td {
+      padding: 12px 14px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      background: #f1f5f9;
+      font-weight: 600;
+      color: var(--text);
+    }
+    details {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      margin-bottom: 12px;
+      padding: 14px 20px;
+    }
+    summary {
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .details-body {
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      font-size: 14.5px;
+      color: var(--muted);
+    }
+    .first-step {
+      background: var(--green-soft);
+      border-left: 4px solid var(--green);
+      padding: 16px 20px;
+      border-radius: 6px;
+      margin-top: 20px;
+      color: var(--green);
+      font-weight: 500;
+    }
+    footer {
+      text-align: center;
+      font-size: 13px;
+      color: var(--muted);
+      margin-top: 32px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+    }
+    code {
+      background: #f1f5f9;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 13px;
+      color: #0f172a;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <span class="badge badge-blue">LLM Council Briefing</span>
+      <span class="badge badge-green">MySQL 8.4 InnoDB Port Verified (1 505 / 1 505 tests)</span>
+      <h1>Fusion &amp; Arbitrage Architectural : <code>crm-ld-holding</code> → <code>Backend-suivi-privision</code></h1>
+      <p>
+        Audit croisé des 20 modèles / 40 migrations de l'ancien CRM (<code>crm-ld-holding</code>) face aux 58 modèles / 85 migrations / 1 505 tests Pest du nouveau backend (<code>Backend-suivi-privision</code>). Cinq conseillers indépendants ont analysé les 5 divergences fonctionnelles (<code>D1</code> à <code>D5</code>), évalué anonymement leurs travaux respectifs, et produit le verdict ci-dessous.
+      </p>
+    </header>
+
+    <section class="verdict-card">
+      <span class="badge badge-purple">Verdict du Président (Chairman Synthesis)</span>
+      <h2 style="margin-top:10px;">Synthèse Exécutive &amp; Décisions d'Architecture</h2>
+
+      <div class="grid-2">
+        <div class="panel">
+          <h3>1. Où le Conseil est unanime (Confiance maximale)</h3>
+          <ul style="margin:0; padding-left:18px; color:var(--muted); font-size:14px;">
+            <li><strong>Inviolabilité de <code>RG-10</code> (5/5) :</strong> Interdiction absolue d'ajouter un statut <code>planifie</code> dans <code>core_activite</code>. Le passé immuable vit dans <code>core_activite</code> ; le futur révocable vit dans <code>suivi_action_suivi</code>.</li>
+            <li><strong>Planning hebdomadaire en lecture pure (4/5) :</strong> <code>GET /api/v1/suivi/planning/semaine</code> est une projection qui assemble sur 7 jours ISO (lundi-dimanche) <code>core_activite</code> (réalisé) et <code>suivi_action_suivi</code> (planifié).</li>
+            <li><strong>Protection de <code>core_tiers</code> (4/5) :</strong> Les 6 colonnes financières/actionnariales Grands Comptes ne doivent pas polluer <code>core_tiers</code> ; elles sont isolées dans une table satellite 1:1 <code>suivi_qualification_tiers</code>.</li>
+            <li><strong>Onboarding atomique de filiale (4/5) :</strong> <code>POST /api/v1/filiales/onboarding</code> orchestre sous <code>DB::transaction()</code> la création de la filiale, de ses paramètres, de ses modules et de son premier <code>dg_filiale</code>.</li>
+          </ul>
+        </div>
+
+        <div class="panel">
+          <h3>2. Angles morts capturés par la revue croisée</h3>
+          <ul style="margin:0; padding-left:18px; color:var(--muted); font-size:14px;">
+            <li><strong>Continuité documentaire Piste → Tiers (D1) :</strong> Toute piste ayant un <code>tiers_id NOT NULL</code> dans <code>core_piste</code>, les documents attachés à une piste (<code>suivi_document_piste</code>) doivent aussi être exposés au niveau du Tiers (<code>GET /api/v1/suivi/tiers/{id}/documents</code>) pour rester accessibles après conversion en client.</li>
+            <li><strong>Rejet de <code>annual_maintenance_ht</code> (D5) :</strong> L'ancien champ dupliquerait <code>core_devis.total_recurrent_mensuel_ht</code> déjà calculé exactement par <code>CalculDevis</code> depuis les lignes récurrentes.</li>
+            <li><strong>ETL de reprise des données (4/5) :</strong> Une commande Artisan (<code>suivi:importer-crm-legacy</code>) est indispensable pour convertir les UUIDs en <code>bigint</code>, les <code>float</code> en entiers FCFA, et ventiler les anciennes activités <code>planifie</code> vers <code>suivi_action_suivi</code>.</li>
+          </ul>
+        </div>
+      </div>
+
+      <h3>3. Matrice d'Alignement des 5 Conseillers</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Divergence</th>
+            <th>Contrarian (B)</th>
+            <th>First Principles (D)</th>
+            <th>Expansionist (E)</th>
+            <th>Outsider (A)</th>
+            <th>Executor (C)</th>
+            <th>Décision Finale</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>D1 — GED Piste</strong></td>
+            <td><span class="badge badge-red">Rejeter sur piste</span></td>
+            <td><span class="badge badge-amber">Service transverse</span></td>
+            <td><span class="badge badge-blue">GED polymorphique</span></td>
+            <td><span class="badge badge-green">Table dédiée</span></td>
+            <td><span class="badge badge-green">suivi_document_piste</span></td>
+            <td><strong><code>suivi_document_piste</code> (disque privé + URL signée + vue Piste &amp; Tiers)</strong></td>
+          </tr>
+          <tr>
+            <td><strong>D2 — Planning semaine</strong></td>
+            <td><span class="badge badge-amber">Actions seules</span></td>
+            <td><span class="badge badge-green">Projection lecture</span></td>
+            <td><span class="badge badge-green">Projection + Invités</span></td>
+            <td><span class="badge badge-green">Projection lecture</span></td>
+            <td><span class="badge badge-green">Projection lecture</span></td>
+            <td><strong><code>GET /api/v1/suivi/planning/semaine</code> (réalisé + planifié, <code>RG-10</code> intact)</strong></td>
+          </tr>
+          <tr>
+            <td><strong>D3 — Qualification KYC</strong></td>
+            <td><span class="badge badge-amber">Table d'extension</span></td>
+            <td><span class="badge badge-green">Table satellite Suivi</span></td>
+            <td><span class="badge badge-blue">Colonnes core_tiers</span></td>
+            <td><span class="badge badge-green">Table d'extension</span></td>
+            <td><span class="badge badge-green">Table 1:1 Suivi</span></td>
+            <td><strong>Table 1:1 <code>suivi_qualification_tiers</code> (<code>bigint</code> FCFA)</strong></td>
+          </tr>
+          <tr>
+            <td><strong>D4 — Onboarding filiale</strong></td>
+            <td><span class="badge badge-red">Job asynchrone</span></td>
+            <td><span class="badge badge-green">Orchestrateur Core</span></td>
+            <td><span class="badge badge-green">Transactionnel</span></td>
+            <td><span class="badge badge-green">Transactionnel</span></td>
+            <td><span class="badge badge-green">Transactionnel</span></td>
+            <td><strong><code>POST /api/v1/filiales/onboarding</code> sous <code>DB::transaction()</code></strong></td>
+          </tr>
+          <tr>
+            <td><strong>D5 — Conditions offre</strong></td>
+            <td><span class="badge badge-green">Garder modèle actuel</span></td>
+            <td><span class="badge badge-amber">Jalons d'échéance</span></td>
+            <td><span class="badge badge-blue">Colonnes entières</span></td>
+            <td><span class="badge badge-blue">Colonnes numériques</span></td>
+            <td><span class="badge badge-amber">Colonnes si requis</span></td>
+            <td><strong>Conserver <code>CalculDevis</code> (`total_recurrent_mensuel_ht`) + <code>suivi_texte_type</code></strong></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="first-step">
+        <strong>Action immédiate (The One Thing to Do First) :</strong> Implémenter dans <code>Backend-suivi-privision</code> les 4 briques validées (<strong>D1</strong> <code>suivi_document_piste</code> avec accès Piste + Tiers, <strong>D2</strong> <code>GET /api/v1/suivi/planning/semaine</code>, <strong>D3</strong> <code>suivi_qualification_tiers</code>, et <strong>D4</strong> <code>POST /api/v1/filiales/onboarding</code>) avec leurs tests Pest et Larastan niveau 6.
+      </div>
+    </section>
+
+    <section>
+      <h2>Analyses Détaillées des 5 Conseillers (Cliquer pour déplier)</h2>
+
+      <details>
+        <summary><span>1. The Contrarian (Réponse B) — Chasseur de failles et de régressions</span><span class="badge badge-red">Prudence</span></summary>
+        <div class="details-body">
+          <p><strong>D1 (GED Piste) :</strong> Permettre l'upload de 20 Mo sur une piste éphémère transforme le stockage en dépotoir non purgé. Si un document a une valeur probante, il doit être rattaché ou visible depuis le <code>core_tiers</code>.</p>
+          <p><strong>D2 (Planning) :</strong> Vouloir réintroduire un statut <code>PLANIFIE</code> dans <code>core_activite</code> détruit l'audit trail (<code>RG-10</code>). Ne jamais fusionner les deux tables.</p>
+          <p><strong>D3 (Qualification Compte) :</strong> Polluer <code>core_tiers</code> avec <code>capital_social</code> et actionnariat crée du bruit mort. Justifie une table d'extension dédiée.</p>
+          <p><strong>D5 (Conditions commerciales) :</strong> Figer <code>deposit_percentage</code> empêche de gérer des acomptes multiples (30/40/30). Le modèle actuel (conditions + lignes récurrentes) est plus pérenne.</p>
+        </div>
+      </details>
+
+      <details>
+        <summary><span>2. The First Principles Thinker (Réponse D) — Reconstruction par les invariants métier</span><span class="badge badge-purple">Élu meilleur par 2 pairs</span></summary>
+        <div class="details-body">
+          <p><strong>D2 :</strong> Le temps a un sens irréversible. <code>core_activite</code> consigne l'histoire immuable ; <code>suivi_action_suivi</code> porte les promesses révocables. Le planning hebdomadaire est une pure projection de lecture croisant les deux.</p>
+          <p><strong>D3 :</strong> L'identité (<code>core_tiers</code>) n'est pas un bilan financier. Isoler les métadonnées KYC dans une entité satellite <code>suivi_qualification_tiers</code>.</p>
+          <p><strong>D4 :</strong> Un cas d'usage n'est pas un problème de modèle : <code>POST /filiales/onboarding</code> est un simple orchestrateur applicatif exécutant les services existants du Core sous transaction DB.</p>
+        </div>
+      </details>
+
+      <details>
+        <summary><span>3. The Expansionist (Réponse E) — Vision plateforme Groupe &amp; Holding</span><span class="badge badge-blue">Élu meilleur par 1 pair</span></summary>
+        <div class="details-body">
+          <p><strong>D1 :</strong> Faire de la GED un actif documentaire groupe avec contrôle d'intégrité.</p>
+          <p><strong>D2 :</strong> Le cockpit d'orchestration hebdomadaire combinant réalisé et planifié prépare la coordination d'équipes transverses.</p>
+          <p><strong>D3 &amp; D4 :</strong> La qualification capitalistique des grands comptes et l'onboarding atomique de filiale en 30 secondes sont des accélérateurs directs pour l'expansion multi-filiales de LD Holding.</p>
+        </div>
+      </details>
+
+      <details>
+        <summary><span>4. The Outsider (Réponse A) — Regard pragmatique orienté utilisateur terrain</span><span class="badge badge-amber">Ergonomie</span></summary>
+        <div class="details-body">
+          <p><strong>D1 &amp; D2 :</strong> Un commercial sur le terrain a besoin de joindre le PDF du client à sa piste et de voir son agenda du lundi au dimanche sans se soucier de la séparation interne entre <code>core_activite</code> et <code>suivi_action_suivi</code>.</p>
+          <p><strong>D3 :</strong> Gare aux cimetières de champs vides sur la fiche prospect principale : isoler les champs grands comptes dans une extension.</p>
+          <p><strong>D4 :</strong> Éviter à l'administrateur d'enchaîner 4 écrans pour créer une filiale élimine les états orphelins.</p>
+        </div>
+      </details>
+
+      <details>
+        <summary><span>5. The Executor (Réponse C) — Plan d'exécution chirurgical sans régression</span><span class="badge badge-green">Élu meilleur par 2 pairs</span></summary>
+        <div class="details-body">
+          <p><strong>D1 :</strong> Table <code>suivi_document_piste</code> sur disque privé + URL signée, FormRequest <code>max:20480</code>, archivage sans suppression physique.</p>
+          <p><strong>D2 :</strong> Service <code>PlanningHebdomadaire</code> agrégeant <code>core_activite</code> et <code>suivi_action_suivi</code> sur <code>BETWEEN lundi AND dimanche</code>.</p>
+          <p><strong>D3 :</strong> Table 1:1 <code>suivi_qualification_tiers</code> avec <code>capital_social</code> en <code>bigint</code> FCFA.</p>
+          <p><strong>D4 :</strong> Service <code>OnboardingFiliale</code> sous <code>DB::transaction()</code>.</p>
+        </div>
+      </details>
+
+      <details>
+        <summary><span>6. Synthèse des Revues par les Pairs (Peer Review Highlights)</span><span class="badge badge-blue">5 revues croisées</span></summary>
+        <div class="details-body">
+          <p><strong>Scores de solidité :</strong> <code>Réponse D</code> (First Principles) = 2 voix · <code>Réponse C</code> (Executor) = 2 voix · <code>Réponse E</code> (Expansionist) = 1 voix.</p>
+          <p><strong>Consensus critique :</strong> Les pairs ont rejeté l'excès de prudence de <code>B</code> sur D1/D4 (4<code>INSERT</code> d'onboarding prennent 15 ms sous InnoDB, pas un timeout) tout en retenant sa mise en garde décisive sur la visibilité des documents de piste au niveau du Tiers et sur la non-duplication de <code>total_recurrent_mensuel_ht</code>.</p>
+        </div>
+      </details>
+    </section>
+
+    <footer>
+      Généré le 16/11/2026 par le skill <code>llm-council</code> — Workspace : <code>Backend-suivi-privision</code> (MySQL 8.4 InnoDB)
+    </footer>
+  </div>
+</body>
+</html>
+

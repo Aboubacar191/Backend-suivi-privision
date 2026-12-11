@@ -33,7 +33,7 @@ class DemandeConversionRequest extends FormRequest
             'rccm' => ['required', 'string', 'min:1', 'max:50'],
             'compte_contribuable' => ['required', 'string', 'min:1', 'max:50'],
             'adresse_facturation' => ['required', 'string', 'min:1', 'max:255'],
-            'contact_facturation_id' => ['required', 'integer', 'min:1', $this->regleExiste('core.contact')],
+            'contact_facturation_id' => ['required', 'integer', 'min:1', $this->regleExiste('core_contact')],
             'conditions_paiement' => ['required', 'string', 'min:1', 'max:255'],
             'piste_id' => ['nullable', 'integer', 'min:1', $this->regleExisteDansLePerimetre(Piste::class)],
             'devis_id' => ['nullable', 'integer', 'min:1', $this->regleExisteDansLePerimetre(Devis::class)],

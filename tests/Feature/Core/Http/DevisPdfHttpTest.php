@@ -17,7 +17,7 @@ use Tests\TestCase;
 
 /**
  * L4d-1 — fermeture de la fuite de chemin de systeme de fichiers
- * core.devis.pdf_path (ET-09, ADR-L4-07, ARB-L4-01 EXECUTE). API-L4.json,
+ * core_devis.pdf_path (ET-09, ADR-L4-07, ARB-L4-01 EXECUTE). API-L4.json,
  * extension x-livraison-pdf ; API-L2.json components.schemas.Devis
  * (pdf_url / pdf_url_expire_at). Sur le modele EXACT de
  * tests\Feature\Core\Http\DevisBonAccordHttpTest.php — meme structure, meme

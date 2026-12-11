@@ -17,12 +17,12 @@ use Modules\Suivi\Contracts\SpectreAccessible;
 use Modules\Suivi\Models\Concerns\AccessibleParPisteCommercial;
 
 /**
- * ARCHI-L3 § modele_donnees « suivi.spectre_piste » —
+ * ARCHI-L3 § modele_donnees « suivi_spectre_piste » —
  * docs/schema-donnees.md lignes 494-496. Spectre DE LA PISTE, copie du tiers
  * a la creation, ajustable sans impact sur le tiers (RG-08). Table LUE a
  * chaque calcul de couverture (RG-09).
  *
- * AUCUNE FK vers suivi.spectre_decision : la ligne copiee ne sait pas de
+ * AUCUNE FK vers suivi_spectre_decision : la ligne copiee ne sait pas de
  * quelle ligne source elle vient, et n'a pas a le savoir.
  *
  * @property int $id
@@ -42,7 +42,7 @@ class SpectrePiste extends Model implements SpectreAccessible
     /** @use HasFactory<SpectrePisteFactory> */
     use HasFactory;
 
-    protected $table = 'suivi.spectre_piste';
+    protected $table = 'suivi_spectre_piste';
 
     protected $fillable = [
         'filiale_id',

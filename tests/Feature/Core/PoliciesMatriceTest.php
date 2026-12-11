@@ -32,7 +32,11 @@ class PoliciesMatriceTest extends TestCase
     }
 
     // « dg_filiale NE CREE PAS d'equipe ni d'utilisateur : lecture seule. »
-    public function test_dg_filiale_lit_mais_ne_cree_ni_ne_modifie_une_equipe(): void
+    // ETENDU le 21/10/2026 (decision utilisateur, docs/decisions.md) :
+    // dg_filiale PEUT desormais creer une equipe (perimetre borne, verifie
+    // dans Modules\Core\Services\ServiceEquipe, pas ici) ; update()/
+    // archiver() restent INCHANGES, toujours refuses a dg_filiale.
+    public function test_dg_filiale_lit_et_cree_mais_ne_modifie_ni_narchive_une_equipe(): void
     {
         $groupe = Groupe::factory()->create();
         $filiale = Filiale::factory()->for($groupe)->create();
@@ -41,7 +45,7 @@ class PoliciesMatriceTest extends TestCase
         $equipe = Equipe::factory()->for($filiale, 'filiale')->create();
 
         $this->assertTrue(Gate::forUser($dg)->allows('view', $equipe));
-        $this->assertFalse(Gate::forUser($dg)->allows('create', Equipe::class));
+        $this->assertTrue(Gate::forUser($dg)->allows('create', Equipe::class));
         $this->assertFalse(Gate::forUser($dg)->allows('update', $equipe));
         $this->assertFalse(Gate::forUser($dg)->allows('archiver', $equipe));
     }

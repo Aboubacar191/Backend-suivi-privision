@@ -13,7 +13,7 @@ use Throwable;
 
 /**
  * ARCHI-L2 § ADR-L2-05, ADR-L2-01 point (3.d) — POST /devis/{id}/reponse.
- * accepteLe transporte core.devis.date_acceptation, la date SAISIE, jamais
+ * accepteLe transporte core_devis.date_acceptation, la date SAISIE, jamais
  * la date de traitement (RG-P15).
  *
  * Amendement MOA du 17/09/2026 (EF-11.15, ET-09) — le « bon pour accord »

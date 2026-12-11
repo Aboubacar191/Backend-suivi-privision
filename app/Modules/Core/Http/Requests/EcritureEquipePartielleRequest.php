@@ -30,7 +30,7 @@ class EcritureEquipePartielleRequest extends FormRequest
     {
         return [
             'libelle' => ['sometimes', 'string', 'min:2', 'max:120'],
-            'responsable_id' => ['sometimes', 'nullable', 'integer', 'min:1', $this->regleExiste('core.utilisateur')],
+            'responsable_id' => ['sometimes', 'nullable', 'integer', 'min:1', $this->regleExiste('core_utilisateur')],
             'actif' => ['sometimes', 'boolean'],
         ];
     }
@@ -54,7 +54,7 @@ class EcritureEquipePartielleRequest extends FormRequest
 
             $libelle = $this->string('libelle')->toString();
 
-            if (DB::table('core.equipe')
+            if (DB::table('core_equipe')
                 ->where('filiale_id', $equipe->filiale_id)
                 ->where('id', '!=', $equipe->getKey())
                 ->whereRaw('lower(libelle) = ?', [mb_strtolower($libelle)])

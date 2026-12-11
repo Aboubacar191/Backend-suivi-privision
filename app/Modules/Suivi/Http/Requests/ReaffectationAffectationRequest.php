@@ -60,7 +60,7 @@ class ReaffectationAffectationRequest extends FormRequest
                 return;
             }
 
-            $existe = DB::table('core.utilisateur')
+            $existe = DB::table('core_utilisateur')
                 ->where('id', $this->input('commercial_id'))
                 ->where('actif', true)
                 ->where('filiale_id', $affectation->filiale_id)

@@ -5,13 +5,18 @@ namespace Modules\Core\Http\Resources;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Modules\Core\Http\Resources\Concerns\FormateDate;
+use Modules\Core\Models\FonctionDecisionnelle;
+use Modules\Core\Models\OrigineContact;
 use Modules\Core\Models\Referentiel;
 use Modules\Core\Models\TypeActivite;
 
 /**
- * API-L1 components.schemas.ElementReferentiel / TypeActivite — ADR-L1-06 :
- * UNE seule Resource pour les cinq referentiels, compte_rdv n'apparaissant
- * que pour Modules\Core\Models\TypeActivite (allOf du schema OpenAPI).
+ * API-L1 components.schemas.ElementReferentiel / TypeActivite /
+ * FonctionDecisionnelle / OrigineContact — ADR-L1-06 : UNE seule Resource
+ * pour les cinq referentiels, compte_rdv/nb_activites n'apparaissant que
+ * pour Modules\Core\Models\TypeActivite, nb_contacts que pour
+ * Modules\Core\Models\FonctionDecisionnelle et nb_pistes que pour
+ * Modules\Core\Models\OrigineContact (allOf du schema OpenAPI).
  *
  * @mixin Referentiel
  */
@@ -43,6 +48,46 @@ class ElementReferentielResource extends JsonResource
 
         if ($this->resource instanceof TypeActivite) {
             $donnees['compte_rdv'] = $this->resource->compte_rdv;
+
+            // Ecran 90 « Parametrage de la filiale › Types d'activite »,
+            // colonne « Utilisations ». COMPTE DERIVE (jamais stocke) :
+            // alimente par Modules\Core\Services\ServiceRechercheReferentiel
+            // ::liste() via withCount('activites') -> attribut magique
+            // activites_count. Absent (store/update, qui ne passent pas par
+            // ce withCount) -> 0, une ligne fraichement creee ou modifiee ne
+            // peut par definition porter aucune activite deja enregistree.
+            $donnees['nb_activites'] = (int) ($this->resource->activites_count ?? 0);
+        }
+
+        if ($this->resource instanceof FonctionDecisionnelle) {
+            // Ecran 91 « Parametrage de la filiale › Fonctions
+            // decisionnelles », colonne « Utilisations ». COMPTE DERIVE
+            // (jamais stocke) : alimente par
+            // Modules\Core\Services\ServiceRechercheReferentiel::liste()
+            // via withCount('contacts') -> attribut magique contacts_count.
+            // Absent (store/update, qui ne passent pas par ce withCount)
+            // -> 0, une ligne fraichement creee ou modifiee ne peut par
+            // definition porter aucun contact deja enregistre.
+            $donnees['nb_contacts'] = (int) ($this->resource->contacts_count ?? 0);
+
+            // Demande directe (hors maquette) — ecran 91, colonne « Code »
+            // (PCA, DG, DF, DSI...). COLONNE REELLE (core.fonction_
+            // decisionnelle.code), pas un compte derive : NULLABLE, aucun
+            // backfill (cf. migration 2026_10_09_000055), peut donc sortir a
+            // null tant qu'un administrateur ne l'a pas saisi.
+            $donnees['code'] = $this->resource->code;
+        }
+
+        if ($this->resource instanceof OrigineContact) {
+            // Ecran 92 « Parametrage de la filiale › Origines de contact »,
+            // colonne « Utilisations ». COMPTE DERIVE (jamais stocke) :
+            // alimente par
+            // Modules\Core\Services\ServiceRechercheReferentiel::liste()
+            // via withCount('pistes') -> attribut magique pistes_count.
+            // Absent (store/update, qui ne passent pas par ce withCount)
+            // -> 0, une ligne fraichement creee ou modifiee ne peut par
+            // definition porter aucune piste deja enregistree.
+            $donnees['nb_pistes'] = (int) ($this->resource->pistes_count ?? 0);
         }
 
         return $donnees;

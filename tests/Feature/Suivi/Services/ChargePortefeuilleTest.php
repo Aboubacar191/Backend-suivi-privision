@@ -261,6 +261,26 @@ class ChargePortefeuilleTest extends TestCase
             {
                 return 3;
             }
+
+            public function delaiClientAncienMois(int $filialeId): int
+            {
+                return 24;
+            }
+
+            public function lignesLibresAutorisees(int $filialeId): bool
+            {
+                return true;
+            }
+
+            public function seuilValidationDevisNiveau1(int $filialeId): ?int
+            {
+                return null;
+            }
+
+            public function seuilValidationDevisNiveau2(int $filialeId): ?int
+            {
+                return null;
+            }
         });
 
         $commercial = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
@@ -293,5 +313,129 @@ class ChargePortefeuilleTest extends TestCase
     public function test_aucun_utilisateur_demande_rend_un_tableau_vide(): void
     {
         $this->assertSame([], app(ChargePortefeuille::class)->pourCommerciaux([]));
+    }
+
+    // -----------------------------------------------------------------
+    // Mission BACKEND-suivi (ecart maquette 42 second tableau « Comptes
+    // non travailles », 12/10/2026) — requeteComptesNonTravailles() :
+    // LISTE NOMMEE, pas un compteur. MEME SEUIL, MEME SOURCE que
+    // pourCommerciaux()['comptes_non_travailles'] ci-dessus.
+    // -----------------------------------------------------------------
+
+    public function test_requete_comptes_non_travailles_rend_une_ligne_par_compte_non_travaille(): void
+    {
+        $commercial = Utilisateur::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'nom' => 'Kone',
+            'prenom' => 'Awa',
+        ]);
+
+        // Compte TRAVAILLE (activite recente) : absent du jeu.
+        $tiersTravaille = Tiers::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'raison_sociale' => 'Travaille SARL',
+        ]);
+        AffectationCompte::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $tiersTravaille->getKey(),
+            'commercial_id' => $commercial->getKey(),
+            'statut' => 'affectee',
+        ]);
+        Activite::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $tiersTravaille->getKey(),
+            'date_heure' => now()->subDays(2),
+        ]);
+
+        // Compte NON TRAVAILLE (activite plus vieille que le seuil par
+        // defaut, 15 jours) : doit apparaitre avec son tiers et son
+        // titulaire.
+        $tiersNonTravaille = Tiers::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'raison_sociale' => 'Non Travaille SARL',
+        ]);
+        $affectationNonTravaillee = AffectationCompte::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $tiersNonTravaille->getKey(),
+            'commercial_id' => $commercial->getKey(),
+            'statut' => 'en_prospection',
+        ]);
+        $affectationNonTravaillee->forceFill(['created_at' => now()->subDays(40)])->save();
+        Activite::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $tiersNonTravaille->getKey(),
+            'date_heure' => now()->subDays(30),
+        ]);
+
+        $lignes = app(ChargePortefeuille::class)
+            ->requeteComptesNonTravailles([$commercial->getKey()])
+            ->get();
+
+        $this->assertCount(1, $lignes);
+        $ligne = $lignes->first();
+        $this->assertSame($affectationNonTravaillee->getKey(), (int) $ligne->affectation_id);
+        $this->assertSame($tiersNonTravaille->getKey(), (int) $ligne->tiers_id);
+        $this->assertSame('Non Travaille SARL', $ligne->tiers_raison_sociale);
+        $this->assertSame($commercial->getKey(), (int) $ligne->commercial_id);
+        $this->assertSame('Kone', $ligne->commercial_nom);
+        $this->assertSame('Awa', $ligne->commercial_prenom);
+        $this->assertNotNull(
+            $ligne->derniere_activite_le,
+            'Une activite ANCIENNE (30 jours, anterieure au seuil de 15 jours) existe deja : elle reste la derniere connue.'
+        );
+    }
+
+    /**
+     * Un compte JAMAIS travaille (aucune core_activite) apparait aussi,
+     * MEME COMPORTEMENT que comptes_non_travailles (compteur) ci-dessus.
+     */
+    public function test_requete_comptes_non_travailles_inclut_un_compte_sans_aucune_activite(): void
+    {
+        $commercial = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        $tiers = Tiers::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+
+        AffectationCompte::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $tiers->getKey(),
+            'commercial_id' => $commercial->getKey(),
+            'statut' => 'affectee',
+        ]);
+
+        $lignes = app(ChargePortefeuille::class)->requeteComptesNonTravailles([$commercial->getKey()])->get();
+
+        $this->assertCount(1, $lignes);
+        $this->assertNull(
+            $lignes->first()->derniere_activite_le,
+            'Sans aucune core_activite, derniere_activite_le doit rester NULL (le Resource retombe alors sur affecte_depuis_le).'
+        );
+    }
+
+    /**
+     * Une affectation TERMINALE (RG-27) n'entre jamais dans cette liste,
+     * MEME COMPORTEMENT que la partition ACTIVE de pourCommerciaux().
+     */
+    public function test_requete_comptes_non_travailles_exclut_les_affectations_terminales(): void
+    {
+        $commercial = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        $tiers = Tiers::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+
+        AffectationCompte::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $tiers->getKey(),
+            'commercial_id' => $commercial->getKey(),
+            'statut' => 'cloturee_succes',
+            'cloture_at' => now(),
+        ]);
+
+        $this->assertSame(0, app(ChargePortefeuille::class)->requeteComptesNonTravailles([$commercial->getKey()])->count());
+    }
+
+    /**
+     * Aucun identifiant demande : aucune requete inutile, ensemble vide
+     * (meme convention que pourCommerciaux([])).
+     */
+    public function test_requete_comptes_non_travailles_est_vide_sans_identifiant_demande(): void
+    {
+        $this->assertSame(0, app(ChargePortefeuille::class)->requeteComptesNonTravailles([])->count());
     }
 }

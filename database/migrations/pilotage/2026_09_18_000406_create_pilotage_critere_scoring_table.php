@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L5 § modele_donnees « pilotage.critere_scoring » —
+// ARCHI-L5 § modele_donnees « pilotage_critere_scoring » —
 // docs/schema-donnees.md lignes 552-553. EF-P4.1, EF-P4.7, EF-P4.8, RG-P05,
 // RG-P06. Nature Commerciale.
 //
@@ -20,18 +20,18 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('pilotage.critere_scoring', function (Blueprint $table) {
+        Schema::create('pilotage_critere_scoring', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('filiale_id')->constrained('core.filiale');
-            $table->foreignId('grille_id')->constrained('pilotage.grille_scoring');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
+            $table->foreignId('grille_id')->constrained('pilotage_grille_scoring');
 
             $table->string('libelle', 120);
             $table->text('description')->nullable();
             $table->smallInteger('ordre');
             $table->string('source_preremplissage', 40)->nullable();
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -41,19 +41,19 @@ return new class extends Migration
             $table->index('updated_by');
         });
 
-        DB::statement('ALTER TABLE pilotage.critere_scoring ADD CONSTRAINT chk_critere_scoring_libelle
-                       CHECK (btrim(libelle) <> \'\')');
+        DB::statement('ALTER TABLE pilotage_critere_scoring ADD CONSTRAINT chk_critere_scoring_libelle
+                       CHECK (TRIM(libelle) <> \'\')');
 
-        DB::statement("ALTER TABLE pilotage.critere_scoring ADD CONSTRAINT chk_critere_scoring_source
+        DB::statement("ALTER TABLE pilotage_critere_scoring ADD CONSTRAINT chk_critere_scoring_source
                        CHECK (source_preremplissage IS NULL
                               OR source_preremplissage IN ('couverture_decisionnelle', 'concurrence', 'porteur_interne'))");
 
         DB::statement('CREATE UNIQUE INDEX uq_critere_scoring_ordre
-                       ON pilotage.critere_scoring (grille_id, ordre)');
+                       ON pilotage_critere_scoring (grille_id, ordre)');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('pilotage.critere_scoring');
+        Schema::dropIfExists('pilotage_critere_scoring');
     }
 };

@@ -11,12 +11,12 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L5 § modele_donnees « pilotage.ligne_offre_categorie » —
+ * ARCHI-L5 § modele_donnees « pilotage_ligne_offre_categorie » —
  * docs/schema-donnees.md ligne 539. EF-P2.2 (Should) : rattachement d'une
  * ligne d'offre a une ou plusieurs categories de solutions du CRM, pour
  * PROPOSER automatiquement la ligne d'offre d'une piste (RG-P02).
  *
- * core.categorie_solution est la table PIVOT entre ce qui est INSTALLE
+ * core_categorie_solution est la table PIVOT entre ce qui est INSTALLE
  * (suivi) et ce qui est VENDU (pilotage) : les deux pointent vers core,
  * jamais l'un vers l'autre (regle 1 de CLAUDE.md).
  *
@@ -31,7 +31,7 @@ class LigneOffreCategorie extends Model
 {
     use AppartientAFiliale;
 
-    protected $table = 'pilotage.ligne_offre_categorie';
+    protected $table = 'pilotage_ligne_offre_categorie';
 
     protected $fillable = [
         'filiale_id',

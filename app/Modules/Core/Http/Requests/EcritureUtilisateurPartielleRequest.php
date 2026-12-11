@@ -34,8 +34,8 @@ class EcritureUtilisateurPartielleRequest extends FormRequest
             'email' => ['sometimes', 'string', 'email', 'max:180'],
             'telephone' => ['sometimes', 'nullable', 'string', 'max:40'],
             'fonction' => ['sometimes', 'nullable', 'string', 'max:120'],
-            'filiale_id' => ['sometimes', 'nullable', 'integer', 'min:1', $this->regleExiste('core.filiale')],
-            'equipe_id' => ['sometimes', 'nullable', 'integer', 'min:1', $this->regleExiste('core.equipe')],
+            'filiale_id' => ['sometimes', 'nullable', 'integer', 'min:1', $this->regleExiste('core_filiale')],
+            'equipe_id' => ['sometimes', 'nullable', 'integer', 'min:1', $this->regleExiste('core_equipe')],
             'roles' => ['sometimes', 'array', 'min:1'],
             'roles.*' => [
                 'string',

@@ -263,7 +263,7 @@ class ValeursObserveesTest extends TestCase
 
     /**
      * BUG-L6-07 — REGLE DU NULL : tant que la cascade n'a pas ete calculee
-     * pour le jeu (aucune ligne pilotage.cascade_calculee), Sigma(affaires)
+     * pour le jeu (aucune ligne pilotage_cascade_calculee), Sigma(affaires)
      * n'est pas disponible : null, jamais 0.
      */
     public function test_le_ticket_moyen_hypothese_est_null_sans_cascade_calculee(): void

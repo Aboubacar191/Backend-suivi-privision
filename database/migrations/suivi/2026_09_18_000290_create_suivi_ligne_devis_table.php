@@ -1,7 +1,7 @@
 <?php
 
-// ARCHI-L4 § modele_donnees « suivi.ligne_devis » — docs/schema-donnees.md
-// lignes 517-521. Lignes d'un devis dont l'en-tete vit dans core.devis
+// ARCHI-L4 § modele_donnees « suivi_ligne_devis » — docs/schema-donnees.md
+// lignes 517-521. Lignes d'un devis dont l'en-tete vit dans core_devis
 // (livre en L2). L4 n'y ajoute ni colonne ni migration (regle 5 de
 // CLAUDE.md).
 //
@@ -36,12 +36,12 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('suivi.ligne_devis', function (Blueprint $table) {
+        Schema::create('suivi_ligne_devis', function (Blueprint $table) {
             $table->id();
 
-            $table->foreignId('filiale_id')->constrained('core.filiale');
-            $table->foreignId('devis_id')->constrained('core.devis');
-            $table->foreignId('article_id')->nullable()->constrained('suivi.article')->noActionOnDelete();
+            $table->foreignId('filiale_id')->constrained('core_filiale');
+            $table->foreignId('devis_id')->constrained('core_devis');
+            $table->foreignId('article_id')->nullable()->constrained('suivi_article')->noActionOnDelete();
 
             $table->string('section', 80)->nullable();
             $table->string('designation', 180);
@@ -54,8 +54,8 @@ return new class extends Migration
 
             $table->smallInteger('ordre')->default(0);
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -67,35 +67,35 @@ return new class extends Migration
             $table->index('ordre');
         });
 
-        DB::statement("ALTER TABLE suivi.ligne_devis ADD CONSTRAINT chk_ligne_devis_designation_non_vide
-                       CHECK (btrim(designation) <> '')");
+        DB::statement("ALTER TABLE suivi_ligne_devis ADD CONSTRAINT chk_ligne_devis_designation_non_vide
+                       CHECK (TRIM(designation) <> '')");
 
-        DB::statement('ALTER TABLE suivi.ligne_devis ADD CONSTRAINT chk_ligne_devis_quantite
+        DB::statement('ALTER TABLE suivi_ligne_devis ADD CONSTRAINT chk_ligne_devis_quantite
                        CHECK (quantite > 0)');
 
-        DB::statement('ALTER TABLE suivi.ligne_devis ADD CONSTRAINT chk_ligne_devis_prix_unitaire_ht
+        DB::statement('ALTER TABLE suivi_ligne_devis ADD CONSTRAINT chk_ligne_devis_prix_unitaire_ht
                        CHECK (prix_unitaire_ht >= 0)');
 
-        DB::statement('ALTER TABLE suivi.ligne_devis ADD CONSTRAINT chk_ligne_devis_remise_pct
+        DB::statement('ALTER TABLE suivi_ligne_devis ADD CONSTRAINT chk_ligne_devis_remise_pct
                        CHECK (remise_pct BETWEEN 0 AND 100)');
 
-        DB::statement('ALTER TABLE suivi.ligne_devis ADD CONSTRAINT chk_ligne_devis_taux_tva
+        DB::statement('ALTER TABLE suivi_ligne_devis ADD CONSTRAINT chk_ligne_devis_taux_tva
                        CHECK (taux_tva BETWEEN 0 AND 100)');
 
-        DB::statement('ALTER TABLE suivi.ligne_devis ADD CONSTRAINT chk_ligne_devis_total_ht
+        DB::statement('ALTER TABLE suivi_ligne_devis ADD CONSTRAINT chk_ligne_devis_total_ht
                        CHECK (total_ht >= 0)');
 
-        DB::statement('ALTER TABLE suivi.ligne_devis ADD CONSTRAINT chk_ligne_devis_ordre
+        DB::statement('ALTER TABLE suivi_ligne_devis ADD CONSTRAINT chk_ligne_devis_ordre
                        CHECK (ordre >= 0)');
 
         // DERIVE — acces unique de la table : « toutes les lignes d'un
         // devis, dans l'ordre ». Porte la lecture, le recalcul RG-34 et la
         // generation du PDF.
-        DB::statement('CREATE INDEX ix_ligne_devis_devis_ordre ON suivi.ligne_devis (devis_id, ordre)');
+        DB::statement('CREATE INDEX ix_ligne_devis_devis_ordre ON suivi_ligne_devis (devis_id, ordre)');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('suivi.ligne_devis');
+        Schema::dropIfExists('suivi_ligne_devis');
     }
 };

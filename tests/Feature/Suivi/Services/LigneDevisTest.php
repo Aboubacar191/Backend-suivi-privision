@@ -95,8 +95,8 @@ class LigneDevisTest extends TestCase
 
     /**
      * RG-34 — LA REMISE GLOBALE S'APPLIQUE LIGNE PAR LIGNE : des que
-     * remise_globale > 0, core.devis.total_ht N'EST PAS la somme naive des
-     * suivi.ligne_devis.total_ht (ADR-L4-01). Test d'arithmetique EXIGE par
+     * remise_globale > 0, core_devis.total_ht N'EST PAS la somme naive des
+     * suivi_ligne_devis.total_ht (ADR-L4-01). Test d'arithmetique EXIGE par
      * la mission.
      */
     public function test_total_devis_nest_pas_la_somme_naive_des_lignes_quand_remise_globale_positive(): void
@@ -308,7 +308,7 @@ class LigneDevisTest extends TestCase
         $this->expectException(QueryException::class);
 
         try {
-            DB::table('suivi.ligne_devis')->insert([
+            DB::table('suivi_ligne_devis')->insert([
                 'filiale_id' => $this->filiale->getKey(),
                 'devis_id' => $devis->getKey(),
                 'designation' => 'Insertion SQL directe interdite',
@@ -333,7 +333,7 @@ class LigneDevisTest extends TestCase
     {
         $devis = $this->devisBrouillon();
 
-        DB::table('suivi.ligne_devis')->insert([
+        DB::table('suivi_ligne_devis')->insert([
             'filiale_id' => $this->filiale->getKey(),
             'devis_id' => $devis->getKey(),
             'designation' => 'Insertion SQL directe autorisee',
@@ -347,7 +347,7 @@ class LigneDevisTest extends TestCase
             'updated_at' => now(),
         ]);
 
-        $this->assertDatabaseHas('suivi.ligne_devis', ['devis_id' => $devis->getKey()]);
+        $this->assertDatabaseHas('suivi_ligne_devis', ['devis_id' => $devis->getKey()]);
     }
 
     // -----------------------------------------------------------------

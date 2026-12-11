@@ -161,7 +161,7 @@ class ActivationBaremeTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('uq_bareme_entree_actif');
 
-        DB::statement("UPDATE pilotage.bareme_entree SET statut = 'actif', date_effet = CURRENT_DATE WHERE id = ?", [$second->getKey()]);
+        DB::statement("UPDATE pilotage_bareme_entree SET statut = 'actif', date_effet = CURRENT_DATE WHERE id = ?", [$second->getKey()]);
     }
 
     /**

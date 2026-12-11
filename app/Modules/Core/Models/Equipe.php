@@ -11,7 +11,7 @@ use Modules\Core\Enums\NatureCloisonnement;
 use Modules\Core\Models\Concerns\AppartientAFiliale;
 
 /**
- * ARCHI-L1 § modele_donnees « core.equipe » — EF-1.2, US-12.
+ * ARCHI-L1 § modele_donnees « core_equipe » — EF-1.2, US-12.
  *
  * Table metier cloisonnee par filiale : utilise AppartientAFiliale
  * (filiale_id NOT NULL).
@@ -23,7 +23,7 @@ class Equipe extends Model
     /** @use HasFactory<EquipeFactory> */
     use HasFactory;
 
-    protected $table = 'core.equipe';
+    protected $table = 'core_equipe';
 
     protected $fillable = [
         'filiale_id',

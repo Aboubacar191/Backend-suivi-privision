@@ -16,7 +16,7 @@ class HypotheseLigneFactory extends Factory
     protected $model = HypotheseLigne::class;
 
     /**
-     * pilotage.ligne_offre N'A PAS DE FACTORY dans ce depot (aucune, depuis
+     * pilotage_ligne_offre N'A PAS DE FACTORY dans ce depot (aucune, depuis
      * L5 : voir les tests de L5, qui la creent toujours en direct via
      * LigneOffre::query()->create()). Meme geste ici : le CLOSURE recoit le
      * tableau d'attributs DEJA RESOLU pour les cles qui le PRECEDENT dans

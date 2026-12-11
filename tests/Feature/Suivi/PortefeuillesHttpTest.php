@@ -89,7 +89,7 @@ class PortefeuillesHttpTest extends TestCase
     public function test_module_suivi_inactif_rend_404_jamais_403(): void
     {
         $filiale = Filiale::factory()->for($this->groupe)->create();
-        // Aucune ligne core.module_filiale pour cette filiale : vaut inactive.
+        // Aucune ligne core_module_filiale pour cette filiale : vaut inactive.
         $utilisateur = Utilisateur::factory()->create(['filiale_id' => $filiale->getKey()]);
         $utilisateur->assignRole('commercial');
 
@@ -207,6 +207,50 @@ class PortefeuillesHttpTest extends TestCase
     }
 
     // -----------------------------------------------------------------
+    // Audit du 2026-12-03 (ecran /filiale/comptes/assignation, decision
+    // utilisateur explicite) — ?perimetre=filiale leve la restriction
+    // d'equipe de responsable_commercial, en LECTURE SEULE.
+    // -----------------------------------------------------------------
+
+    public function test_le_parametre_perimetre_filiale_leve_la_restriction_dequipe_sur_les_affectations(): void
+    {
+        $equipeA = Equipe::factory()->for($this->filialeA, 'filiale')->create();
+        $equipeB = Equipe::factory()->for($this->filialeA, 'filiale')->create();
+
+        $responsable = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey(), 'equipe_id' => $equipeA->getKey()]);
+        $responsable->assignRole('responsable_commercial');
+
+        $membreEquipeA = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey(), 'equipe_id' => $equipeA->getKey()]);
+        $membreEquipeB = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey(), 'equipe_id' => $equipeB->getKey()]);
+        $membreEquipeA->assignRole('commercial');
+        $membreEquipeB->assignRole('commercial');
+
+        $tiersEquipeA = Tiers::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $tiersEquipeB = Tiers::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+
+        AffectationCompte::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'tiers_id' => $tiersEquipeA->getKey(),
+            'commercial_id' => $membreEquipeA->getKey(),
+        ]);
+        AffectationCompte::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'tiers_id' => $tiersEquipeB->getKey(),
+            'commercial_id' => $membreEquipeB->getKey(),
+        ]);
+
+        // Sans le parametre : equipe-borne, l'affectation de l'equipe B est invisible.
+        $sansParametre = $this->requeteAvec($responsable)->getJson('/api/v1/suivi/affectations');
+        $sansParametre->assertOk();
+        $this->assertCount(1, $sansParametre->json('data'));
+
+        // Avec perimetre=filiale : les deux equipes sont visibles.
+        $avecParametre = $this->requeteAvec($responsable)->getJson('/api/v1/suivi/affectations?perimetre=filiale');
+        $avecParametre->assertOk();
+        $this->assertCount(2, $avecParametre->json('data'));
+    }
+
+    // -----------------------------------------------------------------
     // RG-28 : objectif et echeance obligatoires a la creation.
     // -----------------------------------------------------------------
 
@@ -295,6 +339,73 @@ class PortefeuillesHttpTest extends TestCase
     }
 
     // -----------------------------------------------------------------
+    // Mission BACKEND-suivi (ecart maquette 45 « Demandes d'attribution »,
+    // sous-ligne « Secteur . Ville » du tiers demande, 12/10/2026) :
+    // TiersResume gagne activite/ville, NULLABLES, AJOUT ADDITIF.
+    // -----------------------------------------------------------------
+
+    public function test_demande_attribution_expose_activite_et_ville_du_tiers(): void
+    {
+        $tiers = Tiers::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'activite' => 'Sante',
+            'ville' => 'Riviera 3',
+        ]);
+        $demandeur = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $demandeur->assignRole('commercial');
+        DemandeAttribution::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'tiers_id' => $tiers->getKey(),
+            'demandeur_id' => $demandeur->getKey(),
+        ]);
+
+        // dg_filiale : visiblesPar() s'arrete au Global Scope de filiale,
+        // aucune contrainte d'equipe (a la difference de
+        // responsable_commercial, qui exige un equipe_id non nul sur le
+        // demandeur ET sur lui-meme) — role le plus simple pour isoler ce
+        // qui est teste ici (la presence des deux champs), deja le patron
+        // de test_cloisonnement_par_filiale_sur_la_liste_des_affectations
+        // ci-dessus.
+        $dg = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $dg->assignRole('dg_filiale');
+
+        $reponse = $this->requeteAvec($dg)->getJson('/api/v1/suivi/demandes-attribution');
+
+        $reponse->assertOk();
+        $this->assertSame('Sante', $reponse->json('data.0.tiers.activite'));
+        $this->assertSame('Riviera 3', $reponse->json('data.0.tiers.ville'));
+    }
+
+    /**
+     * Les deux champs sont NULLABLES : un tiers sans secteur ni ville
+     * renseignes ne doit jamais faire 500, juste rendre null.
+     */
+    public function test_demande_attribution_rend_null_si_le_tiers_na_ni_activite_ni_ville(): void
+    {
+        $tiers = Tiers::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'activite' => null,
+            'ville' => null,
+        ]);
+        $demandeur = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $demandeur->assignRole('commercial');
+        DemandeAttribution::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'tiers_id' => $tiers->getKey(),
+            'demandeur_id' => $demandeur->getKey(),
+        ]);
+
+        $dg = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $dg->assignRole('dg_filiale');
+
+        $reponse = $this->requeteAvec($dg)->getJson('/api/v1/suivi/demandes-attribution');
+
+        $reponse->assertOk();
+        $this->assertNull($reponse->json('data.0.tiers.activite'));
+        $this->assertNull($reponse->json('data.0.tiers.ville'));
+    }
+
+    // -----------------------------------------------------------------
     // « Un demandeur ne decide jamais de sa propre demande » — verifie par
     // le SERVICE (ADR-L3-06), pas par la Policy.
     // -----------------------------------------------------------------
@@ -374,6 +485,105 @@ class PortefeuillesHttpTest extends TestCase
         $this->assertNotNull($ligne, 'Un commercial sans portefeuille doit apparaitre avec une ligne a zero.');
         $this->assertSame(0, $ligne['comptes_actifs']);
         $this->assertSame(0, $ligne['montant_potentiel_total']);
+    }
+
+    // -----------------------------------------------------------------
+    // Mission BACKEND-suivi (ecart maquette 42 second tableau « Comptes
+    // non travailles », 12/10/2026) — GET /suivi/portefeuilles/
+    // comptes-non-travailles. MEME POLICY, MEME PERIMETRE que GET
+    // /suivi/portefeuilles/charge (vue d'ENCADREMENT, voir les deux tests
+    // juste au-dessus).
+    // -----------------------------------------------------------------
+
+    public function test_un_commercial_ne_peut_pas_lire_la_liste_des_comptes_non_travailles(): void
+    {
+        $commercial = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $commercial->assignRole('commercial');
+
+        $reponse = $this->requeteAvec($commercial)->getJson('/api/v1/suivi/portefeuilles/comptes-non-travailles');
+
+        $reponse->assertStatus(403);
+    }
+
+    public function test_comptes_non_travailles_rend_une_liste_nommee_triee_par_affecte_depuis_le(): void
+    {
+        $responsable = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $responsable->assignRole('responsable_commercial');
+        $equipe = Equipe::factory()->for($this->filialeA, 'filiale')->create(['responsable_id' => $responsable->getKey()]);
+        $responsable->update(['equipe_id' => $equipe->getKey()]);
+
+        $commercial = Utilisateur::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'equipe_id' => $equipe->getKey(),
+            'nom' => 'Traore',
+            'prenom' => 'Issa',
+        ]);
+        $commercial->assignRole('commercial');
+
+        // La plus ANCIENNE (60 jours) doit sortir EN PREMIER.
+        $tiersAncien = Tiers::factory()->create(['filiale_id' => $this->filialeA->getKey(), 'raison_sociale' => 'Ancien Client SARL']);
+        $affectationAncienne = AffectationCompte::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'tiers_id' => $tiersAncien->getKey(),
+            'commercial_id' => $commercial->getKey(),
+            'statut' => 'affectee',
+        ]);
+        $affectationAncienne->forceFill(['created_at' => now()->subDays(60)])->save();
+
+        $tiersRecent = Tiers::factory()->create(['filiale_id' => $this->filialeA->getKey(), 'raison_sociale' => 'Recent Client SARL']);
+        $affectationRecente = AffectationCompte::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'tiers_id' => $tiersRecent->getKey(),
+            'commercial_id' => $commercial->getKey(),
+            'statut' => 'affectee',
+        ]);
+        $affectationRecente->forceFill(['created_at' => now()->subDays(20)])->save();
+
+        $reponse = $this->requeteAvec($responsable)->getJson('/api/v1/suivi/portefeuilles/comptes-non-travailles');
+
+        $reponse->assertOk();
+        $donnees = $reponse->json('data');
+        $this->assertCount(2, $donnees);
+        $this->assertSame($affectationAncienne->getKey(), $donnees[0]['affectation_id']);
+        $this->assertSame('Ancien Client SARL', $donnees[0]['tiers']['raison_sociale']);
+        $this->assertSame($commercial->getKey(), $donnees[0]['titulaire']['id']);
+        $this->assertSame('Traore', $donnees[0]['titulaire']['nom']);
+        $this->assertGreaterThanOrEqual(60, $donnees[0]['jours_sans_activite']);
+        $this->assertSame($affectationRecente->getKey(), $donnees[1]['affectation_id']);
+        $reponse->assertJsonStructure(['meta' => ['page', 'par_page', 'total', 'total_pages']]);
+    }
+
+    public function test_comptes_non_travailles_respecte_le_cloisonnement_par_filiale(): void
+    {
+        $dgA = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $dgA->assignRole('dg_filiale');
+
+        $commercialA = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $commercialA->assignRole('commercial');
+        $tiersA = Tiers::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        AffectationCompte::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'tiers_id' => $tiersA->getKey(),
+            'commercial_id' => $commercialA->getKey(),
+            'statut' => 'affectee',
+        ]);
+
+        $commercialB = Utilisateur::factory()->create(['filiale_id' => $this->filialeB->getKey()]);
+        $commercialB->assignRole('commercial');
+        $tiersB = Tiers::factory()->create(['filiale_id' => $this->filialeB->getKey()]);
+        AffectationCompte::factory()->create([
+            'filiale_id' => $this->filialeB->getKey(),
+            'tiers_id' => $tiersB->getKey(),
+            'commercial_id' => $commercialB->getKey(),
+            'statut' => 'affectee',
+        ]);
+
+        $reponse = $this->requeteAvec($dgA)->getJson('/api/v1/suivi/portefeuilles/comptes-non-travailles');
+
+        $reponse->assertOk();
+        $donnees = $reponse->json('data');
+        $this->assertCount(1, $donnees);
+        $this->assertSame($commercialA->getKey(), $donnees[0]['titulaire']['id']);
     }
 
     // -----------------------------------------------------------------

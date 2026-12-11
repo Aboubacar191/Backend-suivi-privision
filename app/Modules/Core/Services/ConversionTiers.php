@@ -13,7 +13,7 @@ use Modules\Core\Models\Utilisateur;
 
 /**
  * ARCHI-L2 § ADR-L2-04 (AMB-L2-03) — RG-25, EF-4.2, EF-4.3. La DEMANDE de
- * conversion prospect -> client EST une ligne core.historique_statut_tiers a
+ * conversion prospect -> client EST une ligne core_historique_statut_tiers a
  * valide_par NULL ; tiers.statut ne bascule qu'a la validation. Deux
  * methodes, demander() et valider() : AUCUNE autre logique de conversion
  * dans un controleur.
@@ -145,7 +145,7 @@ class ConversionTiers
             }
 
             // ADR-L2-04 point (3) — valide_par est la SEULE colonne de
-            // core.historique_statut_tiers modifiable apres insertion :
+            // core_historique_statut_tiers modifiable apres insertion :
             // EXCEPTION NOMMEE a la regle append-only de cette table.
             $demande->valide_par = $valideur->getKey();
             $demande->updated_by = $valideur->getKey();

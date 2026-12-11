@@ -73,11 +73,8 @@ class CreationTiers
      */
     public function estViolationIndexNomIdentique(QueryException $exception): bool
     {
-        // getCode() rend le SQLSTATE PostgreSQL, mais son TYPE varie selon
-        // que l'exception vient reellement du pilote PDO (string) ou d'une
-        // construction manuelle (int, comme dans le test unitaire de cette
-        // methode) : comparaison en chaine dans les deux cas.
-        return (string) $exception->getCode() === '23505'
+        // getCode() rend le SQLSTATE (23505 sous PG, 23000 sous MySQL).
+        return in_array((string) ($exception->errorInfo[0] ?? $exception->getCode()), ['23505', '23000'], true)
             && str_contains($exception->getMessage(), self::CONTRAINTE_NOM_UNIQUE);
     }
 }

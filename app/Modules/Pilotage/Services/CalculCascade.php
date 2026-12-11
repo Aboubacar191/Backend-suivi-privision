@@ -186,7 +186,7 @@ final class CalculCascade
 
     /**
      * standards.taux_parts_et_poids.conversion_des_pourcentages_de_parametre
-     * — PIEGE NOMME : core.parametre_filiale stocke 'seuil_ecart_hypothese_pct'
+     * — PIEGE NOMME : core_parametre_filiale stocke 'seuil_ecart_hypothese_pct'
      * et 'seuil_ecart_alerte_pct' en valeur textuelle '10', qui signifie DIX
      * POUR CENT, soit le ratio 0,1000, soit 1000 dix-milliemes. La conversion
      * est donc pct_e4 = valeur x 100, et JAMAIS valeur x 10000. UNIQUE methode

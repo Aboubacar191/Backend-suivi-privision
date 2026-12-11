@@ -102,7 +102,7 @@ class EcouteursNonBloquantsTest extends TestCase
         $piste = app(TransitionStatutPiste::class)->qualifier($piste, $this->utilisateur);
 
         $this->assertSame('en_cours', $piste->statut, "L'action d'origine doit ABOUTIR malgre l'echec de l'ecouteur.");
-        $this->assertDatabaseHas('core.piste', ['id' => $piste->getKey(), 'statut' => 'en_cours']);
+        $this->assertDatabaseHas('core_piste', ['id' => $piste->getKey(), 'statut' => 'en_cours']);
     }
 
     public function test_evaluerrdvqualifie_en_echec_ne_bloque_pas_lenregistrement_de_lactivite(): void
@@ -126,7 +126,7 @@ class EcouteursNonBloquantsTest extends TestCase
         ], $this->filiale->getKey(), $this->utilisateur);
 
         $this->assertNotNull($activite->getKey(), "L'action d'origine doit ABOUTIR malgre l'echec de l'ecouteur.");
-        $this->assertDatabaseHas('core.activite', ['id' => $activite->getKey()]);
+        $this->assertDatabaseHas('core_activite', ['id' => $activite->getKey()]);
     }
 
     public function test_majvaleurpiste_en_echec_ne_bloque_pas_lemission_du_devis(): void
@@ -150,7 +150,7 @@ class EcouteursNonBloquantsTest extends TestCase
         $devis = app(EmissionDevis::class)->emettre($devis, $this->utilisateur);
 
         $this->assertSame('emis', $devis->statut, "L'action d'origine doit ABOUTIR malgre l'echec de l'ecouteur.");
-        $this->assertDatabaseHas('core.devis', ['id' => $devis->getKey(), 'statut' => 'emis']);
+        $this->assertDatabaseHas('core_devis', ['id' => $devis->getKey(), 'statut' => 'emis']);
     }
 
     public function test_enregistrercasigne_en_echec_ne_bloque_pas_la_reponse_au_devis(): void
@@ -171,7 +171,7 @@ class EcouteursNonBloquantsTest extends TestCase
         $devis = app(ReponseDevis::class)->repondre($devis, 'accepte', $this->utilisateur, '2026-03-15');
 
         $this->assertSame('accepte', $devis->statut, "L'action d'origine doit ABOUTIR malgre l'echec de l'ecouteur.");
-        $this->assertDatabaseHas('core.devis', ['id' => $devis->getKey(), 'statut' => 'accepte']);
+        $this->assertDatabaseHas('core_devis', ['id' => $devis->getKey(), 'statut' => 'accepte']);
     }
 
     public function test_sortirdupipeline_en_echec_ne_bloque_pas_la_perte_de_la_piste(): void
@@ -189,7 +189,7 @@ class EcouteursNonBloquantsTest extends TestCase
         $piste = app(TransitionStatutPiste::class)->marquerPerdue($piste, $motif->getKey(), $this->utilisateur);
 
         $this->assertSame('perdue', $piste->statut, "L'action d'origine doit ABOUTIR malgre l'echec de l'ecouteur.");
-        $this->assertDatabaseHas('core.piste', ['id' => $piste->getKey(), 'statut' => 'perdue']);
+        $this->assertDatabaseHas('core_piste', ['id' => $piste->getKey(), 'statut' => 'perdue']);
     }
 
     /**
@@ -245,7 +245,7 @@ class EcouteursNonBloquantsTest extends TestCase
         // aurait deja fait echouer ce test avant d'atteindre cette ligne :
         // la piste, elle, reste intacte, preuve que l'appelant n'a rien
         // perdu de l'action d'origine.
-        $this->assertDatabaseHas('core.piste', ['id' => $piste->getKey(), 'statut' => 'en_cours']);
+        $this->assertDatabaseHas('core_piste', ['id' => $piste->getKey(), 'statut' => 'en_cours']);
     }
 
     private function attendreCritique(string $classeEvenement): void

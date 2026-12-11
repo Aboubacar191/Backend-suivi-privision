@@ -75,16 +75,16 @@ class EcritureLigneOffrePartielleRequest extends FormRequest
             }
 
             $ligne = $this->route('id');
-            $filialeId = DB::table('pilotage.ligne_offre')->where('id', $ligne)->value('filiale_id');
+            $filialeId = DB::table('pilotage_ligne_offre')->where('id', $ligne)->value('filiale_id');
 
             if ($filialeId === null) {
                 return;
             }
 
-            $existe = DB::table('pilotage.ligne_offre')
+            $existe = DB::table('pilotage_ligne_offre')
                 ->where('filiale_id', $filialeId)
                 ->where('id', '!=', $ligne)
-                ->whereRaw('lower(btrim(libelle)) = lower(btrim(?))', [$value])
+                ->whereRaw('LOWER(TRIM(libelle)) = LOWER(TRIM(?))', [$value])
                 ->exists();
 
             if ($existe) {

@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
- * ARCHI-L1 § modele_donnees « core.groupe » — EF-1.1, US-12.
+ * ARCHI-L1 § modele_donnees « core_groupe » — EF-1.1, US-12.
  *
  * DEROGATION MOTIVEE (contrat) : pas de filiale_id (le groupe est au-dessus
  * de la filiale), pas de created_by/updated_by (cree a l'installation, avant
@@ -20,7 +20,7 @@ class Groupe extends Model
     /** @use HasFactory<GroupeFactory> */
     use HasFactory;
 
-    protected $table = 'core.groupe';
+    protected $table = 'core_groupe';
 
     protected $fillable = [
         'raison_sociale',

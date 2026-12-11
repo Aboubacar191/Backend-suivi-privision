@@ -13,7 +13,7 @@ namespace Modules\Core\Contracts;
  * dirigeant_groupe -> celles de perimetre_supervision ; admin_groupe ->
  * toutes, mais aucune donnee commerciale (verifie par les Policies, pas ici).
  *
- * core.utilisateur n'existe pas encore (lot L1, docs/lots.md) : ce lot L0
+ * core_utilisateur n'existe pas encore (lot L1, docs/lots.md) : ce lot L0
  * pose le contrat sans en simuler l'implementation — App\Models\User ne
  * l'implemente pas dans ce lot, honnetement, plutot que de faire semblant
  * d'avoir des roles qui n'existent pas.
@@ -46,7 +46,7 @@ interface ExposeFilialesAutorisees
      * Filiale de rattachement de l'utilisateur, utilisee pour renseigner
      * filiale_id a la creation d'un modele quand l'appelant ne le fournit
      * pas explicitement. Null pour un compte groupe (dirigeant_groupe,
-     * admin_groupe) — docs/schema-donnees.md § core.utilisateur.
+     * admin_groupe) — docs/schema-donnees.md § core_utilisateur.
      */
     public function filialeId(): ?int;
 
@@ -66,7 +66,7 @@ interface ExposeFilialesAutorisees
     /**
      * ARCHI-L1-ADDENDUM, ADR-L1-11 point (2) — SEULE porte d'entree
      * autorisee de la branche 'dirigeant_groupe' d'une Policy commerciale.
-     * Ne lit QUE core.perimetre_supervision (perimetreDeSupervision()),
+     * Ne lit QUE core_perimetre_supervision (perimetreDeSupervision()),
      * jamais un ensemble uni entre plusieurs roles.
      */
     public function superviseFiliale(int $filialeId): bool;

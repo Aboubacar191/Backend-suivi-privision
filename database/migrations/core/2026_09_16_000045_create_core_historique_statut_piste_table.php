@@ -1,11 +1,11 @@
 <?php
 
-// ARCHI-L2 § modele_donnees « core.historique_statut_piste » —
+// ARCHI-L2 § modele_donnees « core_historique_statut_piste » —
 // docs/schema-donnees.md lignes 230-231. Nature Commerciale.
 //
 // Table en AJOUT SEUL (append-only) : ni UPDATE ni DELETE. C'est la trace
 // d'historisation exigee par RG-22 en contrepartie de l'absence de
-// suppression physique sur core.piste. Ecrite dans LA MEME TRANSACTION que
+// suppression physique sur core_piste. Ecrite dans LA MEME TRANSACTION que
 // la mise a jour de piste.statut, par Core\Services\TransitionStatutPiste
 // (mission separee).
 
@@ -18,24 +18,24 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('core.historique_statut_piste', function (Blueprint $table) {
+        Schema::create('core_historique_statut_piste', function (Blueprint $table) {
             $table->id();
 
-            $table->foreignId('filiale_id')->constrained('core.filiale');
-            $table->foreignId('piste_id')->constrained('core.piste');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
+            $table->foreignId('piste_id')->constrained('core_piste');
 
             $table->string('ancien_statut', 20);
             $table->string('nouveau_statut', 20);
 
-            $table->foreignId('motif_id')->nullable()->constrained('core.motif_perte');
+            $table->foreignId('motif_id')->nullable()->constrained('core_motif_perte');
             $table->text('commentaire')->nullable();
 
             $table->timestampTz('date')->useCurrent();
 
-            $table->foreignId('auteur_id')->constrained('core.utilisateur');
+            $table->foreignId('auteur_id')->constrained('core_utilisateur');
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -51,11 +51,11 @@ return new class extends Migration
         // Fil des changements de statut d'une piste, du plus recent au plus
         // ancien.
         DB::statement('CREATE INDEX ix_historique_statut_piste_piste_date
-                       ON core.historique_statut_piste (piste_id, date DESC)');
+                       ON core_historique_statut_piste (piste_id, date DESC)');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('core.historique_statut_piste');
+        Schema::dropIfExists('core_historique_statut_piste');
     }
 };

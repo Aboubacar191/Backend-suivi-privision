@@ -76,7 +76,7 @@ class ModuleActifSurLePerimetreTest extends TestCase
     {
         $dirigeant = Utilisateur::factory()->compteGroupe()->create();
         $dirigeant->assignRole('dirigeant_groupe');
-        // AUCUNE ligne core.perimetre_supervision pour ce compte.
+        // AUCUNE ligne core_perimetre_supervision pour ce compte.
         $jeton = $dirigeant->createToken('api')->plainTextToken;
 
         $reponse = $this->withHeader('Authorization', 'Bearer '.$jeton)
@@ -105,7 +105,7 @@ class ModuleActifSurLePerimetreTest extends TestCase
     public function test_aucune_filiale_active_rend_404_ligne_absente(): void
     {
         [$dirigeant] = $this->dirigeantAvecPerimetre();
-        // AUCUNE ligne core.module_filiale pour ni A ni B.
+        // AUCUNE ligne core_module_filiale pour ni A ni B.
 
         $jeton = $dirigeant->createToken('api')->plainTextToken;
 

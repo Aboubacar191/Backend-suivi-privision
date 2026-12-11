@@ -122,7 +122,7 @@ class ServiceTiers
      */
     private function estViolationIndexNomIdentique(QueryException $exception): bool
     {
-        return (string) $exception->getCode() === '23505'
+        return in_array((string) ($exception->errorInfo[0] ?? $exception->getCode()), ['23505', '23000'], true)
             && str_contains($exception->getMessage(), self::CONTRAINTE_NOM_UNIQUE);
     }
 }

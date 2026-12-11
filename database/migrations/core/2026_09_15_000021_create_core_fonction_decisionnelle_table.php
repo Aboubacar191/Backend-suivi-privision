@@ -1,8 +1,8 @@
 <?php
 
-// ARCHI-L1 § modele_donnees « core.fonction_decisionnelle ». Referentiel de
-// filiale (EF-2.2). Memes contraintes que core.origine_contact. Consommee en
-// L2 par core.contact et le spectre de decision (L3) : RG-18 y prendra tout
+// ARCHI-L1 § modele_donnees « core_fonction_decisionnelle ». Referentiel de
+// filiale (EF-2.2). Memes contraintes que core_origine_contact. Consommee en
+// L2 par core_contact et le spectre de decision (L3) : RG-18 y prendra tout
 // son sens. AUCUNE suppression physique (RG-18, CA-24).
 
 use Illuminate\Database\Migrations\Migration;
@@ -14,15 +14,15 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('core.fonction_decisionnelle', function (Blueprint $table) {
+        Schema::create('core_fonction_decisionnelle', function (Blueprint $table) {
             $table->id();
 
-            $table->foreignId('filiale_id')->constrained('core.filiale');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
             $table->string('libelle', 100);
             $table->smallInteger('ordre')->default(0);
             $table->boolean('actif')->default(true);
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -34,11 +34,11 @@ return new class extends Migration
         });
 
         DB::statement('CREATE UNIQUE INDEX uq_fonction_decisionnelle_filiale_libelle
-                       ON core.fonction_decisionnelle (filiale_id, lower(libelle))');
+                       ON core_fonction_decisionnelle (filiale_id, (lower(libelle)))');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('core.fonction_decisionnelle');
+        Schema::dropIfExists('core_fonction_decisionnelle');
     }
 };

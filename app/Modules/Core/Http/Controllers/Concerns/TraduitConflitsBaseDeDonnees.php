@@ -21,23 +21,46 @@ trait TraduitConflitsBaseDeDonnees
      * @template TResultat
      *
      * @param  callable(): TResultat  $operation
+     * @param  array<string, array{string, string}>  $correspondancesSupplementaires  Demande
+     *                                                                                directe (hors maquette) : FonctionDecisionnelle porte DEUX
+     *                                                                                contraintes uniques (libelle, puis code depuis la migration
+     *                                                                                2026_10_09_000055) alors que les quatre autres referentiels n'en
+     *                                                                                portent qu'une. Associe un FRAGMENT du nom de la contrainte
+     *                                                                                PostgreSQL (tel qu'il apparait dans le message d'erreur) a son
+     *                                                                                propre [codeMetier, message] ; $codeMetier/$message restent le
+     *                                                                                COMPORTEMENT PAR DEFAUT, inchange pour les quatre referentiels qui
+     *                                                                                ne fournissent pas ce tableau.
      * @return TResultat
      */
-    protected function traduireConflitUnicite(callable $operation, string $codeMetier, string $message): mixed
-    {
+    protected function traduireConflitUnicite(
+        callable $operation,
+        string $codeMetier,
+        string $message,
+        array $correspondancesSupplementaires = [],
+    ): mixed {
         try {
             return $operation();
         } catch (QueryException $exception) {
-            if ($this->estUneViolationUnicite($exception)) {
-                throw new ConflitDonnees($codeMetier, $message);
+            if (! $this->estUneViolationUnicite($exception)) {
+                throw $exception;
             }
 
-            throw $exception;
+            foreach ($correspondancesSupplementaires as $fragmentContrainte => [$codeSpecifique, $messageSpecifique]) {
+                if (str_contains($exception->getMessage(), $fragmentContrainte)) {
+                    throw new ConflitDonnees($codeSpecifique, $messageSpecifique);
+                }
+            }
+
+            throw new ConflitDonnees($codeMetier, $message);
         }
     }
 
     private function estUneViolationUnicite(QueryException $exception): bool
     {
-        return ($exception->errorInfo[0] ?? null) === '23505';
+        $sqlState = (string) ($exception->errorInfo[0] ?? $exception->getCode());
+        $driverCode = (int) ($exception->errorInfo[1] ?? 0);
+
+        return $sqlState === '23505'
+            || ($sqlState === '23000' && ($driverCode === 1062 || str_contains(strtolower($exception->getMessage()), 'duplicate')));
     }
 }

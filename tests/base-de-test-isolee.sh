@@ -84,33 +84,26 @@ lire_env_testing() {
 : "${DB_PASSWORD:=$(lire_env_testing DB_PASSWORD)}"
 : "${DB_DATABASE:=$(lire_env_testing DB_DATABASE)}"
 DB_HOST="${DB_HOST:-127.0.0.1}"
-DB_PORT="${DB_PORT:-5433}"
-DB_USERNAME="${DB_USERNAME:-crm_pilocom}"
+DB_PORT="${DB_PORT:-3306}"
+DB_USERNAME="${DB_USERNAME:-root}"
 DB_PASSWORD="${DB_PASSWORD:-}"
 DB_DATABASE="${DB_DATABASE:-crm_pilocom_test}"
 
-conteneur_db=""
-detecter_conteneur_db() {
-    [ -n "$conteneur_db" ] && return 0
-    command -v docker >/dev/null 2>&1 || return 1
-    conteneur_db="$(docker ps --filter "publish=${DB_PORT}" --format '{{.Names}}' 2>/dev/null | head -n1)"
-    [ -n "$conteneur_db" ]
-}
-
-# Execute une requete sur la base "vehicule" (celle de reference,
-# DB_DATABASE) : jamais sur la base isolee elle-meme (on ne peut de toute
-# facon pas DROP une base a laquelle on est connecte).
-psql_vehicule() {
-    if command -v psql >/dev/null 2>&1; then
-        PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USERNAME" -d "$DB_DATABASE" \
-            -v ON_ERROR_STOP=1 -qAt "$@"
-    elif detecter_conteneur_db; then
-        docker exec -e PGPASSWORD="$DB_PASSWORD" "$conteneur_db" \
-            psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d "$DB_DATABASE" -v ON_ERROR_STOP=1 -qAt "$@"
-    else
-        echo "base-de-test-isolee: psql introuvable (PATH) et aucun conteneur ne publie le port ${DB_PORT}" >&2
-        return 1
-    fi
+# Execute une requete MySQL sur la base "vehicule" via PHP PDO (aucune
+# dependance a un binaire client externe).
+mysql_vehicule() {
+    local sql="$1"
+    DB_HOST="$DB_HOST" DB_PORT="$DB_PORT" DB_USERNAME="$DB_USERNAME" DB_PASSWORD="$DB_PASSWORD" DB_DATABASE="$DB_DATABASE" \
+    php -r '
+        $dsn = sprintf("mysql:host=%s;port=%s;charset=utf8mb4", getenv("DB_HOST"), getenv("DB_PORT"));
+        $pdo = new PDO($dsn, getenv("DB_USERNAME"), getenv("DB_PASSWORD"), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $stmt = $pdo->query($argv[1]);
+        if ($stmt && $stmt->columnCount() > 0) {
+            foreach ($stmt->fetchAll(PDO::FETCH_COLUMN, 0) as $val) {
+                echo $val . PHP_EOL;
+            }
+        }
+    ' "$sql"
 }
 
 PREFIXE="${DB_DATABASE}_test_"
@@ -128,21 +121,19 @@ detruire() {
         echo "base-de-test-isolee: refus de detruire '${nom}' (hors du prefixe ${PREFIXE})" >&2
         return 1
     fi
-    # DROP DATABASE ... WITH (FORCE) (PostgreSQL 13+, ici PG16) est ATOMIQUE :
-    # il deconnecte et supprime en une seule instruction. CONSTATE
-    # EMPIRIQUEMENT (preuves BUG-L3-01) : l'ancienne sequence en deux temps
-    # (pg_terminate_backend puis DROP DATABASE separe) laissait une fenetre
-    # de course -- le port-forward Docker (hote 5433 -> conteneur 5432)
-    # retarde de quelques secondes la detection cote serveur qu'un client
-    # s'est deconnecte. Le DROP echouait alors sur "database is being
-    # accessed by other users", et l'erreur etait avalee par "|| true" :
-    # base orpheline silencieuse, alors meme que le processus s'etait
-    # termine normalement (pas seulement en cas de kill -9). FORCE supprime
-    # cette fenetre ; la boucle ci-dessous n'est qu'une marge supplementaire
-    # (ex. verrou momentane du catalogue), et l'echec final n'est plus
-    # avale : il est signale avec la sortie psql exacte.
     for tentative in 1 2 3 4 5; do
-        if sortie="$(psql_vehicule -c "DROP DATABASE IF EXISTS \"${nom}\" WITH (FORCE);" 2>&1)"; then
+        if sortie="$(DB_HOST="$DB_HOST" DB_PORT="$DB_PORT" DB_USERNAME="$DB_USERNAME" DB_PASSWORD="$DB_PASSWORD" \
+            php -r '
+                $dsn = sprintf("mysql:host=%s;port=%s;charset=utf8mb4", getenv("DB_HOST"), getenv("DB_PORT"));
+                $pdo = new PDO($dsn, getenv("DB_USERNAME"), getenv("DB_PASSWORD"), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+                $db = $argv[1];
+                $stmt = $pdo->prepare("SELECT ID FROM information_schema.PROCESSLIST WHERE DB = ? AND ID <> CONNECTION_ID()");
+                $stmt->execute([$db]);
+                foreach ($stmt->fetchAll(PDO::FETCH_COLUMN, 0) as $id) {
+                    try { $pdo->exec("KILL " . (int) $id); } catch (Throwable $e) {}
+                }
+                $pdo->exec("DROP DATABASE IF EXISTS `" . str_replace("`", "``", $db) . "`");
+            ' "$nom" 2>&1)"; then
             return 0
         fi
         sleep 1
@@ -167,30 +158,11 @@ processus_pid_de_base() {
 }
 
 # "kill -0" : n'envoie aucun signal, teste seulement l'existence du PID.
-# Verifie empiriquement dans cet environnement (MSYS/Git Bash, meme famille
-# que le runner local) : fiable des lors qu'on laisse au systeme le temps de
-# reclaimer le PID apres un kill -9 (le trap EXIT/INT/TERM/HUP ne s'execute
-# jamais sur KILL -- c'est justement le cas que ceci couvre, jamais l'appel
-# qui suit immediatement le kill dans le MEME script).
 processus_vivant() {
     kill -0 "$1" 2>/dev/null
 }
 
 # Supprime les bases <ref>_test_* laissees par un processus interrompu.
-# Deux criteres, dans cet ordre :
-#   1) le PID encode dans le jeton n'existe plus (kill -0 en echec) --
-#      detecte des le prochain demarrage du script, y compris quelques
-#      secondes apres un "kill -9" (aucun trap ne s'execute sur ce signal :
-#      c'est le cas vise par BUG-L3-01, preuve 3 -- interruption brutale).
-#   2) a defaut de PID exploitable dans le jeton (jeton CI tronque par la
-#      limite de 32 caracteres de generer_jeton, ou format non reconnu) :
-#      repli sur l'age (> 20 minutes, marge tres large : aucune suite de ce
-#      depot ne dure aussi longtemps) -- le comportement d'origine, conserve
-#      comme filet pour les cas non couverts par (1).
-# Dans les deux cas, marge de securite avant toute suppression : aucune
-# session active sur la base (pg_stat_activity) -- protection contre une
-# reutilisation du PID par un processus sans rapport.
-# Best-effort : une erreur ici ne doit jamais faire echouer la suite de tests.
 purger_orphelines() {
     local maintenant nom epoch age actives pid raison
     maintenant="$(date +%s)"
@@ -208,24 +180,12 @@ purger_orphelines() {
             [ "$age" -lt 1200 ] && continue
             raison="age ${age}s"
         fi
-        # Meme quand le PID est confirme disparu, on NE dispense PAS de cette
-        # verification : constate empiriquement (preuves BUG-L3-01,
-        # interruption kill -9 sur ce poste MSYS/Git Bash) qu'un "kill -9"
-        # envoye a un script bash peut faire disparaitre l'entree MSYS du
-        # PID (donc "kill -0" le donne pour mort) plusieurs dizaines de
-        # secondes AVANT que le processus natif Windows qu'il a lance
-        # (php.exe) ne soit reellement arrete et ait ferme sa connexion --
-        # pendant cette fenetre le processus continue reellement d'utiliser
-        # la base. pg_stat_activity reste donc la SEULE source de verite sur
-        # l'usage reel ; le critere PID/age ne sert qu'a decider QUAND
-        # regarder (immediatement si PID mort, apres 20 min sinon), jamais a
-        # dispenser de regarder.
-        actives="$(psql_vehicule -c "SELECT count(*) FROM pg_stat_activity WHERE datname = '${nom}';" 2>/dev/null || echo 1)"
+        actives="$(mysql_vehicule "SELECT count(*) FROM information_schema.PROCESSLIST WHERE DB = '${nom}';" 2>/dev/null || echo 1)"
         if [ "${actives:-1}" = "0" ]; then
             echo "base-de-test-isolee: purge orpheline ${nom} (${raison}, aucune session active)" >&2
             detruire "$nom"
         fi
-    done < <(psql_vehicule -c "SELECT datname FROM pg_database WHERE datname LIKE '${PREFIXE}%';" 2>/dev/null || true)
+    done < <(mysql_vehicule "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME LIKE '${PREFIXE}%';" 2>/dev/null || true)
 }
 
 generer_jeton() {
@@ -255,11 +215,11 @@ case "$commande" in
         nettoyer() {
             local c=$?
             trap - EXIT INT TERM HUP
-            detruire "$nom" || echo "base-de-test-isolee: echec du nettoyage de ${nom} -- a purger manuellement (voir docker exec ... DROP DATABASE)" >&2
+            detruire "$nom" || echo "base-de-test-isolee: echec du nettoyage de ${nom} -- a purger manuellement (DROP DATABASE)" >&2
             exit "$c"
         }
         trap nettoyer EXIT INT TERM HUP
-        export DB_CONNECTION=pgsql
+        export DB_CONNECTION=mysql
         export DB_HOST DB_PORT DB_USERNAME DB_PASSWORD DB_DATABASE
         export APP_ENV=testing
         export LARAVEL_PARALLEL_TESTING=1

@@ -1,15 +1,6 @@
 <?php
 
-// ADR-L6-05 — FAMILLE 3 DU GEL DE L'AGREGAT. Trigger trg_cascade_calculee_gel,
-// BEFORE INSERT OR UPDATE OR DELETE sur pilotage.cascade_calculee : refuse
-// toute operation lorsque le jeu parent est en statut 'actif' ou 'archive'.
-// La cascade d'un jeu active est FIGEE AVEC LUI (ET-P04) ; elle est
-// recalculee une derniere fois DANS la transaction d'activation, avant que
-// le statut ne change (Pilotage\Services\EnregistrementCascade, mission
-// separee).
-//
-// Violation -> le service traduit en 409 code 'cascade_figee', jamais un
-// 500.
+// ADR-L6-05 — FAMILLE 3 DU GEL DE L'AGREGAT (MySQL 8).
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
@@ -19,40 +10,52 @@ return new class extends Migration
     public function up(): void
     {
         DB::unprepared(<<<'SQL'
-            CREATE OR REPLACE FUNCTION pilotage.trg_cascade_calculee_gel() RETURNS trigger AS $$
-            DECLARE
-                v_jeu_id bigint;
-                v_statut varchar;
+            CREATE TRIGGER trg_cascade_calculee_gel BEFORE INSERT ON pilotage_cascade_calculee
+            FOR EACH ROW
             BEGIN
-                IF TG_OP = 'DELETE' THEN
-                    v_jeu_id := OLD.jeu_id;
-                ELSE
-                    v_jeu_id := NEW.jeu_id;
-                END IF;
-
-                SELECT statut INTO v_statut FROM pilotage.jeu_hypotheses WHERE id = v_jeu_id;
-
+                DECLARE v_statut VARCHAR(20);
+                DECLARE v_msg VARCHAR(128);
+                SELECT statut INTO v_statut FROM pilotage_jeu_hypotheses WHERE id = NEW.jeu_id;
                 IF v_statut IN ('actif', 'archive') THEN
-                    RAISE EXCEPTION 'pilotage_cascade_figee: % refuse sur cascade_calculee du jeu % (ET-P04, ADR-L6-05, statut %)', TG_OP, v_jeu_id, v_statut;
+                    SET v_msg = LEFT(CONCAT('pilotage_cascade_figee: INSERT refuse sur cascade_calculee du jeu ', NEW.jeu_id, ' (ET-P04, ADR-L6-05, statut ', v_statut, ')'), 128);
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_msg;
                 END IF;
-
-                IF TG_OP = 'DELETE' THEN
-                    RETURN OLD;
-                END IF;
-
-                RETURN NEW;
-            END;
-            $$ LANGUAGE plpgsql;
+            END
         SQL);
 
-        DB::statement('CREATE TRIGGER trg_cascade_calculee_gel
-                       BEFORE INSERT OR UPDATE OR DELETE ON pilotage.cascade_calculee
-                       FOR EACH ROW EXECUTE FUNCTION pilotage.trg_cascade_calculee_gel()');
+        DB::unprepared(<<<'SQL'
+            CREATE TRIGGER trg_cascade_calculee_gel_upd BEFORE UPDATE ON pilotage_cascade_calculee
+            FOR EACH ROW
+            BEGIN
+                DECLARE v_statut VARCHAR(20);
+                DECLARE v_msg VARCHAR(128);
+                SELECT statut INTO v_statut FROM pilotage_jeu_hypotheses WHERE id = NEW.jeu_id;
+                IF v_statut IN ('actif', 'archive') THEN
+                    SET v_msg = LEFT(CONCAT('pilotage_cascade_figee: UPDATE refuse sur cascade_calculee du jeu ', NEW.jeu_id, ' (ET-P04, ADR-L6-05, statut ', v_statut, ')'), 128);
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_msg;
+                END IF;
+            END
+        SQL);
+
+        DB::unprepared(<<<'SQL'
+            CREATE TRIGGER trg_cascade_calculee_gel_del BEFORE DELETE ON pilotage_cascade_calculee
+            FOR EACH ROW
+            BEGIN
+                DECLARE v_statut VARCHAR(20);
+                DECLARE v_msg VARCHAR(128);
+                SELECT statut INTO v_statut FROM pilotage_jeu_hypotheses WHERE id = OLD.jeu_id;
+                IF v_statut IN ('actif', 'archive') THEN
+                    SET v_msg = LEFT(CONCAT('pilotage_cascade_figee: DELETE refuse sur cascade_calculee du jeu ', OLD.jeu_id, ' (ET-P04, ADR-L6-05, statut ', v_statut, ')'), 128);
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_msg;
+                END IF;
+            END
+        SQL);
     }
 
     public function down(): void
     {
-        DB::statement('DROP TRIGGER IF EXISTS trg_cascade_calculee_gel ON pilotage.cascade_calculee');
-        DB::statement('DROP FUNCTION IF EXISTS pilotage.trg_cascade_calculee_gel()');
+        DB::unprepared('DROP TRIGGER IF EXISTS trg_cascade_calculee_gel_del');
+        DB::unprepared('DROP TRIGGER IF EXISTS trg_cascade_calculee_gel_upd');
+        DB::unprepared('DROP TRIGGER IF EXISTS trg_cascade_calculee_gel');
     }
 };

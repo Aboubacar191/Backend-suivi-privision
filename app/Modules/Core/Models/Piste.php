@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
 use Modules\Core\Enums\NatureCloisonnement;
 use Modules\Core\Models\Concerns\AppartientAFiliale;
@@ -179,6 +180,23 @@ class Piste extends Model
     public function historiqueStatuts(): HasMany
     {
         return $this->hasMany(HistoriqueStatutPiste::class, 'piste_id');
+    }
+
+    /**
+     * Audit du 2026-12-02 (pipeline commercial, KPI « Gagné ce mois ») —
+     * date REELLE du passage au statut 'gagnee', jamais 'updated_at' (qui se
+     * rafraichit sur TOUTE modification ulterieure de la piste, pas
+     * seulement le gain). latestOfMany() : relation eager-chargeable SANS
+     * N+1 (une seule requete groupee via loadMissing, meme patron que les
+     * autres relations de ce modele).
+     *
+     * @return HasOne<HistoriqueStatutPiste, $this>
+     */
+    public function derniereTransitionGagnee(): HasOne
+    {
+        return $this->hasOne(HistoriqueStatutPiste::class, 'piste_id')
+            ->where('nouveau_statut', 'gagnee')
+            ->latestOfMany('date');
     }
 
     /**

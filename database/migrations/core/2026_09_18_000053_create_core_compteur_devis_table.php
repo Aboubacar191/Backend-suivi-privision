@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L4 § modele_donnees « core.compteur_devis » —
+// ARCHI-L4 § modele_donnees « core_compteur_devis » —
 // docs/schema-donnees.md lignes 334-372. Bloc [A MIGRER], VALIDE MOA le
 // 14/09/2026. Sert RG-32 et RIEN D'AUTRE : sequence de numerotation des
 // devis, SANS TROU, par filiale et par annee.
@@ -36,28 +36,28 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('core.compteur_devis', function (Blueprint $table) {
+        Schema::create('core_compteur_devis', function (Blueprint $table) {
             $table->id();
 
-            $table->foreignId('filiale_id')->constrained('core.filiale');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
             $table->smallInteger('annee');
             $table->integer('dernier_numero')->default(0);
 
             $table->timestampsTz();
         });
 
-        DB::statement('ALTER TABLE core.compteur_devis ADD CONSTRAINT uq_compteur_devis_filiale_annee
+        DB::statement('ALTER TABLE core_compteur_devis ADD CONSTRAINT uq_compteur_devis_filiale_annee
                        UNIQUE (filiale_id, annee)');
 
-        DB::statement('ALTER TABLE core.compteur_devis ADD CONSTRAINT chk_compteur_devis_annee
+        DB::statement('ALTER TABLE core_compteur_devis ADD CONSTRAINT chk_compteur_devis_annee
                        CHECK (annee BETWEEN 2000 AND 2999)');
 
-        DB::statement('ALTER TABLE core.compteur_devis ADD CONSTRAINT chk_compteur_devis_dernier_numero
+        DB::statement('ALTER TABLE core_compteur_devis ADD CONSTRAINT chk_compteur_devis_dernier_numero
                        CHECK (dernier_numero >= 0)');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('core.compteur_devis');
+        Schema::dropIfExists('core_compteur_devis');
     }
 };

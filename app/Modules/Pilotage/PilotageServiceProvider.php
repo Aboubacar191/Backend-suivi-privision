@@ -64,6 +64,13 @@ class PilotageServiceProvider extends ServiceProvider
     {
         $this->loadMigrationsFrom(database_path('migrations/pilotage'));
 
+        // Ajoute le 2026-10-05 — gabarit de la synthese PDF du tableau de
+        // bord de direction (Modules\Pilotage\Services\SynthesePdf), meme
+        // organisation que Modules\Suivi\SuiviServiceProvider pour le PDF de
+        // devis ('suivi::pdf.devis') : namespace 'pilotage::' resolu vers
+        // app/Modules/Pilotage/resources/views (PSR-4 du module).
+        $this->loadViewsFrom(app_path('Modules/Pilotage/resources/views'), 'pilotage');
+
         $this->enregistrerEcouteurs();
 
         $this->enregistrerPolicies();

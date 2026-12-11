@@ -3,6 +3,7 @@
 namespace Modules\Pilotage\Services;
 
 use Illuminate\Support\Carbon;
+use Modules\Core\Exceptions\ConflitDonnees;
 use Modules\Pilotage\Models\JeuHypotheses;
 
 /**
@@ -31,9 +32,25 @@ final class RevisionJeuHypotheses
 
     /**
      * EF-P6.6 — copie sur la MEME periode, revision_de_id renseigne.
+     *
+     * GARDE AJOUTEE le 26/10/2026 (ECART-L6-02 ferme, decision utilisateur) :
+     * seul un jeu 'actif' se revise — EF-P6.6 parle exactement de
+     * « verrouiller un jeu ACTIF ». Un 'brouillon' se modifie directement
+     * (PATCH /pilotage/hypotheses/{id}, ECART-L6-01) ; un jeu 'en_validation'
+     * n'a pas encore ete tranche par le directeur general ; un jeu 'archive'
+     * a deja ete remplace par la revision qui lui succede — le reviser a
+     * nouveau creerait une branche orpheline, jamais reliee a la chaine
+     * revision_de_id consommee par hypotheses-revisions.ts.
      */
     public function reviser(JeuHypotheses $jeuSource, ?string $libelle = null): JeuHypotheses
     {
+        if ($jeuSource->statut !== 'actif') {
+            throw new ConflitDonnees(
+                'jeu_non_actif',
+                "Le jeu d'hypotheses {$jeuSource->id} n'est pas actif (statut '{$jeuSource->statut}') : seul un jeu actif peut etre revise (EF-P6.6)."
+            );
+        }
+
         return $this->copier(
             $jeuSource,
             revisionDeId: $jeuSource->getKey(),

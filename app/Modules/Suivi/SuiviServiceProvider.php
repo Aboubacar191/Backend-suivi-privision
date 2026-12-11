@@ -9,13 +9,17 @@ use Modules\Core\Contracts\FournisseurComptesDetenus;
 use Modules\Core\Contracts\FournisseurCouvertureDecisionnelle;
 use Modules\Core\Events\ActiviteEnregistree;
 use Modules\Core\Models\Piste;
+use Modules\Suivi\Console\Commands\ImporterCrmLegacy;
 use Modules\Suivi\Listeners\RecalculerCouvertureApresActivite;
 use Modules\Suivi\Models\ActionSuivi;
 use Modules\Suivi\Models\AffectationCompte;
 use Modules\Suivi\Models\Article;
+use Modules\Suivi\Models\CommentaireSupervision;
 use Modules\Suivi\Models\DemandeAttribution;
+use Modules\Suivi\Models\DocumentPiste;
 use Modules\Suivi\Models\LigneDevis;
 use Modules\Suivi\Models\ModeleDevis;
+use Modules\Suivi\Models\QualificationTiers;
 use Modules\Suivi\Models\SolutionExistante;
 use Modules\Suivi\Models\SpectreDecision;
 use Modules\Suivi\Models\SpectrePiste;
@@ -26,17 +30,23 @@ use Modules\Suivi\Policies\ActionSuiviPolicy;
 use Modules\Suivi\Policies\AffectationComptePolicy;
 use Modules\Suivi\Policies\ArticlePolicy;
 use Modules\Suivi\Policies\ChargePortefeuillePolicy;
+use Modules\Suivi\Policies\CommentaireSupervisionPolicy;
 use Modules\Suivi\Policies\DemandeAttributionPolicy;
+use Modules\Suivi\Policies\DocumentPistePolicy;
 use Modules\Suivi\Policies\ExportPolicy;
 use Modules\Suivi\Policies\LigneDevisPolicy;
 use Modules\Suivi\Policies\ModeleEditionPolicy;
+use Modules\Suivi\Policies\PlanningPolicy;
+use Modules\Suivi\Policies\QualificationTiersPolicy;
 use Modules\Suivi\Policies\SolutionExistantePolicy;
 use Modules\Suivi\Policies\SpectrePolicy;
 use Modules\Suivi\Policies\TableauDeBordPolicy;
+use Modules\Suivi\Policies\TexteTypePolicy;
 use Modules\Suivi\Policies\ValidationDevisPolicy;
 use Modules\Suivi\Services\ChargePortefeuille;
 use Modules\Suivi\Services\ComptesDetenus;
 use Modules\Suivi\Services\ExportListe;
+use Modules\Suivi\Services\PlanningHebdomadaire;
 use Modules\Suivi\Services\SpectreDecisionProvider;
 use Modules\Suivi\Services\TableauDeBord;
 
@@ -92,6 +102,15 @@ class SuiviServiceProvider extends ServiceProvider
 
         // ADR-L3-01 — deuxieme declencheur de l'evenement de couverture.
         Event::listen(ActiviteEnregistree::class, RecalculerCouvertureApresActivite::class);
+
+        $this->enregistrerCommandes();
+    }
+
+    private function enregistrerCommandes(): void
+    {
+        $this->commands([
+            ImporterCrmLegacy::class,
+        ]);
     }
 
     /**
@@ -108,6 +127,14 @@ class SuiviServiceProvider extends ServiceProvider
         Gate::policy(ActionSuivi::class, ActionSuiviPolicy::class);
         Gate::policy(SolutionExistante::class, SolutionExistantePolicy::class);
 
+        // Mission BACKEND-suivi (13/10/2026) — suivi_commentaire_supervision.
+        // MEME PATRON QUE LigneDevisPolicy/Devis (ARCHI-L4 § ADR-L4-08,
+        // commentaire ci-dessous) : enregistree sur CommentaireSupervision
+        // ::class, mais ses deux methodes operent sur la PISTE PARENTE
+        // (Gate::authorize('ability', [CommentaireSupervision::class,
+        // $piste])).
+        Gate::policy(CommentaireSupervision::class, CommentaireSupervisionPolicy::class);
+
         // ARCHI-L4 § ADR-L4-08 — quatre Policies nouvelles. LigneDevisPolicy
         // est enregistree sur LigneDevis::class alors que ses DEUX methodes
         // operent sur le DEVIS PARENT (Modules\Core\Models\Devis) : c'est le
@@ -117,7 +144,18 @@ class SuiviServiceProvider extends ServiceProvider
         Gate::policy(LigneDevis::class, LigneDevisPolicy::class);
         Gate::policy(ValidationDevis::class, ValidationDevisPolicy::class);
         Gate::policy(ModeleDevis::class, ModeleEditionPolicy::class);
-        Gate::policy(TexteType::class, ModeleEditionPolicy::class);
+
+        // Mission dev-backend (ecran 96 « Textes types ») — REMPLACE
+        // ModeleEditionPolicy par TexteTypePolicy pour TexteType::class.
+        // ModeleEditionPolicy n'avait JAMAIS ete atteinte sur ce modele
+        // (« HORS PERIMETRE D'API-L4 », aucune route ne l'exposait) : ce
+        // remplacement n'est donc pas une regression de droits deja
+        // accordes, c'est le premier cablage REEL de l'autorisation sur ce
+        // modele. Perimetre d'ecriture VOLONTAIREMENT PLUS ETROIT que
+        // ModeleEditionPolicy (dg_filiale SEUL depuis le 14/10/2026 — role
+        // administrateur_filiale supprime, capacite reportee — voir le
+        // docblock de TexteTypePolicy pour la divergence signalee).
+        Gate::policy(TexteType::class, TexteTypePolicy::class);
 
         // CORRECTIF (mission BACKEND-L3c2) — GET /suivi/portefeuilles/charge
         // passait par une verification de role portee a la main dans
@@ -135,5 +173,11 @@ class SuiviServiceProvider extends ServiceProvider
         // Eloquent dedie pour les cinq exports, un export n'autorise pas UNE
         // ligne mais TOUT UN ECRAN.
         Gate::policy(ExportListe::class, ExportPolicy::class);
+
+        // Decisions LLM Council D1, D2, D3 (16/11/2026) — GED Piste/Tiers,
+        // Planning hebdomadaire unifie et Qualification financiere Tiers.
+        Gate::policy(DocumentPiste::class, DocumentPistePolicy::class);
+        Gate::policy(PlanningHebdomadaire::class, PlanningPolicy::class);
+        Gate::policy(QualificationTiers::class, QualificationTiersPolicy::class);
     }
 }

@@ -12,7 +12,7 @@ use Throwable;
 
 /**
  * ARCHI-L7 § ADR-L7-01, ADR-L7-02, ADR-L7-08 --
- * UNIQUE ECRIVAIN de core.notification pour tout le projet
+ * UNIQUE ECRIVAIN de core_notification pour tout le projet
  * (seuils_qualite.ecrivains_de_core_notification = 1). Sur le patron de
  * Modules\Core\Services\ServiceDevis (ADR-L4-09) : un seul point
  * d'insertion, prive, atteint par une seule methode publique.
@@ -140,7 +140,7 @@ final class EmissionNotification implements EmetteurNotification
         // ajoute : seuils_qualite.occurrences_de_withoutGlobalScope_
         // hors_commentaires reste a UN, ComptesDetenus).
         if (in_array('email', $canaux, true)) {
-            $idsEmail = DB::table('core.notification')
+            $idsEmail = DB::table('core_notification')
                 ->where('type', $demande->type)
                 ->where('canal', 'email')
                 ->where('created_at', $maintenant)

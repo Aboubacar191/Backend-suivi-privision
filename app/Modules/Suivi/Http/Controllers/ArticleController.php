@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Modules\Core\Http\Controllers\ControllerAbstrait;
+use Modules\Core\Rules\BooleenRequete;
 use Modules\Suivi\Http\Requests\EcritureArticlePartielleRequest;
 use Modules\Suivi\Http\Requests\EcritureArticleRequest;
 use Modules\Suivi\Http\Requests\EcritureImportArticlesRequest;
@@ -50,10 +51,10 @@ class ArticleController extends ControllerAbstrait
         $this->authorize('viewAny', Article::class);
 
         $request->validate([
-            'actif' => ['sometimes', 'boolean'],
+            'actif' => ['sometimes', new BooleenRequete],
             'type' => ['sometimes', 'string', 'in:materiel,licence,service,abonnement'],
             'categorie_solution_id' => ['sometimes', 'integer', 'min:1'],
-            'recurrent' => ['sometimes', 'boolean'],
+            'recurrent' => ['sometimes', new BooleenRequete],
             'q' => ['sometimes', 'string', 'max:180'],
         ]);
 
@@ -149,8 +150,8 @@ class ArticleController extends ControllerAbstrait
             // Recherche de PREFIXE (ILIKE 'valeur%'), servie par l'index
             // partiel (filiale_id, designation) WHERE actif — API-L4.
             $requete->where(function (Builder $sous) use ($q): void {
-                $sous->where('reference', 'ILIKE', $q.'%')
-                    ->orWhere('designation', 'ILIKE', $q.'%');
+                $sous->where('reference', 'LIKE', $q.'%')
+                    ->orWhere('designation', 'LIKE', $q.'%');
             });
         }
     }

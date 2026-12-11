@@ -81,7 +81,7 @@ class ContexteFilialeMiddlewareTest extends TestCase
         $reponse->assertStatus(403);
         $reponse->assertJson(['code' => 'RG-06']);
 
-        $this->assertDatabaseHas('core.journal_audit', [
+        $this->assertDatabaseHas('core_journal_audit', [
             'utilisateur_id' => $dirigeant->getKey(),
             'action' => 'refus_perimetre',
             'ip' => '198.51.100.7',

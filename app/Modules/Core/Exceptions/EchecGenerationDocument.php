@@ -9,7 +9,7 @@ use RuntimeException;
 /**
  * API-L4 POST /suivi/devis/{id}/pdf, reponse 500 — ET-09, ADR-L4-07,
  * Modules\Suivi\Services\GenerationPdfDevis. Echec du moteur de rendu
- * (dompdf) : LE PDF N'EST PAS ECRIT, core.devis.pdf_path RESTE NULL.
+ * (dompdf) : LE PDF N'EST PAS ECRIT, core_devis.pdf_path RESTE NULL.
  *
  * LE MESSAGE PUBLIC EST UNE CHAINE FIXE, JAMAIS celui de l'exception
  * sous-jacente : dompdf peut, selon la cause, faire apparaitre un chemin de

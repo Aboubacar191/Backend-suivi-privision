@@ -19,7 +19,7 @@ use Tests\TestCase;
 /**
  * ADR-L5-02, RG-P04, EF-P3.6 — preuve, contre PostgreSQL reel, que le
  * trigger trg_entree_pipeline_gel refuse EN BASE toute modification des
- * colonnes gelees de pilotage.entree_pipeline, et que le GEL EST PAR
+ * colonnes gelees de pilotage_entree_pipeline, et que le GEL EST PAR
  * COLONNE : ligne_offre_id et montant_estime restent modifiables, et
  * probabilite_base ne l'est que par un acte motive (EF-P3.6).
  */
@@ -94,7 +94,7 @@ class GelEntreePipelineTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_entree_figee');
 
-        DB::statement('UPDATE pilotage.entree_pipeline SET piste_id = ? WHERE id = ?', [$this->autrePiste->id, $this->entree->id]);
+        DB::statement('UPDATE pilotage_entree_pipeline SET piste_id = ? WHERE id = ?', [$this->autrePiste->id, $this->entree->id]);
     }
 
     public function test_le_trigger_refuse_la_modification_du_plafond(): void
@@ -102,7 +102,7 @@ class GelEntreePipelineTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_entree_figee');
 
-        DB::statement('UPDATE pilotage.entree_pipeline SET plafond = ? WHERE id = ?', ['0.5000', $this->entree->id]);
+        DB::statement('UPDATE pilotage_entree_pipeline SET plafond = ? WHERE id = ?', ['0.5000', $this->entree->id]);
     }
 
     public function test_le_trigger_refuse_la_modification_de_date_entree(): void
@@ -110,7 +110,7 @@ class GelEntreePipelineTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_entree_figee');
 
-        DB::statement('UPDATE pilotage.entree_pipeline SET date_entree = ? WHERE id = ?', ['2020-01-01', $this->entree->id]);
+        DB::statement('UPDATE pilotage_entree_pipeline SET date_entree = ? WHERE id = ?', ['2020-01-01', $this->entree->id]);
     }
 
     public function test_le_trigger_refuse_la_correction_de_probabilite_base_sans_motif(): void
@@ -118,13 +118,13 @@ class GelEntreePipelineTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('EF-P3.6');
 
-        DB::statement('UPDATE pilotage.entree_pipeline SET probabilite_base = ? WHERE id = ?', ['0.1200', $this->entree->id]);
+        DB::statement('UPDATE pilotage_entree_pipeline SET probabilite_base = ? WHERE id = ?', ['0.1200', $this->entree->id]);
     }
 
     public function test_le_trigger_accepte_la_correction_de_probabilite_base_avec_corrige_par_et_motif(): void
     {
         DB::statement(
-            'UPDATE pilotage.entree_pipeline SET probabilite_base = ?, corrige_par = ?, motif_correction = ? WHERE id = ?',
+            'UPDATE pilotage_entree_pipeline SET probabilite_base = ?, corrige_par = ?, motif_correction = ? WHERE id = ?',
             ['0.1200', $this->utilisateur->id, 'Correction motivee (EF-P3.6)', $this->entree->id]
         );
 
@@ -144,7 +144,7 @@ class GelEntreePipelineTest extends TestCase
         ]);
 
         DB::statement(
-            'UPDATE pilotage.entree_pipeline SET ligne_offre_id = ?, montant_estime = ? WHERE id = ?',
+            'UPDATE pilotage_entree_pipeline SET ligne_offre_id = ?, montant_estime = ? WHERE id = ?',
             [$nouvelleLigne->id, 3_000_000, $this->entree->id]
         );
 

@@ -20,7 +20,7 @@ use Modules\Core\Models\Concerns\AppartientAFiliale;
  * ECRITURE : Core\Services\EmissionNotification est L'UNIQUE point
  * d'insertion de cette table pour tout le projet (seuils_qualite.
  * ecrivains_de_core_notification = 1). Aucun autre code du projet
- * n'insere dans core.notification.
+ * n'insere dans core_notification.
  *
  * CLOISONNEMENT PAR DESTINATAIRE D'ABORD, PAR FILIALE ENSUITE
  * (conventions.nature_de_cloisonnement_de_la_table_de_L7) : le discriminant
@@ -59,7 +59,7 @@ class Notification extends Model
     /** @use HasFactory<NotificationFactory> */
     use HasFactory;
 
-    protected $table = 'core.notification';
+    protected $table = 'core_notification';
 
     protected $fillable = [
         'filiale_id',

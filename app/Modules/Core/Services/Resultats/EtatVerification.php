@@ -7,7 +7,7 @@ namespace Modules\Core\Services\Resultats;
  *
  * Un booleen aurait force a choisir entre autoriser et bloquer. Cet enum dit
  * la troisieme chose, qui est la verite quand un fournisseur ne peut pas se
- * prononcer (L1, avant que core.piste et suivi.affectation_compte existent).
+ * prononcer (L1, avant que core_piste et suivi_affectation_compte existent).
  */
 enum EtatVerification: string
 {

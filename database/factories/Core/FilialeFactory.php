@@ -20,6 +20,7 @@ class FilialeFactory extends Factory
             'code' => strtoupper($this->faker->unique()->lexify('???')).$this->faker->unique()->numerify('##'),
             'raison_sociale' => $this->faker->company(),
             'pays' => 'CI',
+            'ville' => null,
             'devise' => 'XOF',
             'rccm' => null,
             'compte_contribuable' => null,

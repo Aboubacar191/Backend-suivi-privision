@@ -13,7 +13,7 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L6 § modele_donnees « pilotage.cascade_calculee » —
+ * ARCHI-L6 § modele_donnees « pilotage_cascade_calculee » —
  * docs/schema-donnees.md lignes 594-596. EF-P7.1, EF-P7.2, EF-P7.9, RG-P18,
  * ET-P04. Table de RESULTAT (ADR-L6-03) : figee avec son jeu des
  * l'activation.
@@ -47,7 +47,7 @@ class CascadeCalculee extends Model
     /** @use HasFactory<CascadeCalculeeFactory> */
     use HasFactory;
 
-    protected $table = 'pilotage.cascade_calculee';
+    protected $table = 'pilotage_cascade_calculee';
 
     protected $fillable = [
         'filiale_id',

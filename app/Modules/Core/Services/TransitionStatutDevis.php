@@ -6,7 +6,7 @@ use Modules\Core\Exceptions\ConflitDonnees;
 
 /**
  * ARCHI-L2 § ADR-L2-05 point (4) — carte COMPLETE des transitions de
- * core.devis.statut, ECRITE EN ENTIER DES L2 : brouillon -> en_validation ->
+ * core_devis.statut, ECRITE EN ENTIER DES L2 : brouillon -> en_validation ->
  * valide -> emis -> (accepte|refuse|expire) ; brouillon -> emis (chemin
  * direct, mode autonome Pilocom) ; valide|emis -> remplace (versionnement).
  * En L2 seules brouillon->emis, emis->accepte|refuse sont DECLENCHABLES

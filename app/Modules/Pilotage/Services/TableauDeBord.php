@@ -6,10 +6,12 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Modules\Core\Contracts\ResolveurParametreFiliale;
+use Modules\Core\Models\Activite;
 use Modules\Core\Models\Devis;
 use Modules\Core\Models\Equipe;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Groupe;
+use Modules\Core\Models\HistoriqueStatutPiste;
 use Modules\Core\Models\ParametreFiliale;
 use Modules\Core\Models\Piste;
 use Modules\Core\Models\Utilisateur;
@@ -30,7 +32,7 @@ use Modules\Pilotage\Models\SuiviPeriode;
  * commercial(), responsable() et direction() sont HORS PERIMETRE.
  *
  * LIMITATION DOCUMENTEE (rapport de livraison) : pipeline_brut et
- * pipeline_pondere sont LUS DEPUIS LE SNAPSHOT pilotage.suivi_periode du
+ * pipeline_pondere sont LUS DEPUIS LE SNAPSHOT pilotage_suivi_periode du
  * mois courant (meme source que Modules\Pilotage\Http\Resources\
  * SuiviPeriodeResource), PAS RECALCULES EN DIRECT via Modules\Pilotage\
  * Services\VuePipeline : recalculer en direct sur un perimetre de dix
@@ -64,9 +66,9 @@ final class TableauDeBord
 
     /**
      * API-L7 operationId=tableauDeBordCommercialPilotage (EF-P8.1). SOURCES
-     * FERMEES (ADR-L6-03) : pilotage.entree_pipeline, pilotage.evaluation
-     * (via ScorePerime), pilotage.cascade_calculee, cote core uniquement
-     * core.piste, core.devis. AUCUNE TABLE DE suivi.
+     * FERMEES (ADR-L6-03) : pilotage_entree_pipeline, pilotage_evaluation
+     * (via ScorePerime), pilotage_cascade_calculee, cote core uniquement
+     * core_piste, core_devis. AUCUNE TABLE DE suivi.
      *
      * @param  array{jeu_id: int|null, categorie_solution_id: int|null}  $filtres
      * @return array<string, mixed>
@@ -81,13 +83,42 @@ final class TableauDeBord
 
         $parLigneOffre = $this->lignesPerformanceOffre($filiale, $jeu, $sujet->getKey(), $filtres['categorie_solution_id']);
 
-        $rythmeRequis = $this->rythmeRequisPourCommercial($sujet, $filiale, $jeu, $jourDeReference);
+        // part_objectif/objectif_ca/ca_signe/ecart_absolu : MEME CALCUL que
+        // ligneParCommercial() (responsable()), EXPOSE ICI EN PLUS pour que
+        // /pilotage/tableaux-de-bord/commercial reste consultable par le
+        // commercial SUR LUI-MEME (TableauDeBordPolicy::voirCommercial()
+        // l'autorise deja) sans dependre de /responsable, qui le lui refuse
+        // explicitement. caSigneParPorteur() etait deja calcule en interne
+        // par rythmeRequisPourCommercial() mais jamais rendu au client —
+        // signale dans le rapport de livraison, ferme ici (aucune nouvelle
+        // table, aucune nouvelle regle : meme lecture que RG-P15).
+        $partLigne = RepartitionCommercial::query()->where('jeu_id', $jeu->getKey())->where('utilisateur_id', $sujet->getKey())->first();
+        $partObjectif = $partLigne?->part;
+        $objectifCa = $partObjectif === null ? null : CalculCascade::demiSup($jeu->objectif_ca * CalculCascade::enDixMilliemes($partObjectif), 10000);
+        $caSigne = $this->caSigneParPorteur($filiale, [$sujet->getKey()])[$sujet->getKey()] ?? 0;
+
+        $rythmeRequis = $this->rythmeRequisPourCommercial($sujet, $filiale, $jeu, $jourDeReference, $partLigne, $caSigne);
+
+        // realise_mois_courant : reponse a l'ecart "mini-barres de Mon rythme"
+        // (rapport de livraison precedent) — decision utilisateur du
+        // 2026-09-30 : AUCUN acces suivi->pilotage n'a finalement ete
+        // necessaire (et n'en a donc pas ete cree malgre l'autorisation
+        // donnee, cf. ADR-L6-03 en tete de ce fichier, "SOURCES FERMEES...
+        // AUCUNE TABLE DE suivi") — les quatre compteurs se lisent ENTIEREMENT
+        // dans core : core_activite (RDV, via type_activite.compte_rdv,
+        // RG-P12) et core_historique_statut_piste (entrees en pipeline et
+        // gains, en ajout seul, RG-22).
+        $realiseMoisCourant = $this->realiseMoisCourantPourCommercial($sujet->getKey(), $jourDeReference);
 
         return [
             'commercial' => ['id' => $sujet->getKey(), 'nom' => $sujet->nom, 'prenom' => $sujet->prenom],
             'filiale' => $this->filialeResume($filiale),
             'jeu' => $this->jeuResume($jeu),
             'jour_de_reference' => $jourDeReference->toDateString(),
+            'part_objectif' => $partObjectif,
+            'objectif_ca' => $objectifCa,
+            'ca_signe' => $caSigne,
+            'ecart_absolu' => $objectifCa === null ? null : $caSigne - $objectifCa,
             'pipeline' => [
                 'pistes' => count($pistesAuPipeline),
                 'brut' => $vue['totaux']['pipeline_brut'],
@@ -95,6 +126,7 @@ final class TableauDeBord
             ],
             'scores_perimes' => $scoresPerimes,
             'rythme_requis' => $rythmeRequis,
+            'realise_mois_courant' => $realiseMoisCourant,
             'par_ligne_offre' => $parLigneOffre,
         ];
     }
@@ -153,7 +185,7 @@ final class TableauDeBord
     private function membresCibles(Filiale $filiale, ?Equipe $equipe, array $filtres): Collection
     {
         return Utilisateur::query()
-            ->where('core.utilisateur.filiale_id', $filiale->getKey())
+            ->where('core_utilisateur.filiale_id', $filiale->getKey())
             ->when($equipe !== null, fn ($requete) => $requete->where('equipe_id', $equipe->getKey()))
             ->when($equipe === null && $filtres['equipe_id'] !== null, fn ($requete) => $requete->whereRaw('1 = 0'))
             ->when($filtres['commercial_id'] !== null, fn ($requete) => $requete->where('id', $filtres['commercial_id']))
@@ -172,7 +204,7 @@ final class TableauDeBord
     private function pistesActivesAuPipeline(Filiale $filiale, array $membreIds, ?int $categorieSolutionId): Collection
     {
         return Piste::query()
-            ->where('core.piste.filiale_id', $filiale->getKey())
+            ->where('core_piste.filiale_id', $filiale->getKey())
             ->whereNotIn('statut', ['gagnee', 'perdue', 'abandonnee', 'veille'])
             ->when($membreIds !== [], fn ($requete) => $requete->whereIn('porteur_id', $membreIds), fn ($requete) => $requete->whereRaw('1 = 0'))
             ->when($categorieSolutionId !== null, fn ($requete) => $requete->whereHas(
@@ -180,7 +212,7 @@ final class TableauDeBord
                 fn ($sous) => $sous->where('categorie_solution_id', $categorieSolutionId)
             ))
             ->whereExists(static function ($sous): void {
-                $sous->selectRaw('1')->from('pilotage.entree_pipeline')->whereColumn('pilotage.entree_pipeline.piste_id', 'core.piste.id');
+                $sous->selectRaw('1')->from('pilotage_entree_pipeline')->whereColumn('pilotage_entree_pipeline.piste_id', 'core_piste.id');
             })
             ->get(['id', 'porteur_id']);
     }
@@ -257,7 +289,7 @@ final class TableauDeBord
 
     /**
      * API-L7 operationId=tableauDeBordDirectionPilotage (EF-P8.3). LES
-     * GRANDEURS FIGEES SONT LUES dans pilotage.suivi_periode et pilotage.
+     * GRANDEURS FIGEES SONT LUES dans pilotage_suivi_periode et pilotage.
      * cascade_calculee, JAMAIS RECALCULEES (ca_signe cumule, statut). SEUL
      * par_ligne_offre MELE du LU (objectif_ligne, pipeline_requis) et du
      * DERIVE A LA LECTURE (pipeline_brut/pondere, ca_signe) — ADR-L7-03
@@ -281,7 +313,22 @@ final class TableauDeBord
 
         $ecartAbsolu = $caSigneCumule - $jeu->objectif_ca;
         $caRestant = $jeu->objectif_ca - $caSigneCumule;
-        $pipelinePondereCourant = (int) ($suiviMoisCourant->pipeline_pondere ?? 0);
+
+        // par_ligne_offre est DEJA calcule EN DIRECT (VuePipeline::composer(),
+        // jamais depuis pilotage_suivi_periode — docblock lignesPerformanceOffre).
+        // pipelinePondereCourant REUTILISE cette somme plutot que de lire le
+        // snapshot du mois courant : BUG REEL corrige le 2026-10-01 — tant que
+        // la commande planifiee pilotage:calculer-suivi-periode n'a pas encore
+        // tourne ce mois-ci (ex. le 1er du mois), suiviMoisCourant est NULL et
+        // la couverture affichait 0 %, EN CONTRADICTION avec le detail par
+        // ligne d'offre affiche sur le MEME ecran (qui, lui, est toujours a
+        // jour). Cette filiale UNIQUE (contrairement a Modules\Pilotage\
+        // Services\TableauDeBord::groupe(), note "LIMITATION DOCUMENTEE" en
+        // tete de fichier) n'a aucune contrainte d'egalite du nombre de
+        // requetes entre plusieurs filiales : rien n'empechait de reutiliser
+        // ce calcul deja fait pour par_ligne_offre.
+        $parLigneOffre = $this->lignesPerformanceOffre($filiale, $jeu, null, $filtres['categorie_solution_id']);
+        $pipelinePondereCourant = array_sum(array_column($parLigneOffre, 'pipeline_pondere'));
 
         return [
             'filiale' => $this->filialeResume($filiale),
@@ -297,13 +344,13 @@ final class TableauDeBord
                 'ratio' => $this->ratioNonBorne($pipelinePondereCourant, $caRestant),
             ],
             'statut_courant' => $suiviMoisCourant->statut ?? null,
-            'par_ligne_offre' => $this->lignesPerformanceOffre($filiale, $jeu, null, $filtres['categorie_solution_id']),
+            'par_ligne_offre' => $parLigneOffre,
         ];
     }
 
     /**
      * API-L7 operationId=consulterEvolutionMensuelle (EF-P8.5). LIT
-     * pilotage.suivi_periode et pilotage.repartition_mensuelle, N'ECRIT PAS,
+     * pilotage_suivi_periode et pilotage_repartition_mensuelle, N'ECRIT PAS,
      * NE RECALCULE PAS. OBJECTIF MENSUEL = jeu.objectif_ca REPARTI PAR LE
      * POIDS DU MOIS, ARRONDI DEMI-SUPERIEUR (RG-P18 ne s'applique qu'aux
      * VOLUMES, pas a un objectif reparti). LE null SE PROPAGE A TOUS LES
@@ -534,26 +581,85 @@ final class TableauDeBord
 
         $jeuxActifs = $this->jeuxActifsCouvrant($perimetreEffectif, $aujourdHui);
         $duree = $this->dureesComptabilisation($perimetreEffectif);
-        $caSigne = $this->caSigneParFiliale($perimetreEffectif, $moisCourant, $duree);
-        $pipelinePistes = $this->pipelinePistesParFiliale($perimetreEffectif);
+        // BUG REEL corrige le 2026-10-01 : caSigneParFiliale() ne sommait QUE
+        // les devis acceptes DANS LE MOIS COURANT (whereBetween ce mois-ci),
+        // alors que ca_signe doit couvrir TOUTE LA PERIODE DU JEU pour que
+        // ecart_absolu (= ca_signe - objectif_ca, un objectif ANNUEL) ait un
+        // sens — meme principe cumulatif que TableauDeBord::direction()
+        // (caSigneCumule). Un dirigeant groupe connecte un 1er du mois voyait
+        // ca_signe=0 alors que ~127M FCFA etaient deja signes depuis janvier.
+        $caSigne = $this->caSigneParFiliale($perimetreEffectif, $aujourdHui, $duree);
+        // pipeline_brut/pondere EN DIRECT (VuePipeline::composer(), UNE SEULE
+        // requete groupee pour tout le perimetre) — BUG REEL corrige le
+        // 2026-10-01, MEME CAUSE que TableauDeBord::direction() : lire
+        // pilotage_suivi_periode pour ce champ rend 0 tant que la commande
+        // planifiee pilotage:calculer-suivi-periode n'a pas tourne ce mois-ci.
+        // Cout IDENTIQUE a l'ancienne lecture du snapshot (une requete
+        // groupee, pas une par filiale) : l'egalite du nombre de requetes
+        // entre 1 et 10 filiales (seuils_qualite) reste respectee.
+        $pipeline = $this->pipelineParFiliale($perimetreEffectif);
+        // statut_courant, LUI, reste LU UNIQUEMENT depuis le snapshot
+        // (RG-P17 : "LU ET JAMAIS RECALCULE" — API-L7, meme regle que
+        // TableauDeBord::direction()). null si la commande n'a pas tourne ce
+        // mois-ci : "je ne sais pas", jamais une valeur devinee.
         $suiviPeriode = $this->suiviPeriodeCourant($perimetreEffectif, $moisCourant);
 
         $brut = [];
 
         foreach ($perimetreEffectif as $filialeId) {
-            $ligneSuivi = $suiviPeriode->get($filialeId);
+            $lignePipeline = $pipeline[$filialeId] ?? ['pistes' => 0, 'brut' => 0, 'pondere' => 0];
 
             $brut[$filialeId] = [
                 'jeu' => $jeuxActifs->get($filialeId),
                 'ca_signe' => $caSigne[$filialeId] ?? 0,
-                'pipeline_pistes' => (int) ($pipelinePistes->get($filialeId)->total ?? 0),
-                'pipeline_brut' => (int) ($ligneSuivi->pipeline_brut ?? 0),
-                'pipeline_pondere' => (int) ($ligneSuivi->pipeline_pondere ?? 0),
-                'statut_courant' => $ligneSuivi->statut ?? null,
+                'pipeline_pistes' => $lignePipeline['pistes'],
+                'pipeline_brut' => $lignePipeline['brut'],
+                'pipeline_pondere' => $lignePipeline['pondere'],
+                'statut_courant' => $suiviPeriode->get($filialeId)->statut ?? null,
             ];
         }
 
         return $brut;
+    }
+
+    /**
+     * pipeline_pistes/brut/pondere EN DIRECT, UNE SEULE requete groupee
+     * (Modules\Pilotage\Services\VuePipeline::composer(), deja livre, jamais
+     * reecrit) sur TOUTES les pistes du perimetre a la fois, puis regroupees
+     * EN MEMOIRE par filiale — jamais un appel VuePipeline par filiale
+     * (romprait l'egalite du nombre de requetes entre 1 et 10 filiales).
+     *
+     * @param  list<int>  $perimetreEffectif
+     * @return array<int, array{pistes: int, brut: int, pondere: int}>
+     */
+    private function pipelineParFiliale(array $perimetreEffectif): array
+    {
+        $pistes = Piste::query()
+            ->whereIn('core_piste.filiale_id', $perimetreEffectif)
+            ->whereNotIn('statut', ['gagnee', 'perdue', 'abandonnee', 'veille'])
+            ->whereExists(static function ($sous): void {
+                $sous->selectRaw('1')
+                    ->from('pilotage_entree_pipeline')
+                    ->whereColumn('pilotage_entree_pipeline.piste_id', 'core_piste.id');
+            })
+            ->get(['id', 'filiale_id']);
+
+        if ($pistes->isEmpty()) {
+            return [];
+        }
+
+        $filialeParPiste = $pistes->pluck('filiale_id', 'id');
+        $vue = $this->vuePipeline->composer($pistes);
+
+        $parFiliale = [];
+        foreach ($vue['lignes'] as $ligne) {
+            $filialeId = $filialeParPiste->get($ligne['piste_id']);
+            $parFiliale[$filialeId]['pistes'] = ($parFiliale[$filialeId]['pistes'] ?? 0) + 1;
+            $parFiliale[$filialeId]['brut'] = ($parFiliale[$filialeId]['brut'] ?? 0) + $ligne['valeur_piste'];
+            $parFiliale[$filialeId]['pondere'] = ($parFiliale[$filialeId]['pondere'] ?? 0) + $ligne['ca_pondere'];
+        }
+
+        return $parFiliale;
     }
 
     /**
@@ -570,7 +676,7 @@ final class TableauDeBord
     private function jeuxActifsCouvrant(array $perimetreEffectif, string $aujourdHui): Collection
     {
         return JeuHypotheses::query()
-            ->whereIn('pilotage.jeu_hypotheses.filiale_id', $perimetreEffectif)
+            ->whereIn('pilotage_jeu_hypotheses.filiale_id', $perimetreEffectif)
             ->where('statut', 'actif')
             ->where('date_debut', '<=', $aujourdHui)
             ->where('date_fin', '>=', $aujourdHui)
@@ -590,7 +696,7 @@ final class TableauDeBord
         // romprait l'egalite du nombre de requetes entre 1 et 10 filiales.
         // MEME REGLE (ligne absente -> defaut), MEME CLE, MEME TABLE.
         $valeurs = ParametreFiliale::query()
-            ->whereIn('core.parametre_filiale.filiale_id', $perimetreEffectif)
+            ->whereIn('core_parametre_filiale.filiale_id', $perimetreEffectif)
             ->where('cle', 'duree_comptabilisation_mois')
             ->pluck('valeur', 'filiale_id');
 
@@ -607,23 +713,31 @@ final class TableauDeBord
     }
 
     /**
-     * RG-P15 — meme regle que Modules\Pilotage\Services\CaSigne::parMois(),
-     * en UNE requete GROUPEE (GROUP BY filiale_id) au lieu d'un appel par
+     * RG-P15, CUMULE DEPUIS TOUJOURS jusqu'a $aujourdHui inclus — PAS le mois
+     * courant seul. BUG REEL corrige le 2026-10-01 : cette methode sommait
+     * auparavant UNIQUEMENT les devis acceptes DANS LE MOIS EN COURS (meme
+     * fenetre que Modules\Pilotage\Services\CaSigne::parMois(), a tort
+     * reprise telle quelle ici), alors que ce ca_signe se compare a
+     * objectif_ca — un objectif ANNUEL du jeu (ligne() : ecart_absolu =
+     * ca_signe - objectif_ca). Un 1er du mois, avant qu'aucun devis n'ait
+     * encore ete accepte CE mois-ci, l'ecran affichait ca_signe=0 et un
+     * ecart egal a moins l'objectif entier, alors que des dizaines de
+     * millions avaient deja ete signes depuis janvier. MEME PRINCIPE
+     * CUMULATIF que TableauDeBord::direction() (caSigneCumule) et
+     * TableauDeBord::commercial() (caSigneParPorteur, sans aucune borne de
+     * date). UNE REQUETE GROUPEE (GROUP BY filiale_id), jamais un appel par
      * filiale.
      *
      * @param  list<int>  $perimetreEffectif
      * @param  array<int, int>  $dureeParFiliale
      * @return array<int, int>
      */
-    private function caSigneParFiliale(array $perimetreEffectif, string $moisCourant, array $dureeParFiliale): array
+    private function caSigneParFiliale(array $perimetreEffectif, string $aujourdHui, array $dureeParFiliale): array
     {
-        $moisDebut = Carbon::parse($moisCourant)->startOfMonth();
-        $moisFin = Carbon::parse($moisCourant)->endOfMonth();
-
         $lignes = Devis::query()
-            ->whereIn('core.devis.filiale_id', $perimetreEffectif)
+            ->whereIn('core_devis.filiale_id', $perimetreEffectif)
             ->where('statut', 'accepte')
-            ->whereBetween('date_acceptation', [$moisDebut, $moisFin])
+            ->whereDate('date_acceptation', '<=', $aujourdHui)
             ->selectRaw('filiale_id, coalesce(sum(total_ht), 0) as total_ht, coalesce(sum(total_recurrent_mensuel_ht), 0) as total_recurrent')
             ->groupBy('filiale_id')
             ->toBase()
@@ -643,38 +757,13 @@ final class TableauDeBord
     }
 
     /**
-     * RG-P10, EF-P5.8 — meme definition d'appartenance au pipeline que
-     * Modules\Pilotage\Services\SuiviDePeriode::pipelineCourant() : entree_
-     * pipeline PLUS statut hors {gagnee, perdue, abandonnee, veille}.
-     *
-     * @param  list<int>  $perimetreEffectif
-     * @return Collection<int, \stdClass>
-     */
-    private function pipelinePistesParFiliale(array $perimetreEffectif): Collection
-    {
-        return Piste::query()
-            ->whereIn('core.piste.filiale_id', $perimetreEffectif)
-            ->whereNotIn('statut', ['gagnee', 'perdue', 'abandonnee', 'veille'])
-            ->whereExists(static function ($sous): void {
-                $sous->selectRaw('1')
-                    ->from('pilotage.entree_pipeline')
-                    ->whereColumn('pilotage.entree_pipeline.piste_id', 'core.piste.id');
-            })
-            ->selectRaw('filiale_id, count(*) as total')
-            ->groupBy('filiale_id')
-            ->toBase()
-            ->get()
-            ->keyBy('filiale_id');
-    }
-
-    /**
      * @param  list<int>  $perimetreEffectif
      * @return Collection<int, SuiviPeriode>
      */
     private function suiviPeriodeCourant(array $perimetreEffectif, string $moisCourant): Collection
     {
         return SuiviPeriode::query()
-            ->whereIn('pilotage.suivi_periode.filiale_id', $perimetreEffectif)
+            ->whereIn('pilotage_suivi_periode.filiale_id', $perimetreEffectif)
             ->where('mois', $moisCourant)
             ->get()
             ->keyBy('filiale_id');
@@ -732,7 +821,7 @@ final class TableauDeBord
     private function resoudreEquipeCible(Utilisateur $utilisateur, Filiale $filiale, ?int $equipeIdFiltre): ?Equipe
     {
         if ($equipeIdFiltre !== null) {
-            return Equipe::query()->where('core.equipe.filiale_id', $filiale->getKey())->find($equipeIdFiltre);
+            return Equipe::query()->where('core_equipe.filiale_id', $filiale->getKey())->find($equipeIdFiltre);
         }
 
         if ($utilisateur->hasRole('responsable_commercial') && $utilisateur->equipe_id !== null) {
@@ -752,7 +841,7 @@ final class TableauDeBord
     private function pistesAuPipelineIds(Filiale $filiale, ?int $porteurId, ?int $categorieSolutionId): array
     {
         return Piste::query()
-            ->where('core.piste.filiale_id', $filiale->getKey())
+            ->where('core_piste.filiale_id', $filiale->getKey())
             ->whereNotIn('statut', ['gagnee', 'perdue', 'abandonnee', 'veille'])
             ->when($porteurId !== null, fn ($requete) => $requete->where('porteur_id', $porteurId))
             ->when($categorieSolutionId !== null, fn ($requete) => $requete->whereHas(
@@ -760,7 +849,7 @@ final class TableauDeBord
                 fn ($sous) => $sous->where('categorie_solution_id', $categorieSolutionId)
             ))
             ->whereExists(static function ($sous): void {
-                $sous->selectRaw('1')->from('pilotage.entree_pipeline')->whereColumn('pilotage.entree_pipeline.piste_id', 'core.piste.id');
+                $sous->selectRaw('1')->from('pilotage_entree_pipeline')->whereColumn('pilotage_entree_pipeline.piste_id', 'core_piste.id');
             })
             ->pluck('id')
             ->all();
@@ -769,7 +858,7 @@ final class TableauDeBord
     /**
      * API-L7 schema LignePerformanceOffre — BORNE PAR CONSTRUCTION : autant
      * de lignes que la filiale a de lignes d'offre. objectif_ligne et
-     * pipeline_requis SONT LUS de pilotage.cascade_calculee (FIGES, jamais
+     * pipeline_requis SONT LUS de pilotage_cascade_calculee (FIGES, jamais
      * recalcules) ; pipeline_brut, pipeline_pondere et ca_signe SONT
      * DERIVES A LA LECTURE (ADR-L7-03), optionnellement restreints a UN
      * porteur (tableau de bord commercial) — filiale entiere si $porteurId
@@ -783,7 +872,7 @@ final class TableauDeBord
      */
     private function lignesPerformanceOffre(Filiale $filiale, JeuHypotheses $jeu, ?int $porteurId, ?int $categorieSolutionId): array
     {
-        $lignesOffre = LigneOffre::query()->where('pilotage.ligne_offre.filiale_id', $filiale->getKey())->orderBy('ordre')->get();
+        $lignesOffre = LigneOffre::query()->where('pilotage_ligne_offre.filiale_id', $filiale->getKey())->orderBy('ordre')->get();
 
         if ($lignesOffre->isEmpty()) {
             return [];
@@ -835,7 +924,7 @@ final class TableauDeBord
     {
         return EntreePipeline::query()
             ->whereHas('piste', function ($requete) use ($filiale, $porteurId, $categorieSolutionId): void {
-                $requete->where('core.piste.filiale_id', $filiale->getKey())
+                $requete->where('core_piste.filiale_id', $filiale->getKey())
                     ->whereNotIn('statut', ['gagnee', 'perdue', 'abandonnee', 'veille']);
 
                 $this->filtrerParPorteurEtCategorie($requete, $porteurId, $categorieSolutionId);
@@ -878,14 +967,14 @@ final class TableauDeBord
     private function caSigneParLigneOffre(Filiale $filiale, ?int $porteurId, ?int $categorieSolutionId): Collection
     {
         return Devis::query()
-            ->where('core.devis.filiale_id', $filiale->getKey())
+            ->where('core_devis.filiale_id', $filiale->getKey())
             ->where('statut', 'accepte')
             ->whereHas('piste', function ($requete) use ($porteurId, $categorieSolutionId): void {
                 $this->filtrerParPorteurEtCategorie($requete, $porteurId, $categorieSolutionId);
             })
-            ->join('pilotage.entree_pipeline', 'pilotage.entree_pipeline.piste_id', '=', 'core.devis.piste_id')
-            ->selectRaw('pilotage.entree_pipeline.ligne_offre_id as ligne_offre_id, coalesce(sum(core.devis.total_ht), 0) as ca_signe')
-            ->groupBy('pilotage.entree_pipeline.ligne_offre_id')
+            ->join('pilotage_entree_pipeline', 'pilotage_entree_pipeline.piste_id', '=', 'core_devis.piste_id')
+            ->selectRaw('pilotage_entree_pipeline.ligne_offre_id as ligne_offre_id, coalesce(sum(core_devis.total_ht), 0) as ca_signe')
+            ->groupBy('pilotage_entree_pipeline.ligne_offre_id')
             ->toBase()
             ->get()
             ->keyBy('ligne_offre_id');
@@ -915,16 +1004,17 @@ final class TableauDeBord
     /**
      * RG-P16, docs/calculs.md § 5 — Modules\Pilotage\Services\CalculRythme,
      * deja livre, jamais reecrit. requisTotal DE ca_signe EST la part du
-     * commercial sur jeu.objectif_ca (pilotage.repartition_commercial.part,
+     * commercial sur jeu.objectif_ca (pilotage_repartition_commercial.part,
      * NULL -> 0, EF-P6.4 n'etant qu'un Should) ; requisTotal DES QUATRE
      * VOLUMES vient de la part du commercial appliquee AUX TOTAUX de
      * cascade_calculee, MEME REGLE DE REPARTITION que le montant.
      *
+     * @param  RepartitionCommercial|null  $partLigne  DEJA RESOLUE par l'appelant (commercial()) — jamais recalculee ici.
+     * @param  int  $realiseCaSigneCommercial  DEJA RESOLU par l'appelant (caSigneParPorteur(), un seul appel groupe par requete HTTP) — jamais recalcule ici.
      * @return array{mois_restants: int, ca_signe: int, affaires: int, offres_emises: int, rdv_effectues: int, pistes_qualifiees: int}
      */
-    private function rythmeRequisPourCommercial(Utilisateur $sujet, Filiale $filiale, JeuHypotheses $jeu, Carbon $jourDeReference): array
+    private function rythmeRequisPourCommercial(Utilisateur $sujet, Filiale $filiale, JeuHypotheses $jeu, Carbon $jourDeReference, ?RepartitionCommercial $partLigne, int $realiseCaSigneCommercial): array
     {
-        $partLigne = RepartitionCommercial::query()->where('jeu_id', $jeu->getKey())->where('utilisateur_id', $sujet->getKey())->first();
         $partE4 = $partLigne === null ? 0 : CalculCascade::enDixMilliemes($partLigne->part);
 
         $totalCascade = CascadeCalculee::query()->where('jeu_id', $jeu->getKey())->whereNull('ligne_offre_id')->first();
@@ -935,24 +1025,92 @@ final class TableauDeBord
         $requisRdv = $totalCascade === null ? 0 : CalculCascade::ceilDiv($totalCascade->rdv_requis * $partE4, 10000);
         $requisPistes = $totalCascade === null ? 0 : CalculCascade::ceilDiv($totalCascade->pistes_requises * $partE4, 10000);
 
-        $moisCourant = $jourDeReference->copy()->startOfMonth()->toDateString();
-        $realiseCaSigne = (int) (SuiviPeriode::query()->where('jeu_id', $jeu->getKey())->where('mois', '<=', $moisCourant)->sum('ca_signe'));
-        // REALISE DU COMMERCIAL LUI-MEME (jamais celui de la filiale) : les
-        // quatre volumes n'ont pas de decomposition par commercial en base
-        // (pilotage.suivi_periode est filiale-seule) — realise a 0 pour eux,
-        // DECISION ECRITE ICI (a confirmer, voir rapport de livraison).
-        $realiseCaSigneCommercial = $this->caSigneParPorteur($filiale, [$sujet->getKey()])[$sujet->getKey()] ?? 0;
+        // REALISE DES QUATRE VOLUMES (affaires/offres/rdv/pistes) DU
+        // COMMERCIAL LUI-MEME, DEPUIS LE DEBUT DU JEU — CORRIGE (etait a 0 en
+        // dur : decision precedente ecrite "les quatre volumes n'ont pas de
+        // decomposition par commercial en base, pilotage_suivi_periode etant
+        // filiale-seule"). C'etait vrai du SNAPSHOT suivi_periode, mais pas
+        // des tables sources : core_activite (RDV, via type_activite.
+        // compte_rdv, RG-P12) et core_historique_statut_piste (entrees en
+        // pipeline et gains, en ajout seul, RG-22) portent deja porteur_id ET
+        // une date — aucune table de suivi, aucune nouvelle table. Decision
+        // utilisateur du 2026-09-30 : combler ce gap, sans franchir la
+        // frontiere suivi->pilotage (ADR-L6-03 en tete de fichier), qui s'est
+        // averee non necessaire a l'examen.
+        $realiseDepuisDebutJeu = $this->realisesCoreParCommercial($sujet->getKey(), $jeu->date_debut, $jourDeReference);
 
         $moisRestants = max(1, (int) Carbon::now()->startOfDay()->diffInMonths($jeu->date_fin->copy()->startOfDay(), false));
 
         return [
             'mois_restants' => $moisRestants,
             'ca_signe' => $this->calculRythme->rythme($requisCaSigne, $realiseCaSigneCommercial, $jeu->date_fin),
-            'affaires' => $this->calculRythme->rythme($requisAffaires, 0, $jeu->date_fin),
-            'offres_emises' => $this->calculRythme->rythme($requisOffres, 0, $jeu->date_fin),
-            'rdv_effectues' => $this->calculRythme->rythme($requisRdv, 0, $jeu->date_fin),
-            'pistes_qualifiees' => $this->calculRythme->rythme($requisPistes, 0, $jeu->date_fin),
+            'affaires' => $this->calculRythme->rythme($requisAffaires, $realiseDepuisDebutJeu['affaires'], $jeu->date_fin),
+            'offres_emises' => $this->calculRythme->rythme($requisOffres, $realiseDepuisDebutJeu['offres'], $jeu->date_fin),
+            'rdv_effectues' => $this->calculRythme->rythme($requisRdv, $realiseDepuisDebutJeu['rdv'], $jeu->date_fin),
+            'pistes_qualifiees' => $this->calculRythme->rythme($requisPistes, $realiseDepuisDebutJeu['pistes'], $jeu->date_fin),
         ];
+    }
+
+    /**
+     * realise_mois_courant (TableauBordCommercialPilotage) — les MEMES quatre
+     * compteurs que ci-dessus, mais bornes au mois calendaire en cours
+     * (mini-barres "Mon rythme" du tableau de bord, "5 / 7 tenus ce mois").
+     * Volontairement une methode SEPAREE de rythmeRequisPourCommercial() :
+     * meme source, fenetre de dates differente (mois courant vs depuis le
+     * debut du jeu), deux besoins d'affichage distincts.
+     *
+     * @return array{rdv: int, offres: int, pistes: int, affaires: int}
+     */
+    private function realiseMoisCourantPourCommercial(int $porteurId, Carbon $jourDeReference): array
+    {
+        return $this->realisesCoreParCommercial($porteurId, $jourDeReference->copy()->startOfMonth(), $jourDeReference);
+    }
+
+    /**
+     * Quatre compteurs REELS, SOURCES core UNIQUEMENT (ADR-L6-03) :
+     *  - rdv     : core_activite dont le type_activite.compte_rdv est vrai
+     *              (RG-P12), auteur = ce commercial.
+     *  - offres  : core_devis EMIS (date_emission non nulle) dont la piste
+     *              appartient a ce commercial — un devis compte une fois par
+     *              date d'emission, versions comprises (chaque nouvelle
+     *              version est une nouvelle emission commerciale).
+     *  - pistes  : entrees dans core_historique_statut_piste vers
+     *              nouveau_statut='en_cours' (qualification -> pipeline).
+     *  - affaires: entrees dans core_historique_statut_piste vers
+     *              nouveau_statut='gagnee'.
+     * historique_statut_piste est un journal EN AJOUT SEUL (RG-22) : compter
+     * ses lignes ne recalcule aucune regle metier, ce sont des faits deja
+     * ecrits par Core\Services (jamais reconstruits ici).
+     *
+     * @return array{rdv: int, offres: int, pistes: int, affaires: int}
+     */
+    private function realisesCoreParCommercial(int $porteurId, Carbon $debut, Carbon $fin): array
+    {
+        $rdv = Activite::query()
+            ->where('auteur_id', $porteurId)
+            ->whereHas('typeActivite', fn ($q) => $q->where('compte_rdv', true))
+            ->whereBetween('date_heure', [$debut, $fin])
+            ->count();
+
+        $offres = Devis::query()
+            ->whereNotNull('date_emission')
+            ->whereBetween('date_emission', [$debut, $fin])
+            ->whereHas('piste', fn ($q) => $q->where('porteur_id', $porteurId))
+            ->count();
+
+        $pistes = HistoriqueStatutPiste::query()
+            ->where('nouveau_statut', 'en_cours')
+            ->whereBetween('date', [$debut, $fin])
+            ->whereHas('piste', fn ($q) => $q->where('porteur_id', $porteurId))
+            ->count();
+
+        $affaires = HistoriqueStatutPiste::query()
+            ->where('nouveau_statut', 'gagnee')
+            ->whereBetween('date', [$debut, $fin])
+            ->whereHas('piste', fn ($q) => $q->where('porteur_id', $porteurId))
+            ->count();
+
+        return ['rdv' => $rdv, 'offres' => $offres, 'pistes' => $pistes, 'affaires' => $affaires];
     }
 
     /**
@@ -972,12 +1130,12 @@ final class TableauDeBord
         $duree = $this->parametres->dureeComptabilisationMois($filiale->getKey());
 
         $lignes = Devis::query()
-            ->where('core.devis.filiale_id', $filiale->getKey())
-            ->where('core.devis.statut', 'accepte')
+            ->where('core_devis.filiale_id', $filiale->getKey())
+            ->where('core_devis.statut', 'accepte')
             ->whereHas('piste', fn ($requete) => $requete->whereIn('porteur_id', $porteurIds))
-            ->join('core.piste', 'core.piste.id', '=', 'core.devis.piste_id')
-            ->selectRaw('core.piste.porteur_id as porteur_id, coalesce(sum(core.devis.total_ht), 0) as total_ht, coalesce(sum(core.devis.total_recurrent_mensuel_ht), 0) as total_recurrent')
-            ->groupBy('core.piste.porteur_id')
+            ->join('core_piste', 'core_piste.id', '=', 'core_devis.piste_id')
+            ->selectRaw('core_piste.porteur_id as porteur_id, coalesce(sum(core_devis.total_ht), 0) as total_ht, coalesce(sum(core_devis.total_recurrent_mensuel_ht), 0) as total_recurrent')
+            ->groupBy('core_piste.porteur_id')
             ->toBase()
             ->get();
 

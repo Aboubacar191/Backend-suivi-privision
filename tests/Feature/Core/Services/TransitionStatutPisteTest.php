@@ -15,12 +15,13 @@ use Modules\Core\Models\Groupe;
 use Modules\Core\Models\HistoriqueStatutPiste;
 use Modules\Core\Models\MotifPerte;
 use Modules\Core\Models\Piste;
+use Modules\Core\Models\Tiers;
 use Modules\Core\Models\Utilisateur;
 use Modules\Core\Services\TransitionStatutPiste;
 use Tests\TestCase;
 
 /**
- * ARCHI-L2 § modele_donnees « core.piste », ADR-L2-01 — RG-13, RG-16.
+ * ARCHI-L2 § modele_donnees « core_piste », ADR-L2-01 — RG-13, RG-16.
  */
 class TransitionStatutPisteTest extends TestCase
 {
@@ -153,6 +154,43 @@ class TransitionStatutPisteTest extends TestCase
 
         $piste->refresh();
         $this->assertSame('gagnee', $piste->statut);
+    }
+
+    /**
+     * RG-26, EF-4.6, second volet — une piste gagnee REACTIVE son tiers s'il
+     * est Ancien client.
+     */
+    public function test_marquer_gagnee_reactive_un_tiers_ancien_client_en_client(): void
+    {
+        $tiers = Tiers::factory()->create(['filiale_id' => $this->filiale->getKey(), 'statut' => 'ancien_client']);
+        $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey(), 'tiers_id' => $tiers->getKey(), 'statut' => 'negociation']);
+        Devis::factory()->create(['filiale_id' => $this->filiale->getKey(), 'piste_id' => $piste->getKey(), 'statut' => 'accepte']);
+
+        app(TransitionStatutPiste::class)->marquerGagnee($piste, $this->auteur);
+
+        $this->assertSame('client', $tiers->refresh()->statut);
+        $this->assertDatabaseHas('core_historique_statut_tiers', [
+            'tiers_id' => $tiers->getKey(),
+            'ancien_statut' => 'ancien_client',
+            'nouveau_statut' => 'client',
+            'valide_par' => $this->auteur->getKey(),
+        ]);
+    }
+
+    /**
+     * Cas normal (immense majorite des pistes gagnees) : aucune ligne
+     * d'historique tiers n'est ecrite si le tiers n'est pas Ancien client.
+     */
+    public function test_marquer_gagnee_ne_touche_pas_un_tiers_qui_nest_pas_ancien_client(): void
+    {
+        $tiers = Tiers::factory()->client()->create(['filiale_id' => $this->filiale->getKey()]);
+        $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey(), 'tiers_id' => $tiers->getKey(), 'statut' => 'negociation']);
+        Devis::factory()->create(['filiale_id' => $this->filiale->getKey(), 'piste_id' => $piste->getKey(), 'statut' => 'accepte']);
+
+        app(TransitionStatutPiste::class)->marquerGagnee($piste, $this->auteur);
+
+        $this->assertSame('client', $tiers->refresh()->statut);
+        $this->assertDatabaseMissing('core_historique_statut_tiers', ['tiers_id' => $tiers->getKey()]);
     }
 
     public function test_lhistorique_est_ecrit_dans_la_meme_transaction_que_le_statut(): void

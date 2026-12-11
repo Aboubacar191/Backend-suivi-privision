@@ -12,7 +12,7 @@ use Modules\Core\Services\Resultats\VerificationDesactivation;
  * ARCHI-L1 § contrats_reportes.RG_23_et_EF_1_7, ADR-L1-07 — CA-20.
  *
  * Le contrat de verification RG-23 est APPELE ici, meme en L1 ou il ne peut
- * pas se prononcer (core.piste et suivi.affectation_compte n'existent pas
+ * pas se prononcer (core_piste et suivi_affectation_compte n'existent pas
  * encore). La desactivation ABOUTIT quand l'etat n'est pas Bloquant — c'est
  * un fait (aucun engagement ne PEUT exister en L1), pas une supposition.
  */
@@ -68,6 +68,35 @@ class DesactivationUtilisateur
         );
 
         return new VerificationDesactivation($etat, $verifications, $avertissements);
+    }
+
+    /**
+     * Miroir symetrique de desactiver() — decision utilisateur du
+     * 2026-12-05 (POST /utilisateurs/{id}/reactiver, auparavant absent).
+     * AUCUNE verification RG-23 ici : contrairement a la desactivation,
+     * reactiver un compte n'orpheline jamais de piste ni de compte (seule
+     * la CREATION d'un nouvel engagement pourrait poser probleme, pas la
+     * simple reouverture de l'acces) — et aucune purge de jetons non plus,
+     * un compte reactive n'a par construction aucun jeton a revoquer
+     * (desactiver() les supprime deja tous a l'etape precedente).
+     */
+    public function reactiver(Utilisateur $cible, Utilisateur $auteur, ?string $ip = null): Utilisateur
+    {
+        $avant = ['actif' => $cible->actif];
+
+        $cible->forceFill(['actif' => true, 'updated_by' => $auteur->getKey()])->save();
+
+        $this->journal->enregistrer(
+            utilisateurId: $auteur->getKey(),
+            action: 'reactivation_utilisateur',
+            objetType: Utilisateur::class,
+            objetId: $cible->getKey(),
+            avant: $avant,
+            apres: ['actif' => true],
+            ip: $ip,
+        );
+
+        return $cible;
     }
 
     /**

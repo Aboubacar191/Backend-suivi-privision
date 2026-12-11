@@ -17,7 +17,7 @@ use Modules\Suivi\Models\LigneDevis;
 use Modules\Suivi\Models\ValidationDevis;
 
 /**
- * ARCHI-L4 § ADR-L4-04, ADR-L4-02 — SEUL ecrivain de suivi.validation_devis
+ * ARCHI-L4 § ADR-L4-04, ADR-L4-02 — SEUL ecrivain de suivi_validation_devis
  * et SEUL auteur des transitions de statut du circuit de RG-31/RG-32/RG-33.
  *
  * TRANSITIONS IMPOSEES : brouillon -> (aucun declencheur) -> 'valide' AVEC
@@ -40,14 +40,14 @@ use Modules\Suivi\Models\ValidationDevis;
  * ce service jette 'valideur_est_l_auteur' (RefusMetier, 403).
  *
  * ARCHI-L7 § ADR-L7-01, ADR-L7-02 (L7b) — TROIS DES QUATORZE TYPES DE
- * core.notification NAISSENT ICI, celles que L4 avait dues abandonner faute
+ * core_notification NAISSENT ICI, celles que L4 avait dues abandonner faute
  * de table, renoncement reconduit par ADR-L6-06 jusqu'a L7 :
  * 'devis_a_valider' (niveau 1 a
  * soumettre() ; niveau 2 a valider(), quand le niveau 1 vient d'etre
  * approuve et qu'un niveau 2 reste en_attente), 'devis_valide' (valider(),
  * quand PLUS AUCUNE ligne ne reste en_attente) et 'devis_rejete'
  * (rejeter()). CHAQUE APPEL PASSE PAR Core\Contracts\EmetteurNotification
- * (jamais Core\Models\Notification ni core.notification : ce module ne
+ * (jamais Core\Models\Notification ni core_notification : ce module ne
  * NOMME aucune table de core, seuils_qualite.
  * ecritures_de_suivi_dans_une_table_core = 0) ET SE FAIT DANS LA TRANSACTION
  * AMBIANTE : Core\Services\EmissionNotification differe lui-meme
@@ -58,7 +58,7 @@ use Modules\Suivi\Models\ValidationDevis;
  * declencheur) ; destinataire de 'devis_valide'/'devis_rejete' resolu
  * localement (self::destinataireAuteur()) — CE N'EST PAS une cinquieme
  * resolution de ResolutionDestinataires (« QUATRE RESOLUTIONS ET PAS UNE DE
- * PLUS », ADR-L7-02), seulement une lecture de core.devis.created_by.
+ * PLUS », ADR-L7-02), seulement une lecture de core_devis.created_by.
  */
 class CircuitValidationDevis
 {
@@ -191,7 +191,7 @@ class CircuitValidationDevis
      * appel reseau ICI) ». emettre() reste sans risque pour l'acte metier
      * (DB::afterCommit + catch Throwable, ADR-L7-08) mais N'A RIEN A FAIRE
      * a l'interieur d'une transaction qui tient le verrou de
-     * core.compteur_devis.
+     * core_compteur_devis.
      */
     public function valider(ValidationDevis $validation, Utilisateur $valideur, ?string $commentaire = null): ValidationDevis
     {
@@ -316,7 +316,7 @@ class CircuitValidationDevis
 
     /**
      * ARCHI-L7 § ADR-L7-02 — destinataire de 'devis_valide' et
-     * 'devis_rejete' : l'AUTEUR du devis (core.devis.created_by), EXCLU s'il
+     * 'devis_rejete' : l'AUTEUR du devis (core_devis.created_by), EXCLU s'il
      * est inactif, admin_groupe ou dirigeant_groupe (memes trois regles de
      * bord que Core\Services\ResolutionDestinataires — reprises ICI plutot
      * que d'ajouter une CINQUIEME resolution a ce service, « QUATRE

@@ -35,6 +35,18 @@ class PisteResource extends JsonResource
             'premier_contact_pouvoir' => $this->premier_contact_pouvoir,
             'date_premier_contact' => $this->date_premier_contact?->toDateString(),
             'statut' => $this->statut,
+            // Audit du 2026-12-02 — date REELLE du passage a 'gagnee'
+            // (Modules\Core\Models\Piste::derniereTransitionGagnee(),
+            // derivee de core_historique_statut_piste), JAMAIS 'updated_at'
+            // qui se rafraichit sur toute modification posterieure sans
+            // rapport avec le gain. null pour une piste jamais passee par
+            // 'gagnee' (y compris une piste ACTUELLEMENT gagnee dont la
+            // transition precede l'ajout de cette relation — cas marginal,
+            // aucune donnee n'existe alors pour la reconstituer).
+            'gagnee_le' => $this->whenLoaded(
+                'derniereTransitionGagnee',
+                fn () => $this->derniereTransitionGagnee?->date->toJSON(),
+            ),
             'concurrence' => $this->concurrence,
             'origine_contact' => $this->whenLoaded(
                 'origineContact',

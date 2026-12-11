@@ -10,7 +10,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
  * N'implemente PAS Modules\Core\Contracts\ExposeFilialesAutorisees : sert a
  * tester le cas d'un utilisateur authentifie qui n'honore pas le contrat
  * de cloisonnement (RGL0-05) — ce qui est la situation reelle de
- * App\Models\User dans ce lot L0, tant que core.utilisateur (lot L1)
+ * App\Models\User dans ce lot L0, tant que core_utilisateur (lot L1)
  * n'existe pas.
  */
 class UtilisateurFictif implements Authenticatable

@@ -10,7 +10,7 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L5 § modele_donnees « pilotage.ligne_offre » —
+ * ARCHI-L5 § modele_donnees « pilotage_ligne_offre » —
  * docs/schema-donnees.md lignes 535-536. EF-P2.1, EF-P2.4, RG-P02.
  * Referentiel de filiale : l'axe d'analyse de tout Pilocom.
  *
@@ -30,7 +30,7 @@ class LigneOffre extends Model
 {
     use AppartientAFiliale;
 
-    protected $table = 'pilotage.ligne_offre';
+    protected $table = 'pilotage_ligne_offre';
 
     protected $fillable = [
         'filiale_id',

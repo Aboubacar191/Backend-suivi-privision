@@ -17,7 +17,7 @@ use Modules\Core\Models\Utilisateur;
 use Modules\Core\Policies\Concerns\RolesCumules;
 
 /**
- * ARCHI-L3 § modele_donnees « suivi.action_suivi » —
+ * ARCHI-L3 § modele_donnees « suivi_action_suivi » —
  * docs/schema-donnees.md lignes 501-505. Actions a suivre — le « quoi
  * ensuite » du CRM, jamais purgees (RG-22).
  *
@@ -62,7 +62,7 @@ class ActionSuivi extends Model
      */
     public const STATUTS_OUVERTS = ['a_faire', 'en_cours'];
 
-    protected $table = 'suivi.action_suivi';
+    protected $table = 'suivi_action_suivi';
 
     protected $fillable = [
         'filiale_id',
@@ -186,8 +186,8 @@ class ActionSuivi extends Model
      * seuil de longueur de methode (PHPMD ExcessiveMethodLength). MEME
      * union que accessibleParCommercial() : rattachement personnel
      * (responsable ou assignateur) OU acces au parent (piste, via
-     * core.affectation_piste, OU affectation, via
-     * suivi.affectation_compte).
+     * core_affectation_piste, OU affectation, via
+     * suivi_affectation_compte).
      *
      * @param  Builder<self>  $requete
      */
@@ -198,16 +198,16 @@ class ActionSuivi extends Model
 
         $requete->orWhereExists(function ($sous) use ($utilisateur): void {
             $sous->selectRaw('1')
-                ->from('core.affectation_piste as ap')
-                ->whereColumn('ap.piste_id', 'suivi.action_suivi.piste_id')
+                ->from('core_affectation_piste as ap')
+                ->whereColumn('ap.piste_id', 'suivi_action_suivi.piste_id')
                 ->whereNull('ap.date_fin')
                 ->where('ap.utilisateur_id', $utilisateur->getKey());
         });
 
         $requete->orWhereExists(function ($sous) use ($utilisateur): void {
             $sous->selectRaw('1')
-                ->from('suivi.affectation_compte as ac')
-                ->whereColumn('ac.id', 'suivi.action_suivi.affectation_id')
+                ->from('suivi_affectation_compte as ac')
+                ->whereColumn('ac.id', 'suivi_action_suivi.affectation_id')
                 ->where('ac.commercial_id', $utilisateur->getKey());
         });
     }
@@ -223,25 +223,25 @@ class ActionSuivi extends Model
     {
         $requete->orWhereExists(function ($sous) use ($utilisateur): void {
             $sous->selectRaw('1')
-                ->from('core.utilisateur as u')
-                ->whereColumn('u.id', 'suivi.action_suivi.responsable_id')
+                ->from('core_utilisateur as u')
+                ->whereColumn('u.id', 'suivi_action_suivi.responsable_id')
                 ->where('u.equipe_id', $utilisateur->equipe_id);
         });
 
         $requete->orWhereExists(function ($sous) use ($utilisateur): void {
             $sous->selectRaw('1')
-                ->from('core.affectation_piste as ap')
-                ->join('core.utilisateur as u', 'u.id', '=', 'ap.utilisateur_id')
-                ->whereColumn('ap.piste_id', 'suivi.action_suivi.piste_id')
+                ->from('core_affectation_piste as ap')
+                ->join('core_utilisateur as u', 'u.id', '=', 'ap.utilisateur_id')
+                ->whereColumn('ap.piste_id', 'suivi_action_suivi.piste_id')
                 ->whereNull('ap.date_fin')
                 ->where('u.equipe_id', $utilisateur->equipe_id);
         });
 
         $requete->orWhereExists(function ($sous) use ($utilisateur): void {
             $sous->selectRaw('1')
-                ->from('suivi.affectation_compte as ac')
-                ->join('core.utilisateur as u', 'u.id', '=', 'ac.commercial_id')
-                ->whereColumn('ac.id', 'suivi.action_suivi.affectation_id')
+                ->from('suivi_affectation_compte as ac')
+                ->join('core_utilisateur as u', 'u.id', '=', 'ac.commercial_id')
+                ->whereColumn('ac.id', 'suivi_action_suivi.affectation_id')
                 ->where('u.equipe_id', $utilisateur->equipe_id);
         });
     }

@@ -6,7 +6,7 @@ use Modules\Core\Models\Utilisateur;
 
 /**
  * ARCHI-L3 § ADR-L3-06 — SpectrePolicy gouverne DEUX modeles distincts
- * (suivi.spectre_decision, porte par un TIERS, et suivi.spectre_piste, porte
+ * (suivi_spectre_decision, porte par un TIERS, et suivi_spectre_piste, porte
  * par une PISTE) avec UNE SEULE classe de Policy. Cette interface est le
  * point commun qui permet au squelette de Policy impose (une seule
  * instruction, GARDE 1) de rester ecrit UNE FOIS pour les deux modeles : les

@@ -17,7 +17,7 @@ use Tests\TestCase;
 
 /**
  * ARCHI-L7 § ADR-L7-01, ADR-L7-02, ADR-L7-08 — Modules\Core\Services\
- * EmissionNotification est L'UNIQUE ecrivain de core.notification.
+ * EmissionNotification est L'UNIQUE ecrivain de core_notification.
  *
  * PARTICULARITE DE TEST, DOCUMENTEE : emettre() enveloppe son corps dans
  * DB::afterCommit(), et Illuminate\Foundation\Testing\RefreshDatabase

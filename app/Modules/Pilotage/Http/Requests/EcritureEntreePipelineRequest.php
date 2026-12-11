@@ -105,7 +105,7 @@ class EcritureEntreePipelineRequest extends FormRequest
             $etape = EtapeBareme::query()->find((int) $value);
 
             if ($etape === null || $etape->filiale_id !== $piste->filiale_id || $etape->bareme_id !== $baremeActif->getKey()) {
-                $fail("L'etape selectionnee n'appartient pas a la version active du bareme d'entree de cette filiale (RG-P04).");
+                $fail("L'etape selectionnee n'appartient pas a la version active du bareme d'entree de cette filiale.");
             }
         };
     }

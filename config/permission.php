@@ -9,7 +9,7 @@ use Spatie\Permission\Models\Role;
 // le search_path core,suivi,pilotage,public, aucun homonyme francais ne
 // pouvant exister dans les schemas metier. teams => false : RGL1-01, la
 // matrice de droits du CDC ne connait pas la notion d'equipe spatie
-// (a ne pas confondre avec core.equipe, qui est un objet metier).
+// (a ne pas confondre avec core_equipe, qui est un objet metier).
 
 return [
 

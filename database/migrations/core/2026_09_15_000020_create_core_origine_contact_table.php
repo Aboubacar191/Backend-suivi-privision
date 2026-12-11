@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L1 § modele_donnees « core.origine_contact ». Referentiel de filiale
+// ARCHI-L1 § modele_donnees « core_origine_contact ». Referentiel de filiale
 // (EF-2.1). AUCUNE suppression physique (RG-18, CA-24) : aucune route DELETE
 // n'est exposee, et l'evenement Eloquent deleting leve une exception cote
 // modele (classe abstraite Modules\Core\Models\Referentiel).
@@ -14,15 +14,15 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('core.origine_contact', function (Blueprint $table) {
+        Schema::create('core_origine_contact', function (Blueprint $table) {
             $table->id();
 
-            $table->foreignId('filiale_id')->constrained('core.filiale');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
             $table->string('libelle', 100);
             $table->smallInteger('ordre')->default(0);
             $table->boolean('actif')->default(true);
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -37,11 +37,11 @@ return new class extends Migration
         // Un referentiel en double fausse les statistiques qui l'agregent
         // (EF-2.7 a venir). Insensible a la casse, la saisie ne l'etant pas.
         DB::statement('CREATE UNIQUE INDEX uq_origine_contact_filiale_libelle
-                       ON core.origine_contact (filiale_id, lower(libelle))');
+                       ON core_origine_contact (filiale_id, (lower(libelle)))');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('core.origine_contact');
+        Schema::dropIfExists('core_origine_contact');
     }
 };

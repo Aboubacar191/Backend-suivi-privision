@@ -10,7 +10,7 @@ use Illuminate\Validation\Validator;
  * particulier, AUCUN NOM DE FICHIER, AUCUN CHEMIN ET AUCUN GABARIT NE SONT
  * ACCEPTES EN ENTREE : le nom est un uuid genere par le serveur
  * (Modules\Suivi\Services\StockagePdfDevis) et le gabarit est celui de la
- * filiale (suivi.modele_devis) — c'est ce qui rend une traversee de
+ * filiale (suivi_modele_devis) — c'est ce qui rend une traversee de
  * repertoire sans objet (ET-09). Tout champ envoye est refuse en 422 de
  * FORME, SANS code metier.
  *

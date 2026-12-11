@@ -11,7 +11,7 @@ use Modules\Core\Enums\NatureCloisonnement;
 use Modules\Core\Models\Concerns\AppartientAFiliale;
 
 /**
- * ARCHI-L2 § modele_donnees « core.affectation_piste » —
+ * ARCHI-L2 § modele_donnees « core_affectation_piste » —
  * docs/schema-donnees.md lignes 233-271. RG-02, EF-7.2, EF-7.6. C'est la
  * table que estCoCommercial() interroge (docs/securite-droits.md, mission
  * separee).
@@ -39,7 +39,7 @@ class AffectationPiste extends Model
     /** @use HasFactory<AffectationPisteFactory> */
     use HasFactory;
 
-    protected $table = 'core.affectation_piste';
+    protected $table = 'core_affectation_piste';
 
     protected $fillable = [
         'filiale_id',

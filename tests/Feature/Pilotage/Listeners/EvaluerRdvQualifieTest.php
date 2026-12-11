@@ -93,9 +93,9 @@ class EvaluerRdvQualifieTest extends TestCase
         );
 
         $this->assertNotNull($activite->getKey());
-        $this->assertDatabaseCount('pilotage.probabilite_historique', 0);
-        $this->assertDatabaseCount('pilotage.entree_pipeline', 0);
-        $this->assertDatabaseCount('pilotage.evaluation', 0);
+        $this->assertDatabaseCount('pilotage_probabilite_historique', 0);
+        $this->assertDatabaseCount('pilotage_entree_pipeline', 0);
+        $this->assertDatabaseCount('pilotage_evaluation', 0);
     }
 
     private function activerPilotage(): void

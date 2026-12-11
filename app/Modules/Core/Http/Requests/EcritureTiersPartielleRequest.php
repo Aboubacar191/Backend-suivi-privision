@@ -49,7 +49,7 @@ class EcritureTiersPartielleRequest extends FormRequest
             'effectif' => ['sometimes', 'nullable', 'integer', 'min:0'],
             'chiffre_affaires' => ['sometimes', 'nullable', 'integer', 'min:0'],
             'actionnariat' => ['sometimes', 'nullable', 'string'],
-            'titulaire_id' => ['sometimes', 'nullable', 'integer', 'min:1', $this->regleExiste('core.utilisateur')],
+            'titulaire_id' => ['sometimes', 'nullable', 'integer', 'min:1', $this->regleExiste('core_utilisateur')],
             'adresse_facturation' => ['sometimes', 'nullable', 'string', 'max:255'],
             'conditions_paiement' => ['sometimes', 'nullable', 'string', 'max:255'],
             'contact_facturation_id' => ['sometimes', 'nullable', 'integer', 'min:1', $this->regleExisteDansLePerimetre(Contact::class)],

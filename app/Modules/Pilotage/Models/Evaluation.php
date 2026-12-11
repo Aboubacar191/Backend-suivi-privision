@@ -14,7 +14,7 @@ use Modules\Core\Models\Piste;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L5 § modele_donnees « pilotage.evaluation » —
+ * ARCHI-L5 § modele_donnees « pilotage_evaluation » —
  * docs/schema-donnees.md lignes 565-567. EF-P4.4, EF-P4.9, EF-P4.3, RG-P07,
  * RG-P20.
  *
@@ -45,7 +45,7 @@ class Evaluation extends Model
 {
     use AppartientAFiliale;
 
-    protected $table = 'pilotage.evaluation';
+    protected $table = 'pilotage_evaluation';
 
     protected $fillable = [
         'filiale_id',

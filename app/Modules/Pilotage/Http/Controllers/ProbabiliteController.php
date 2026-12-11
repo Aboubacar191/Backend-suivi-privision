@@ -6,6 +6,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Modules\Core\Contracts\ResolveurParametreFiliale;
 use Modules\Core\Http\Controllers\ControllerAbstrait;
+use Modules\Core\Models\Activite;
 use Modules\Core\Models\Piste;
 use Modules\Pilotage\Http\Controllers\Concerns\DeriveValeurPisteEtSource;
 use Modules\Pilotage\Http\Controllers\Concerns\DetermineScorePerime;
@@ -106,7 +107,25 @@ class ProbabiliteController extends ControllerAbstrait
             'ca_pondere' => $caPondere,
             'score_perime' => $this->scoreEstPerime($this->parametres, $piste->filiale_id, $derniereEvaluation?->date),
             'delai_score_perime_jours' => $this->delaiScorePerimeJours($this->parametres, $piste->filiale_id),
+            'rdv_qualifies' => $this->compterRdvQualifies($piste->getKey()),
         ];
+    }
+
+    /**
+     * AJOUTE (ex-absent, 5e KPI "RDV qualifies" signale dans le rapport de
+     * livraison precedent) — decision utilisateur du 2026-10-01. SOURCE
+     * core UNIQUEMENT (meme principe que TableauDeBord::realisesCoreParCommercial,
+     * aucune table de suivi) : core_activite dont le type_activite.compte_rdv
+     * est vrai (RG-P12), pour CETTE piste precisement (core_activite.piste_id).
+     * Compte TOTAL depuis l'entree, pas borne a un mois — contrairement au
+     * "realise_mois_courant" de L7 (grandeur differente, meme source).
+     */
+    private function compterRdvQualifies(int $pisteId): int
+    {
+        return Activite::query()
+            ->where('piste_id', $pisteId)
+            ->whereHas('typeActivite', fn ($q) => $q->where('compte_rdv', true))
+            ->count();
     }
 
     /**

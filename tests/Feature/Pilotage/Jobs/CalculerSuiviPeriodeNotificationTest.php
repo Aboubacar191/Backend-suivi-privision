@@ -69,8 +69,8 @@ class CalculerSuiviPeriodeNotificationTest extends TestCase
      * PERIODE LIMITEE AU SEUL MOIS COURANT (2026-03) : un seul mois a
      * ecrire par appel, pour ne pas melanger dans le meme test le
      * rattrapage des mois passes absents (ADR-L6-03) et « le passage en
-     * Vigilance » que ce test verifie. AUCUNE pilotage.entree_pipeline,
-     * AUCUN pilotage.cascade_calculee : pipeline_brut = pipeline_pondere =
+     * Vigilance » que ce test verifie. AUCUNE pilotage_entree_pipeline,
+     * AUCUN pilotage_cascade_calculee : pipeline_brut = pipeline_pondere =
      * pipelineRequisTotal = 0. Avec l'objectif_ca par defaut de la
      * fabrique (400 000 000, jamais nul), Modules\Pilotage\Services\
      * EvaluateurStatut rend 'vigilance' des la PREMIERE evaluation
@@ -138,7 +138,7 @@ class CalculerSuiviPeriodeNotificationTest extends TestCase
 
     /**
      * ADR-L7-01 -- objet_type et objet_id restent NULS ensemble (CHECK de
-     * table) : pilotage.suivi_periode est cle par (jeu_id, mois), pas par
+     * table) : pilotage_suivi_periode est cle par (jeu_id, mois), pas par
      * un identifiant unitaire porte par ce job.
      */
     public function test_lobjet_declencheur_reste_opaque_et_nul(): void

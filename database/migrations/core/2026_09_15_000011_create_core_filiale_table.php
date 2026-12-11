@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L1 § modele_donnees « core.filiale ». Pas de filiale_id (elle EST la
+// ARCHI-L1 § modele_donnees « core_filiale ». Pas de filiale_id (elle EST la
 // filiale), pas de created_by/updated_by. code immuable des qu'un devis est
 // numerote (RG-32, porte par le service en L4, pas par cette migration).
 
@@ -12,10 +12,10 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('core.filiale', function (Blueprint $table) {
+        Schema::create('core_filiale', function (Blueprint $table) {
             $table->id();
 
-            $table->foreignId('groupe_id')->constrained('core.groupe');
+            $table->foreignId('groupe_id')->constrained('core_groupe');
 
             $table->string('code', 10)->unique();
             $table->string('raison_sociale', 150);
@@ -38,6 +38,6 @@ return new class extends Migration
 
     public function down(): void
     {
-        Schema::dropIfExists('core.filiale');
+        Schema::dropIfExists('core_filiale');
     }
 };

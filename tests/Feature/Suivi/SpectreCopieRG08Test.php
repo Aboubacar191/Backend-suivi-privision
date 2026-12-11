@@ -63,7 +63,7 @@ class SpectreCopieRG08Test extends TestCase
 
         $piste = $this->creerPiste();
 
-        $this->assertDatabaseHas('suivi.spectre_piste', [
+        $this->assertDatabaseHas('suivi_spectre_piste', [
             'piste_id' => $piste->getKey(),
             'fonction_decisionnelle_id' => $fonction->getKey(),
             'poids' => 3,
@@ -143,6 +143,6 @@ class SpectreCopieRG08Test extends TestCase
         app(CopieSpectreAlaCreationDePiste::class)->created($piste);
 
         $this->assertSame(1, SpectrePiste::query()->where('piste_id', $piste->getKey())->count());
-        $this->assertDatabaseHas('suivi.spectre_piste', ['piste_id' => $piste->getKey(), 'poids' => 3]);
+        $this->assertDatabaseHas('suivi_spectre_piste', ['piste_id' => $piste->getKey(), 'poids' => 3]);
     }
 }

@@ -11,8 +11,8 @@ use Modules\Core\Models\Utilisateur;
  * motifs_de_declenchement_RG_31) et les NIVEAUX requis.
  *
  * TAUX AUTORISE D'UNE LIGNE — lecture d'architecte imposee (AMB-L4-03) :
- * MINIMUM des valeurs NON NULLES parmi core.utilisateur.taux_remise_max de
- * l'AUTEUR DU DEVIS et suivi.article.remise_max de l'article de la ligne. Si
+ * MINIMUM des valeurs NON NULLES parmi core_utilisateur.taux_remise_max de
+ * l'AUTEUR DU DEVIS et suivi_article.remise_max de l'article de la ligne. Si
  * taux_remise_max est NULL, le taux autorise vaut ZERO — NULL NE SIGNIFIE
  * PAS « AUCUNE LIMITE ».
  *

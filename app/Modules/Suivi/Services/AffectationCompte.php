@@ -57,7 +57,7 @@ class AffectationCompte
      * ligne nait pour le commercial entrant.
      *
      * point 4 — transferer_pistes APPELLE Core\Services\AffectationPiste,
-     * n'ecrit JAMAIS dans core.affectation_piste en direct.
+     * n'ecrit JAMAIS dans core_affectation_piste en direct.
      */
     public function reaffecter(
         AffectationCompteModele $actuelle,
@@ -160,6 +160,7 @@ class AffectationCompte
 
     private function estViolationTitulaireUnique(QueryException $exception): bool
     {
-        return $exception->getCode() === '23505' && str_contains($exception->getMessage(), self::CONTRAINTE_TITULAIRE_UNIQUE);
+        return in_array((string) ($exception->errorInfo[0] ?? $exception->getCode()), ['23505', '23000'], true)
+            && str_contains($exception->getMessage(), self::CONTRAINTE_TITULAIRE_UNIQUE);
     }
 }

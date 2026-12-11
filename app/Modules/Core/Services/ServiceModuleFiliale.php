@@ -14,7 +14,7 @@ use Modules\Core\Models\Utilisateur;
  * ServiceFiliale/ServiceEquipe : Modules\Core\Services\ActivationModule
  * (livre, non modifie) porte deja activer()/desactiver()/estActif(), mais
  * aucun service ne formattait la paire {module, actif, modifie_at} attendue
- * par le contrat — un controleur qui interrogerait core.module_filiale
+ * par le contrat — un controleur qui interrogerait core_module_filiale
  * directement violerait CLAUDE.md § 4 (« le controleur n'accede jamais
  * directement a la base »).
  */

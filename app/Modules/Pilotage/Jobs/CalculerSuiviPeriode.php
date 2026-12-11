@@ -44,7 +44,7 @@ use Modules\Pilotage\Services\SuiviDePeriode;
  * null), une notification 'statut_periode_degrade' part vers « le
  * responsable commercial et le directeur general » (Core\Services\
  * ResolutionDestinataires), a travers Core\Contracts\EmetteurNotification
- * (jamais Core\Models\Notification ni core.notification : pilotage ne NOMME
+ * (jamais Core\Models\Notification ni core_notification : pilotage ne NOMME
  * aucune table de core, seuils_qualite.
  * ecritures_de_pilotage_dans_une_table_core = 0). objet_type/objet_id
  * restent NULS ICI (jamais l'un sans l'autre, CHECK de table) : SuiviPeriode

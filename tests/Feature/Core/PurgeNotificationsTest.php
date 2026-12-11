@@ -27,7 +27,7 @@ class PurgeNotificationsTest extends TestCase
 
         (new PurgeNotifications)->purger(Carbon::now());
 
-        $this->assertDatabaseMissing('core.notification', ['id' => $notification->getKey()]);
+        $this->assertDatabaseMissing('core_notification', ['id' => $notification->getKey()]);
     }
 
     public function test_une_notification_envoyee_de_moins_de_180_jours_est_conservee(): void
@@ -37,7 +37,7 @@ class PurgeNotificationsTest extends TestCase
 
         (new PurgeNotifications)->purger(Carbon::now());
 
-        $this->assertDatabaseHas('core.notification', ['id' => $notification->getKey()]);
+        $this->assertDatabaseHas('core_notification', ['id' => $notification->getKey()]);
     }
 
     // LE CAS QUI COMPTE (ADR-L7-06) : jamais purger une notification en
@@ -49,7 +49,7 @@ class PurgeNotificationsTest extends TestCase
 
         (new PurgeNotifications)->purger(Carbon::now());
 
-        $this->assertDatabaseHas('core.notification', ['id' => $notification->getKey()]);
+        $this->assertDatabaseHas('core_notification', ['id' => $notification->getKey()]);
     }
 
     public function test_une_notification_echouee_de_plus_de_180_jours_est_supprimee(): void
@@ -59,7 +59,7 @@ class PurgeNotificationsTest extends TestCase
 
         (new PurgeNotifications)->purger(Carbon::now());
 
-        $this->assertDatabaseMissing('core.notification', ['id' => $notification->getKey()]);
+        $this->assertDatabaseMissing('core_notification', ['id' => $notification->getKey()]);
     }
 
     // La purge NE REGARDE PAS lu_at (ADR-L7-06 decision point 3) : une
@@ -71,7 +71,7 @@ class PurgeNotificationsTest extends TestCase
 
         (new PurgeNotifications)->purger(Carbon::now());
 
-        $this->assertDatabaseMissing('core.notification', ['id' => $notification->getKey()]);
+        $this->assertDatabaseMissing('core_notification', ['id' => $notification->getKey()]);
     }
 
     public function test_le_volume_supprime_est_retourne(): void

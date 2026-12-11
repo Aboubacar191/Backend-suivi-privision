@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Modules\Core\Http\Resources\NotificationResource;
 use Modules\Core\Models\Notification;
+use Modules\Core\Rules\BooleenRequete;
 use Modules\Core\Services\LectureNotification;
 
 /**
@@ -51,14 +52,19 @@ class NotificationController extends ControllerAbstrait
         $donnees = $request->validate([
             'page' => ['sometimes', 'integer', 'min:1'],
             'par_page' => ['sometimes', 'integer', 'min:1'],
-            'lu' => ['sometimes', 'boolean'],
+            'lu' => ['sometimes', new BooleenRequete],
             'type' => ['sometimes', 'string', 'in:'.implode(',', self::TYPES)],
             'du' => ['sometimes', 'date_format:Y-m-d'],
             'au' => ['sometimes', 'date_format:Y-m-d', 'after_or_equal:du'],
         ]);
 
         $page = Notification::visiblesPar($utilisateur)
-            ->when(array_key_exists('lu', $donnees), fn ($requete) => $donnees['lu']
+            // $request->boolean(), pas $donnees['lu'] (chaine de requete
+            // brute non convertie par BooleenRequete) : '0'/'false' est un
+            // STRING NON VIDE, donc VRAI dans un ternaire PHP — ?lu=false
+            // aurait pris la branche whereNotNull() par erreur. BUG REEL,
+            // meme cause que PipelineController::validerFiltres (2026-09-30).
+            ->when(array_key_exists('lu', $donnees), fn ($requete) => $request->boolean('lu')
                 ? $requete->whereNotNull('lu_at')
                 : $requete->whereNull('lu_at'))
             ->when(isset($donnees['type']), fn ($requete) => $requete->where('type', $donnees['type']))

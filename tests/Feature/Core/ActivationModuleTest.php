@@ -37,12 +37,12 @@ class ActivationModuleTest extends TestCase
         app(ActivationModule::class)->activer($filiale, 'pilotage', $auteur);
 
         $this->assertTrue(app(ActivationModule::class)->estActif($filiale->getKey(), 'pilotage'));
-        $this->assertDatabaseHas('core.module_filiale', [
+        $this->assertDatabaseHas('core_module_filiale', [
             'filiale_id' => $filiale->getKey(),
             'module' => 'pilotage',
             'actif' => true,
         ]);
-        $this->assertDatabaseHas('core.journal_audit', [
+        $this->assertDatabaseHas('core_journal_audit', [
             'action' => 'activation_module',
             'utilisateur_id' => $auteur->getKey(),
         ]);
@@ -74,11 +74,11 @@ class ActivationModuleTest extends TestCase
         $filiale = Filiale::factory()->for($groupe)->create();
 
         // 'core' n'est pas une valeur autorisee par la contrainte CHECK
-        // chk_module_filiale_module (core.module_filiale ne connait que
+        // chk_module_filiale_module (core_module_filiale ne connait que
         // 'suivi' et 'pilotage' — core n'est pas activable, il est toujours
         // la, CLAUDE.md).
         $this->expectException(QueryException::class);
 
-        DB::statement('INSERT INTO core.module_filiale (filiale_id, module, actif) VALUES (?, ?, ?)', [$filiale->getKey(), 'core', true]);
+        DB::statement('INSERT INTO core_module_filiale (filiale_id, module, actif) VALUES (?, ?, ?)', [$filiale->getKey(), 'core', true]);
     }
 }

@@ -26,7 +26,7 @@ use RuntimeException;
  *
  * 2. Arborescence par filiale puis par devis : devis/{filiale_id}/
  *    {devis_id}/{uuid}.pdf (ADR-L4-06). Le chemin RELATIF retourne est
- *    ecrit dans core.devis.pdf_path et NE SORT JAMAIS DE L'API (ET-09,
+ *    ecrit dans core_devis.pdf_path et NE SORT JAMAIS DE L'API (ET-09,
  *    ADR-L4-07, seuil occurrences_de_pdf_path_dans_une_sortie = 0).
  */
 class StockagePdfDevis
@@ -35,7 +35,7 @@ class StockagePdfDevis
 
     /**
      * Ecrit le PDF sur le disque prive et rend le chemin RELATIF a
-     * persister dans core.devis.pdf_path. N'ecrit rien tant que l'appelant
+     * persister dans core_devis.pdf_path. N'ecrit rien tant que l'appelant
      * (Modules\Suivi\Services\GenerationPdfDevis) n'a pas deja verifie que
      * le devis est numerote et porte des lignes : cette classe ne connait
      * aucune de ces regles, elle ne fait qu'ecrire quand on le lui demande.

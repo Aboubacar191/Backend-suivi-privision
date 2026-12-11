@@ -92,7 +92,7 @@ class SpectreCouvertureActionsHttpTest extends TestCase
     public function test_module_suivi_inactif_rend_404_jamais_403_sur_le_spectre_du_tiers(): void
     {
         $filiale = Filiale::factory()->for($this->groupe)->create();
-        // Aucune ligne core.module_filiale : vaut inactive.
+        // Aucune ligne core_module_filiale : vaut inactive.
         $tiers = Tiers::factory()->create(['filiale_id' => $filiale->getKey()]);
         $utilisateur = Utilisateur::factory()->create(['filiale_id' => $filiale->getKey()]);
         $utilisateur->assignRole('commercial');
@@ -182,6 +182,147 @@ class SpectreCouvertureActionsHttpTest extends TestCase
     }
 
     // -----------------------------------------------------------------
+    // Fiche piste (ecran 53, Frontend-crm) — filtre piste_id sur
+    // GET /suivi/actions : RESTREINT l'ensemble deja autorise par
+    // ActionSuiviPolicy/visiblesPar, ne l'elargit jamais (meme patron que
+    // responsable_id, docs/api.md ligne 113).
+    // -----------------------------------------------------------------
+
+    public function test_filtre_piste_id_restreint_aux_actions_de_la_piste_demandee(): void
+    {
+        $tiers = Tiers::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $responsable = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+
+        $pisteDemandee = Piste::factory()->create(['filiale_id' => $this->filialeA->getKey(), 'tiers_id' => $tiers->getKey()]);
+        $autrePiste = Piste::factory()->create(['filiale_id' => $this->filialeA->getKey(), 'tiers_id' => $tiers->getKey()]);
+
+        $actionDemandee = ActionSuivi::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'piste_id' => $pisteDemandee->getKey(),
+            'responsable_id' => $responsable->getKey(),
+        ]);
+        ActionSuivi::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'piste_id' => $autrePiste->getKey(),
+            'responsable_id' => $responsable->getKey(),
+        ]);
+
+        $dgA = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $dgA->assignRole('dg_filiale');
+
+        $reponse = $this->requeteAvec($dgA)->getJson('/api/v1/suivi/actions?piste_id='.$pisteDemandee->getKey());
+
+        $reponse->assertOk();
+        $donnees = $reponse->json('data');
+        $this->assertCount(1, $donnees);
+        $this->assertSame($actionDemandee->getKey(), $donnees[0]['id']);
+        $this->assertSame($pisteDemandee->getKey(), $donnees[0]['piste']['id']);
+    }
+
+    public function test_filtre_piste_id_hors_perimetre_rend_une_page_vide_jamais_une_erreur(): void
+    {
+        $tiersA = Tiers::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $pisteA = Piste::factory()->create(['filiale_id' => $this->filialeA->getKey(), 'tiers_id' => $tiersA->getKey()]);
+        $responsableA = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        ActionSuivi::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'piste_id' => $pisteA->getKey(),
+            'responsable_id' => $responsableA->getKey(),
+        ]);
+
+        // Piste d'une AUTRE filiale, avec sa propre action : hors perimetre
+        // de dgA, qui ne supervise que filialeA.
+        $tiersB = Tiers::factory()->create(['filiale_id' => $this->filialeB->getKey()]);
+        $pisteB = Piste::factory()->create(['filiale_id' => $this->filialeB->getKey(), 'tiers_id' => $tiersB->getKey()]);
+        $responsableB = Utilisateur::factory()->create(['filiale_id' => $this->filialeB->getKey()]);
+        ActionSuivi::factory()->create([
+            'filiale_id' => $this->filialeB->getKey(),
+            'piste_id' => $pisteB->getKey(),
+            'responsable_id' => $responsableB->getKey(),
+        ]);
+
+        $dgA = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $dgA->assignRole('dg_filiale');
+
+        $reponse = $this->requeteAvec($dgA)->getJson('/api/v1/suivi/actions?piste_id='.$pisteB->getKey());
+
+        $reponse->assertOk();
+        $this->assertSame([], $reponse->json('data'));
+    }
+
+    // -----------------------------------------------------------------
+    // GET /suivi/actions?activite_id= — ajout du 2026-12-02 (audit
+    // activite-detail) : UN SEUL parametre, qui matche SOIT
+    // activite_origine_id SOIT activite_realisation_id (OR), les deux sens
+    // du lien etant « lies a cette activite » du point de vue de sa fiche.
+    // -----------------------------------------------------------------
+
+    public function test_filtre_activite_id_retrouve_laction_declenchee_par_cette_activite(): void
+    {
+        $tiers = Tiers::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $responsable = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $auteur = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+
+        $activite = Activite::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'tiers_id' => $tiers->getKey(),
+            'auteur_id' => $auteur->getKey(),
+        ]);
+
+        $actionDeclenchee = ActionSuivi::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'responsable_id' => $responsable->getKey(),
+            'activite_origine_id' => $activite->getKey(),
+        ]);
+        ActionSuivi::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'responsable_id' => $responsable->getKey(),
+        ]);
+
+        $dgA = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $dgA->assignRole('dg_filiale');
+
+        $reponse = $this->requeteAvec($dgA)->getJson('/api/v1/suivi/actions?activite_id='.$activite->getKey());
+
+        $reponse->assertOk();
+        $donnees = $reponse->json('data');
+        $this->assertCount(1, $donnees);
+        $this->assertSame($actionDeclenchee->getKey(), $donnees[0]['id']);
+        $this->assertSame($activite->getKey(), $donnees[0]['activite_origine_id']);
+    }
+
+    public function test_filtre_activite_id_retrouve_aussi_laction_realisee_via_cette_activite(): void
+    {
+        $tiers = Tiers::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $responsable = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $auteur = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+
+        $activite = Activite::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'tiers_id' => $tiers->getKey(),
+            'auteur_id' => $auteur->getKey(),
+        ]);
+
+        $actionRealisee = ActionSuivi::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'responsable_id' => $responsable->getKey(),
+            'statut' => 'realisee',
+            'activite_realisation_id' => $activite->getKey(),
+        ]);
+
+        $dgA = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $dgA->assignRole('dg_filiale');
+
+        $reponse = $this->requeteAvec($dgA)->getJson('/api/v1/suivi/actions?activite_id='.$activite->getKey());
+
+        $reponse->assertOk();
+        $donnees = $reponse->json('data');
+        $this->assertCount(1, $donnees);
+        $this->assertSame($actionRealisee->getKey(), $donnees[0]['id']);
+        $this->assertSame($activite->getKey(), $donnees[0]['activite_realisation_id']);
+    }
+
+    // -----------------------------------------------------------------
     // RG-08 — l'ajustement du spectre d'une piste ne remonte JAMAIS sur le
     // tiers, et reciproquement : les deux tables n'ont aucune cle
     // etrangere entre elles.
@@ -259,7 +400,7 @@ class SpectreCouvertureActionsHttpTest extends TestCase
         $this->assertSame([], $reponse->json('data'));
 
         // RG-08 (reciproque) : la piste garde sa ligne copiee, poids
-        // inchange — ce PUT n'ecrit rien dans suivi.spectre_piste.
+        // inchange — ce PUT n'ecrit rien dans suivi_spectre_piste.
         $lignesPiste = SpectrePiste::query()->where('piste_id', $piste->getKey())->get();
         $this->assertCount(1, $lignesPiste);
         $this->assertSame(2, $lignesPiste[0]->poids);
@@ -622,5 +763,85 @@ class SpectreCouvertureActionsHttpTest extends TestCase
         $reponse = $this->requeteAvec($commercial)->deleteJson('/api/v1/suivi/tiers/'.$tiers->getKey().'/spectre');
 
         $this->assertContains($reponse->status(), [404, 405]);
+    }
+
+    // -----------------------------------------------------------------
+    // Demande directe (hors maquette), ecran 91 « Code » de
+    // core_fonction_decisionnelle : le spectre de decision (tiers ET
+    // piste) doit rendre fonction_decisionnelle.code, null si non saisi.
+    // API-L3 1.4.0 : LigneSpectre.fonction_decisionnelle devient
+    // FonctionDecisionnelleResume {id, libelle, code}.
+    // -----------------------------------------------------------------
+
+    public function test_le_spectre_du_tiers_rend_le_code_de_la_fonction_decisionnelle(): void
+    {
+        $tiers = Tiers::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $fonctionCodee = FonctionDecisionnelle::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'libelle' => 'Directeur general',
+            'code' => 'DG',
+        ]);
+        $fonctionNonCodee = FonctionDecisionnelle::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'libelle' => 'Directeur technique',
+        ]);
+
+        SpectreDecision::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'tiers_id' => $tiers->getKey(),
+            'fonction_decisionnelle_id' => $fonctionCodee->getKey(),
+            'contact_id' => null,
+            'poids' => 2,
+        ]);
+        SpectreDecision::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'tiers_id' => $tiers->getKey(),
+            'fonction_decisionnelle_id' => $fonctionNonCodee->getKey(),
+            'contact_id' => null,
+            'poids' => 1,
+        ]);
+
+        // dg_filiale (et non commercial) : SpectrePolicy::view accorde ce
+        // role sur la seule egalite de filiale (meme patron que les tests
+        // RG-08 ci-dessus), sans exiger de detention de compte ni de piste
+        // portee — ce que 'commercial' exigerait ici en plus.
+        $dgA = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $dgA->assignRole('dg_filiale');
+
+        $reponse = $this->requeteAvec($dgA)->getJson('/api/v1/suivi/tiers/'.$tiers->getKey().'/spectre');
+
+        $reponse->assertOk();
+        $lignes = collect((array) $reponse->json('data'))->keyBy(fn (array $ligne): string => (string) $ligne['fonction_decisionnelle']['libelle']);
+        $this->assertSame('DG', $lignes->get('Directeur general')['fonction_decisionnelle']['code']);
+        $this->assertNull($lignes->get('Directeur technique')['fonction_decisionnelle']['code']);
+    }
+
+    public function test_le_spectre_de_la_piste_rend_le_code_de_la_fonction_decisionnelle(): void
+    {
+        $tiers = Tiers::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $fonctionCodee = FonctionDecisionnelle::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'libelle' => 'Directeur des systemes d\'information',
+            'code' => 'DSI',
+        ]);
+
+        // ADR-L3-04 : la creation de la piste COPIE le spectre du tiers.
+        SpectreDecision::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'tiers_id' => $tiers->getKey(),
+            'fonction_decisionnelle_id' => $fonctionCodee->getKey(),
+            'contact_id' => null,
+            'poids' => 3,
+        ]);
+        $piste = Piste::factory()->create(['filiale_id' => $this->filialeA->getKey(), 'tiers_id' => $tiers->getKey()]);
+
+        $dgA = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $dgA->assignRole('dg_filiale');
+
+        $reponse = $this->requeteAvec($dgA)->getJson('/api/v1/suivi/pistes/'.$piste->getKey().'/spectre');
+
+        $reponse->assertOk();
+        $this->assertCount(1, $reponse->json('data'));
+        $reponse->assertJsonPath('data.0.fonction_decisionnelle.code', 'DSI');
     }
 }

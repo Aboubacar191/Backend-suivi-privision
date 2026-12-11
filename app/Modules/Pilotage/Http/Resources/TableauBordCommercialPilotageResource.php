@@ -22,9 +22,14 @@ class TableauBordCommercialPilotageResource extends JsonResource
             'filiale' => $this->resource['filiale'],
             'jeu' => $this->resource['jeu'],
             'jour_de_reference' => $this->resource['jour_de_reference'],
+            'part_objectif' => $this->resource['part_objectif'],
+            'objectif_ca' => $this->resource['objectif_ca'],
+            'ca_signe' => $this->resource['ca_signe'],
+            'ecart_absolu' => $this->resource['ecart_absolu'],
             'pipeline' => $this->resource['pipeline'],
             'scores_perimes' => $this->resource['scores_perimes'],
             'rythme_requis' => $this->resource['rythme_requis'],
+            'realise_mois_courant' => $this->resource['realise_mois_courant'],
             'par_ligne_offre' => $this->resource['par_ligne_offre'],
         ];
     }

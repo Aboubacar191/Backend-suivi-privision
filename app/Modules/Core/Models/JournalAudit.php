@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * ARCHI-L1 § modele_donnees « core.journal_audit » — ET-06, RG-06, CA-14,
+ * ARCHI-L1 § modele_donnees « core_journal_audit » — ET-06, RG-06, CA-14,
  * CA-17, CA-20.
  *
  * DEROGATION MOTIVEE (contrat), la plus importante d'ARCHI-L1 : PAS de
@@ -21,7 +21,7 @@ class JournalAudit extends Model
 {
     public $timestamps = false;
 
-    protected $table = 'core.journal_audit';
+    protected $table = 'core_journal_audit';
 
     protected $fillable = [
         'utilisateur_id',

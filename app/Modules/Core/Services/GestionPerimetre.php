@@ -9,7 +9,7 @@ use Modules\Core\Models\Utilisateur;
 
 /**
  * EF-1.4, RG-06, US-13, CA-14, CA-15 — SEUL point d'ecriture de
- * core.perimetre_supervision (avec ModuleFilialePolicy/UtilisateurPolicy en
+ * core_perimetre_supervision (avec ModuleFilialePolicy/UtilisateurPolicy en
  * amont : reserve a admin_groupe).
  */
 class GestionPerimetre
@@ -27,7 +27,7 @@ class GestionPerimetre
     }
 
     /**
-     * ARCHI-L1 § modele_donnees « core.perimetre_supervision » — remplace
+     * ARCHI-L1 § modele_donnees « core_perimetre_supervision » — remplace
      * l'ENSEMBLE du perimetre de $cible : DELETE des lignes retirees +
      * INSERT des ajoutees, dans une transaction. C'est ce qui rend CA-15
      * vrai : la ligne retiree n'existe plus en base des la fin de cette

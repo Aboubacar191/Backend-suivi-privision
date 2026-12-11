@@ -6,18 +6,20 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Modules\Core\Contracts\ResolveurParametreFiliale;
 use Modules\Core\Events\ActiviteEnregistree;
-use Modules\Core\Exceptions\DonneeInvalideMetier;
 use Modules\Core\Exceptions\RefusMetier;
 use Modules\Core\Models\Activite;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L2 § modele_donnees « core_activite » — RG-10 : « la date d'une
- * activite n'est jamais dans le futur. Modification libre pendant le delai
- * parametre, puis correctif trace uniquement. » AUCUNE de ces deux regles
- * n'a de contrainte de base qui les porte (now() n'est pas immutable pour un
- * CHECK PostgreSQL ; le delai est un parametre de filiale) : CE SERVICE est
- * leur SEUL filet, avec son test.
+ * ARCHI-L2 § modele_donnees « core_activite » — RG-10 : « modification libre
+ * pendant le delai parametre, puis correctif trace uniquement. » Cette regle
+ * n'a pas de contrainte de base qui la porte (le delai est un parametre de
+ * filiale) : CE SERVICE est son SEUL filet, avec son test.
+ *
+ * La contrainte « date jamais dans le futur » a ete revoquee (audit du
+ * 2026-12-02) : une activite peut desormais etre planifiee a l'avance
+ * (formulaire « Planifier une activite »), au meme titre qu'elle peut
+ * enregistrer un fait passe.
  */
 class EnregistrementActivite
 {
@@ -31,10 +33,9 @@ class EnregistrementActivite
      */
     public function enregistrer(array $donnees, int $filialeId, Utilisateur $auteur): Activite
     {
-        $this->verifierDatePasFuture($donnees['date_heure']);
-
         $activite = DB::transaction(fn (): Activite => Activite::query()->create([
             ...$donnees,
+            'statut' => $this->statutDepuisDate($donnees['date_heure']),
             'filiale_id' => $filialeId,
             'auteur_id' => $auteur->getKey(),
             'created_by' => $auteur->getKey(),
@@ -56,11 +57,15 @@ class EnregistrementActivite
     {
         $this->verifierDansLeDelai($activite);
 
-        if (isset($donnees['date_heure'])) {
-            $this->verifierDatePasFuture($donnees['date_heure']);
+        $activite->fill($donnees);
+
+        // Une activite ANNULEE ne « ressuscite » jamais au fil d'une
+        // modification de sa date : seul annuler() ecrit ce statut, et lui
+        // seul le defait (il n'existe pas de reactivation, cf. annuler()).
+        if (isset($donnees['date_heure']) && $activite->statut !== 'annulee') {
+            $activite->statut = $this->statutDepuisDate($donnees['date_heure']);
         }
 
-        $activite->fill($donnees);
         $activite->updated_by = $auteur->getKey();
         $activite->save();
 
@@ -78,7 +83,6 @@ class EnregistrementActivite
     public function corriger(Activite $originale, array $donnees, Utilisateur $auteur): Activite
     {
         $dateHeure = $donnees['date_heure'] ?? $originale->date_heure;
-        $this->verifierDatePasFuture($dateHeure);
 
         $correctif = DB::transaction(fn (): Activite => Activite::query()->create([
             'filiale_id' => $originale->filiale_id,
@@ -86,6 +90,7 @@ class EnregistrementActivite
             'tiers_id' => $donnees['tiers_id'] ?? $originale->tiers_id,
             'type_activite_id' => $donnees['type_activite_id'] ?? $originale->type_activite_id,
             'date_heure' => $dateHeure,
+            'statut' => $this->statutDepuisDate($dateHeure),
             'duree_minutes' => $donnees['duree_minutes'] ?? $originale->duree_minutes,
             'objet' => $donnees['objet'] ?? $originale->objet,
             'compte_rendu' => $donnees['compte_rendu'] ?? $originale->compte_rendu,
@@ -102,6 +107,61 @@ class EnregistrementActivite
         return $correctif;
     }
 
+    /**
+     * Audit du 2026-12-02, decision utilisateur explicite — une activite
+     * PLANIFIEE (date future, pas encore realisee) peut etre annulee en cas
+     * d'imprevu. Une fois le fait advenu (statut 'realisee') ou deja
+     * annulee, cette transition n'a plus de sens (pas une contrainte de
+     * base : le statut n'est jamais recalcule apres cette ecriture).
+     */
+    public function annuler(Activite $activite, string $motif, Utilisateur $auteur): Activite
+    {
+        if ($activite->statut !== 'planifie') {
+            throw new RefusMetier(
+                'activite_non_annulable',
+                "Seule une activite planifiee (non encore realisee, pas deja annulee) peut etre annulee."
+            );
+        }
+
+        $activite->statut = 'annulee';
+        $activite->motif_annulation = $motif;
+        $activite->updated_by = $auteur->getKey();
+        $activite->save();
+
+        return $activite;
+    }
+
+    /**
+     * Audit du 2026-12-02, decision utilisateur explicite — une activite
+     * PLANIFIEE dont la date est deja passee (« en retard », calcule a la
+     * lecture, jamais stocke) n'est JAMAIS basculee seule en 'realisee' :
+     * l'utilisateur confirme explicitement que le fait a bien eu lieu.
+     * Meme garde que annuler() : seule une activite encore 'planifie' peut
+     * etre confirmee realisee.
+     */
+    public function realiser(Activite $activite, Utilisateur $auteur): Activite
+    {
+        if ($activite->statut !== 'planifie') {
+            throw new RefusMetier(
+                'activite_non_realisable',
+                "Seule une activite planifiee (pas deja realisee, pas annulee) peut etre confirmee comme realisee."
+            );
+        }
+
+        $activite->statut = 'realisee';
+        $activite->updated_by = $auteur->getKey();
+        $activite->save();
+
+        return $activite;
+    }
+
+    private function statutDepuisDate(Carbon|string $dateHeure): string
+    {
+        $date = $dateHeure instanceof Carbon ? $dateHeure : Carbon::parse($dateHeure);
+
+        return $date->isFuture() ? 'planifie' : 'realisee';
+    }
+
     private function verifierDansLeDelai(Activite $activite): void
     {
         $delaiHeures = $this->parametres->delaiModificationActiviteHeures($activite->filiale_id);
@@ -110,19 +170,6 @@ class EnregistrementActivite
             throw new RefusMetier(
                 'activite_hors_delai_modification',
                 'Le delai de modification de cette activite est depasse (RG-10) : utilisez un correctif.'
-            );
-        }
-    }
-
-    private function verifierDatePasFuture(Carbon|string $dateHeure): void
-    {
-        $date = $dateHeure instanceof Carbon ? $dateHeure : Carbon::parse($dateHeure);
-
-        if ($date->isFuture()) {
-            throw new DonneeInvalideMetier(
-                'date_activite_future',
-                'La date d\'une activité ne peut pas être dans le futur (RG-10).',
-                ['date_heure' => ['La date d\'une activité ne peut pas être dans le futur.']],
             );
         }
     }

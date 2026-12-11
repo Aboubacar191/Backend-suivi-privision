@@ -8,7 +8,7 @@ use Modules\Core\Enums\NatureCloisonnement;
 use Modules\Core\Models\Concerns\AppartientAFiliale;
 
 /**
- * ARCHI-L2 § modele_donnees « core.participant_activite » —
+ * ARCHI-L2 § modele_donnees « core_participant_activite » —
  * docs/schema-donnees.md lignes 311-312.
  *
  * Exactement un de contact_id / utilisateur_id est renseigne (CHECK
@@ -30,7 +30,7 @@ class ParticipantActivite extends Model
 {
     use AppartientAFiliale;
 
-    protected $table = 'core.participant_activite';
+    protected $table = 'core_participant_activite';
 
     protected $fillable = [
         'filiale_id',

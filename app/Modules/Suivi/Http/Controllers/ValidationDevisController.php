@@ -22,15 +22,19 @@ use Modules\Suivi\Services\CircuitValidationDevis;
 
 /**
  * API-L4 tag « Validation » — POST /suivi/devis/{id}/soumettre, GET
- * /suivi/validations-devis (ARB-L4-07), POST /suivi/devis/{id}/validation.
- * RG-31, RG-32, RG-33. Controleur MINCE : delegue integralement a
- * Modules\Suivi\Services\CircuitValidationDevis (deja livre, NON modifie —
- * SEUL ecrivain de suivi.validation_devis et des transitions de statut du
- * circuit) et aux Policies deja livrees : LigneDevisPolicy::update pour
- * l'acces au devis parent (soumettre, meme profil de droit que le PUT des
- * lignes et que POST .../version — RG-06, soumettre est une ecriture),
- * ValidationDevisPolicy::viewAny/valider pour le circuit lui-meme. Aucune
- * requete d'ecriture ici, aucun calcul metier (CLAUDE.md § 2).
+ * /suivi/validations-devis (ARB-L4-07), POST /suivi/devis/{id}/validation,
+ * GET /suivi/devis/{id}/validations (AJOUT ADDITIF, historique complet du
+ * circuit rejouable a tout moment). RG-31, RG-32, RG-33. Controleur MINCE :
+ * delegue integralement a Modules\Suivi\Services\CircuitValidationDevis
+ * (deja livre, NON modifie — SEUL ecrivain de suivi_validation_devis et des
+ * transitions de statut du circuit) et aux Policies deja livrees :
+ * LigneDevisPolicy::update pour l'acces au devis parent (soumettre, meme
+ * profil de droit que le PUT des lignes et que POST .../version — RG-06,
+ * soumettre est une ecriture), ValidationDevisPolicy::viewAny/valider pour
+ * le circuit lui-meme, DevisPolicy::view pour la simple LECTURE
+ * d'historique (historique(), volontairement distincte de viewAny qui
+ * restreint a ce que l'appelant peut decider). Aucune requete d'ecriture
+ * ici, aucun calcul metier (CLAUDE.md § 2).
  *
  * Les exceptions jetees par les Services (Modules\Core\Exceptions\
  * ConflitDonnees, RefusMetier, DonneeInvalideMetier) RENDENT DEJA LEUR
@@ -242,7 +246,7 @@ class ValidationDevisController extends ControllerAbstrait
 
         $validations = ValidationDevisModele::query()
             ->where('devis_id', $devis->getKey())
-            ->with('valideur')
+            ->with(['valideur', 'createur'])
             ->orderBy('created_at')
             ->orderBy('niveau')
             ->orderBy('id')
@@ -256,6 +260,53 @@ class ValidationDevisController extends ControllerAbstrait
             'validation' => new ValidationDevisResource($decideeChargee),
             'devis' => new DevisResumeResource($devis, $totaux),
             'validations' => ValidationDevisResource::collection($validations),
+        ]);
+    }
+
+    /**
+     * GET /suivi/devis/{id}/validations — AJOUT ADDITIF (ecran 83,
+     * rechargement de page apres soumission/decision). ValidationDevisPolicy
+     * n'intervient PAS ici : les reponses de soumettre() et decider()
+     * construisent DEJA, deux fois, EXACTEMENT cette meme requete (meme
+     * tri, meme Resource), mais aucun GET existant ne la rejoue a
+     * POSTERIORI — un devis deja decide, ou en cours de circuit, ne peut
+     * pas faire relire son historique autrement qu'en resoumettant ou en
+     * redecidant.
+     *
+     * AUTORISATION — Modules\Core\Policies\DevisPolicy::view, VOLONTAIREMENT
+     * PAS ValidationDevisPolicy::viewAny : viewAny restreint a « ce que
+     * l'appelant peut DECIDER » (ARB-L4-07), ce qui serait trop etroit pour
+     * une simple LECTURE d'historique — un commercial qui a lui-meme soumis
+     * son devis doit pouvoir en relire le circuit, bien qu'il ne puisse
+     * jamais le decider (RG-31). DevisPolicy::view est EXACTEMENT la Policy
+     * qui gouverne deja GET /devis/{id} (Modules\Core\Http\Controllers\
+     * DevisController::show) : quiconque peut VOIR le devis peut en lire
+     * l'historique de validation.
+     *
+     * 404 — devis inexistant, hors perimetre (Global Scope), ou module
+     * suivi inactif (meme doctrine indistincte que le reste de ce contrat).
+     * Liste VIDE, JAMAIS 404, si le devis existe mais n'a jamais ete
+     * soumis : ce n'est pas une erreur, c'est l'information cherchee.
+     *
+     * `valideur` ET `createur` sont charges par LOT (meme eager loading
+     * qu'a decider() ci-dessus) : aucune requete par ligne.
+     */
+    public function historique(Request $request, int $id): JsonResponse
+    {
+        $devis = $this->chargerDevisAvecPisteEtAuteur($id);
+
+        $this->authorize('view', $devis);
+
+        $validations = ValidationDevisModele::query()
+            ->where('devis_id', $devis->getKey())
+            ->with(['valideur', 'createur'])
+            ->orderBy('created_at')
+            ->orderBy('niveau')
+            ->orderBy('id')
+            ->get();
+
+        return response()->json([
+            'data' => ValidationDevisResource::collection($validations),
         ]);
     }
 

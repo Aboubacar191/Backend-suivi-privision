@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L5 § modele_donnees « pilotage.detail_evaluation » —
+// ARCHI-L5 § modele_donnees « pilotage_detail_evaluation » —
 // docs/schema-donnees.md ligne 569. EF-P4.4 : une option retenue par
 // critere, et les points correspondants. Nature Commerciale.
 //
@@ -24,17 +24,17 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('pilotage.detail_evaluation', function (Blueprint $table) {
+        Schema::create('pilotage_detail_evaluation', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('filiale_id')->constrained('core.filiale');
-            $table->foreignId('evaluation_id')->constrained('pilotage.evaluation');
-            $table->foreignId('critere_id')->constrained('pilotage.critere_scoring');
-            $table->foreignId('option_id')->constrained('pilotage.option_critere');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
+            $table->foreignId('evaluation_id')->constrained('pilotage_evaluation');
+            $table->foreignId('critere_id')->constrained('pilotage_critere_scoring');
+            $table->foreignId('option_id')->constrained('pilotage_option_critere');
 
             $table->smallInteger('points');
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -46,18 +46,18 @@ return new class extends Migration
             $table->index('updated_by');
         });
 
-        DB::statement('ALTER TABLE pilotage.detail_evaluation ADD CONSTRAINT chk_detail_evaluation_points
+        DB::statement('ALTER TABLE pilotage_detail_evaluation ADD CONSTRAINT chk_detail_evaluation_points
                        CHECK (points BETWEEN 0 AND 100)');
 
         // Une seule option par critere (EF-P4.4) : deux lignes sur le meme
         // critere font un score superieur a 100 sans qu'aucune erreur
         // n'apparaisse.
         DB::statement('CREATE UNIQUE INDEX uq_detail_evaluation_critere
-                       ON pilotage.detail_evaluation (evaluation_id, critere_id)');
+                       ON pilotage_detail_evaluation (evaluation_id, critere_id)');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('pilotage.detail_evaluation');
+        Schema::dropIfExists('pilotage_detail_evaluation');
     }
 };

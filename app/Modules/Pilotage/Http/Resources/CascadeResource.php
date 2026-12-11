@@ -14,7 +14,7 @@ use Modules\Pilotage\Services\CalculCascade;
 
 /**
  * API-L6 components.schemas.Cascade — GET /pilotage/cascade. Les lignes et
- * le total viennent de pilotage.cascade_calculee (persiste, FIGE avec son
+ * le total viennent de pilotage_cascade_calculee (persiste, FIGE avec son
  * jeu des l'activation, ET-P04). L'ECART D'ARRONDI et la DECLINAISON PAR
  * COMMERCIAL sont DERIVES A LA LECTURE (ADR-L6-03) : ils n'ont AUCUNE
  * colonne, et les deux primitives d'arrondi utilisees ici — ceilDiv,
@@ -22,7 +22,7 @@ use Modules\Pilotage\Services\CalculCascade;
  * reimplementees.
  *
  * 'part' et 'ticket_moyen' de chaque LigneCascade sont RECOPIES de
- * pilotage.hypothese_ligne (ET-P04 : toute valeur affichee doit s'expliquer
+ * pilotage_hypothese_ligne (ET-P04 : toute valeur affichee doit s'expliquer
  * par ses composants) : cascade_calculee ne les porte pas.
  *
  * $resource EST UN TABLEAU ASSOCIATIF (et non un modele) :

@@ -1,10 +1,10 @@
 <?php
 
-// ARCHI-L1 § modele_donnees « core.utilisateur » et ADR-L1-01 : SEUL modele
-// authentifiable de l'application. core.equipe existe deja (000012) : cette
+// ARCHI-L1 § modele_donnees « core_utilisateur » et ADR-L1-01 : SEUL modele
+// authentifiable de l'application. core_equipe existe deja (000012) : cette
 // migration inclut donc equipe_id des la creation. created_by/updated_by
 // (auto-reference sur cette meme table) sont ajoutes par un ALTER dedie
-// (000015), regroupe avec celui de core.equipe qui a la meme dependance
+// (000015), regroupe avec celui de core_equipe qui a la meme dependance
 // (conventions.ordre_des_migrations_L1).
 //
 // AUCUNE colonne remember_token, email_verified_at ni name : non documentees
@@ -22,14 +22,14 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('core.utilisateur', function (Blueprint $table) {
+        Schema::create('core_utilisateur', function (Blueprint $table) {
             $table->id();
 
             // NULL = compte groupe (admin_groupe, dirigeant_groupe) — ADR-L1-04.
-            $table->foreignId('filiale_id')->nullable()->constrained('core.filiale');
+            $table->foreignId('filiale_id')->nullable()->constrained('core_filiale');
             // NULL = commercial sans equipe. Colonne de la derivation d'equipe
             // (ADR-L0-11).
-            $table->foreignId('equipe_id')->nullable()->constrained('core.equipe');
+            $table->foreignId('equipe_id')->nullable()->constrained('core_equipe');
 
             $table->string('nom', 100);
             $table->string('prenom', 100);
@@ -49,21 +49,21 @@ return new class extends Migration
             $table->index('actif');
         });
 
-        DB::statement('ALTER TABLE core.utilisateur ADD CONSTRAINT chk_utilisateur_taux_remise_max
+        DB::statement('ALTER TABLE core_utilisateur ADD CONSTRAINT chk_utilisateur_taux_remise_max
                        CHECK (taux_remise_max IS NULL OR taux_remise_max BETWEEN 0 AND 100)');
 
         // Une equipe appartient a une filiale : un membre d'equipe en a donc
-        // une (ARCHI-L1 § modele_donnees « core.utilisateur »).
-        DB::statement('ALTER TABLE core.utilisateur ADD CONSTRAINT chk_utilisateur_equipe_filiale
+        // une (ARCHI-L1 § modele_donnees « core_utilisateur »).
+        DB::statement('ALTER TABLE core_utilisateur ADD CONSTRAINT chk_utilisateur_equipe_filiale
                        CHECK (equipe_id IS NULL OR filiale_id IS NOT NULL)');
 
         // 'A@x.ci' et 'a@x.ci' seraient deux comptes sans cet index : unicite
         // insensible a la casse, l'email n'etant normalise qu'au FormRequest.
-        DB::statement('CREATE UNIQUE INDEX uq_utilisateur_email ON core.utilisateur (lower(email))');
+        DB::statement('CREATE UNIQUE INDEX uq_utilisateur_email ON core_utilisateur ((lower(email)))'); // MySQL 8 : index fonctionnel
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('core.utilisateur');
+        Schema::dropIfExists('core_utilisateur');
     }
 };

@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L5 § modele_donnees « pilotage.evaluation » —
+// ARCHI-L5 § modele_donnees « pilotage_evaluation » —
 // docs/schema-donnees.md lignes 565-567. EF-P4.4, EF-P4.9, EF-P4.3, RG-P07,
 // RG-P20. Nature Commerciale.
 //
@@ -14,8 +14,8 @@
 //
 // AUCUNE SUPPRESSION PHYSIQUE, AUCUNE MODIFICATION (RG-P20) : une
 // evaluation erronee se corrige par une NOUVELLE evaluation. Aucun
-// SoftDeletes, aucune FK ON DELETE CASCADE/SET NULL vers core.piste ni
-// core.activite. AUCUNE FK vers le schema suivi.
+// SoftDeletes, aucune FK ON DELETE CASCADE/SET NULL vers core_piste ni
+// core_activite. AUCUNE FK vers le schema suivi.
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
@@ -26,20 +26,20 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('pilotage.evaluation', function (Blueprint $table) {
+        Schema::create('pilotage_evaluation', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('filiale_id')->constrained('core.filiale');
-            $table->foreignId('piste_id')->constrained('core.piste');
-            $table->foreignId('grille_id')->constrained('pilotage.grille_scoring');
-            $table->foreignId('activite_declenchante_id')->nullable()->constrained('core.activite');
-            $table->foreignId('auteur_id')->constrained('core.utilisateur');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
+            $table->foreignId('piste_id')->constrained('core_piste');
+            $table->foreignId('grille_id')->constrained('pilotage_grille_scoring');
+            $table->foreignId('activite_declenchante_id')->nullable()->constrained('core_activite');
+            $table->foreignId('auteur_id')->constrained('core_utilisateur');
 
             $table->timestampTz('date'); // moment systeme de l'evaluation
             $table->smallInteger('score');
             $table->text('commentaire')->nullable();
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -52,18 +52,18 @@ return new class extends Migration
             $table->index('updated_by');
         });
 
-        DB::statement('ALTER TABLE pilotage.evaluation ADD CONSTRAINT chk_evaluation_score
+        DB::statement('ALTER TABLE pilotage_evaluation ADD CONSTRAINT chk_evaluation_score
                        CHECK (score BETWEEN 0 AND 100)');
 
         // « La derniere evaluation de la piste » est l'acces le plus
         // frequent du module (docs/calculs.md § 1), appele pour CHAQUE
         // ligne de la vue pipeline.
         DB::statement('CREATE INDEX ix_evaluation_piste_date
-                       ON pilotage.evaluation (piste_id, date DESC)');
+                       ON pilotage_evaluation (piste_id, date DESC)');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('pilotage.evaluation');
+        Schema::dropIfExists('pilotage_evaluation');
     }
 };

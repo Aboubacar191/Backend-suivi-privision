@@ -9,7 +9,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
  * API-L4 components.schemas.TotauxDevis — projection d'un TABLEAU deja
  * assemble par le controleur (Modules\Suivi\Http\Controllers\Concerns\
  * ConstruitTotauxDevis), et non d'un modele Eloquent : les cinq colonnes
- * proviennent de core.devis (STOCKEES, RECALCULEES uniquement au PUT — RG-34,
+ * proviennent de core_devis (STOCKEES, RECALCULEES uniquement au PUT — RG-34,
  * ADR-L2-05) ; ventilation_tva N'EST PAS PERSISTEE (aucune colonne au
  * dictionnaire) et est DERIVEE a chaque lecture depuis les lignes courantes
  * par Modules\Suivi\Services\CalculDevis::calculerVentilationTva(), avec LA

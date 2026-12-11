@@ -12,13 +12,13 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L4 § modele_donnees « suivi.texte_type » — docs/schema-donnees.md
+ * ARCHI-L4 § modele_donnees « suivi_texte_type » — docs/schema-donnees.md
  * ligne 527-528. Textes reutilisables d'une filiale, adresses par cle.
  *
  * Nature Structure (ADR-L4-08), pour la meme raison que ModeleDevis : ce
  * sont des textes d'edition, pas des donnees commerciales.
  *
- * AUCUNE LISTE BLANCHE DE CLES, contrairement a core.parametre_filiale : un
+ * AUCUNE LISTE BLANCHE DE CLES, contrairement a core_parametre_filiale : un
  * texte type est LU PAR UN UTILISATEUR, qui la choisit.
  *
  * @property int $id
@@ -35,7 +35,7 @@ class TexteType extends Model
     /** @use HasFactory<TexteTypeFactory> */
     use HasFactory;
 
-    protected $table = 'suivi.texte_type';
+    protected $table = 'suivi_texte_type';
 
     protected $fillable = [
         'filiale_id',

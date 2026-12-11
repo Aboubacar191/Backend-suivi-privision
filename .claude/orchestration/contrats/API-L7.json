@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "CRM Groupe + Pilocom — API lot L7 (notifications, tableaux de bord, consolidation, exports)",
-    "version": "1.1.0",
+    "version": "2.1.0",
     "description": "Contrat de la COUCHE HTTP du lot L7. Il complete API-L1, API-L2, API-L3, API-L4, API-L5 et API-L6 (geles) et ne les remplace pas : conventions, enveloppes d'erreur, pagination et en-tete de contexte y sont IDENTIQUES. Ce qui ne figure pas ici ne s'implemente pas ; ce qui y figure s'implemente SANS NEGOCIATION entre dev-backend et dev-frontend (ARCHI-L7 standards.routes_imposees : « IMPOSEES, PAS PROPOSEES »).\n\nAUTORITES, DANS CET ORDRE. (1) ARCHI-L7.json — 10 ADR, 21 entites auditees. Les TYPES, LONGUEURS, CODES D'ERREUR et POLICIES en viennent et NE SE RENEGOCIENT PAS ICI. (2) docs/api.md — les chemins publies font autorite DANS LEUR FORME : GET /pilotage/previsions/groupe est repris A LA LETTRE de la ligne 144. (3) docs/schema-donnees.md lignes 374-426 pour core.notification. (4) ARCHI-L1-ADDENDUM (GELE) pour l'autorisation, le Global Scope et l'en-tete de filiale. (5) API-L6 comme modele de forme.\n\nAVERTISSEMENT DE COUVERTURE, A LIRE AVANT TOUT — docs/api.md N'A PAS DE SECTION L7. Confrontation faite ligne a ligne le 24/09/2026 sur les 150 lignes du document : UN SEUL des vingt et un chemins imposes par ARCHI-L7 y figure, GET /pilotage/previsions/groupe (ligne 144). Les notifications, les tableaux de bord et les exports N'Y SONT PAS — ni sous un autre nom, ni sous une autre forme. CE N'EST PAS UNE INVENTION DE CE CONTRAT : les treize chemins publies ici sont ceux d'ARCHI-L7 standards.routes_imposees, chacun adosse a une exigence NOMMEE du cahier des charges (EF-12.1, EF-12.2, EF-12.3, EF-12.4, EF-12.6, EF-13.1 a EF-13.5, EF-P8.1 a EF-P8.5). Le defaut est DOCUMENTAIRE et il est porte tel quel : docs/api.md doit gagner une section L7, et je n'ai pas le droit d'ecrire dans docs/. Voir x-couverture-docs-api, qui donne la correspondance DANS LES DEUX SENS, chemin par chemin.\n\nLES HUIT EXPORTS NE SONT PAS PUBLIES COMME CHEMINS, ET C'EST UNE DECISION. Ils sont decrits EN ENTIER dans x-exports : format, mode de livraison, ce qui sort, CE QUI NE SORT JAMAIS, plafond, journalisation prealable, nom de fichier. Trois raisons, dans cet ordre. (1) AUCUN chemin d'export ne figure dans docs/api.md, et une route inventee est un besoin invente. (2) Un export ne rend PAS de JSON : son corps de succes est un flux binaire XLSX. Le publier sous application/json serait publier DEUX CLES QUI SE CONTREDISENT — la faute exacte de x-livraison-pdf en L4, ou le contrat declarait « aucun jeton » et exigeait simultanement le Global Scope. (3) ET-09 et ADR-L7-04 : un export N'ECRIT AUCUN FICHIER et ne passe par AUCUNE URL signee ; il n'a donc NI chemin de fichier, NI secret d'URL a publier. L'absence est VOULUE et elle est signalee, elle n'est pas un oubli. CONSEQUENCE ASSUMEE, ECRITE PLUTOT QUE TUE : tant que ce contrat n'est pas complete par un addendum, dev-backend n'a PAS de contrat HTTP pour les huit exports — voir ECART-L7-02.\n\nSEPT INVARIANTS QUI DOMINENT CE CONTRAT.\n\n1. MODULE INACTIF = 404, JAMAIS 403. Le middleware module:suivi et le middleware module:pilotage rendent 404 quand le module n'est pas actif pour la filiale du contexte. Un 403 ferait de la reponse un ORACLE DE LICENCE : il distinguerait « le module n'est pas installe » de « il existe mais ne vous est pas vendu ». Les deux produits sont vendus separement. Il n'existe AUCUN code metier 'module_inactif' et il ne doit pas en etre cree (ARCHI-L7 standards.regle_du_code_d_erreur).\n\n2. SUR TOUT CHEMIN PORTANT UN {id}, LE CODE REELLEMENT OBSERVE EST 404 QUAND LE FILTRE DISCRIMINANT EXCLUT LA LIGNE — PAS 403. Mesure de reference : neuf operations de L4, partition SIX 404 / TROIS 403 sans exception selon le critere « chemin avec {id} », la recherche du modele s'executant sous Global Scope AVANT la Policy. UN SEUL chemin de ce contrat porte un {id} : POST /notifications/{id}/lu. Il rend 404 — jamais 403 — des que l'appelant n'est pas le destinataire, Y COMPRIS pour dg_filiale, dirigeant_groupe et admin_groupe. Ce n'est pas seulement mecanique, c'est une decision de confidentialite : un 403 revelerait qu'une notification de cet identifiant existe et appartient a quelqu'un d'autre.\n\n3. AUCUN NOMBRE JSON A VIRGULE. Les MONTANTS sont des ENTIERS FCFA sans centimes (CLAUDE.md regle 6). Les TAUX, PARTS, RATIOS et POURCENTAGES sont des CHAINES decimales a QUATRE decimales, valeur dans [0,1] — '0.0750' vaut sept virgule cinq pour cent. AUCUN indicateur n'est transporte en pourcentage de 0 a 100 : une seule echelle pour toute l'API (ARCHI-L7 standards.arithmetique_des_indicateurs.transport). Les EFFECTIFS et les VOLUMES sont des entiers. Les DELAIS sont des entiers, en JOURS CIVILS, jamais en heures decimales. Un number a virgule publie par un developpeur sur un taux ou un montant est un rejet de revue : n'importe quel client le relirait en float.\n\n4. NULL DIT « JE NE SAIS PAS », JAMAIS « ZERO ». Un indicateur dont le denominateur vaut zero rend null, JAMAIS '0.0000' ni 0. Une filiale sans aucun devis emis affiche un taux de transformation null : '0.0000' signifierait « on a emis des devis et rien signe », information OPPOSEE. ARCHI-L7 en fait un TEST DE REJET DU LOT s'il manque. C'est pourquoi les six indicateurs d'EF-12.4 sont transportes avec leur NUMERATEUR et leur DENOMINATEUR : ET-P04 est un MUST (« toute valeur affichee doit pouvoir etre expliquee par ses composants A LA DATE DE CALCUL »), et un null non explique ne l'est pas.\n\n5. LES TABLEAUX DE BORD DERIVENT, ILS NE STOCKENT PAS (ADR-L7-03). Les vingt-trois grandeurs de ce lot sont calculees A LA LECTURE par des agregats SQL bornes. L7 ne cree AUCUNE table d'agregat, AUCUNE vue materialisee, AUCUNE colonne. AUCUN champ de ce contrat ne suppose un stockage : il n'existe ni 'calcule_at', ni 'rafraichi_at', ni 'instantane_id', ni 'version_du_calcul' sur une reponse de tableau de bord. Les SEULES valeurs figees que L7 expose viennent de pilotage.cascade_calculee et de pilotage.suivi_periode, tables de RESULTAT livrees par L6 et LUES ici sans une ecriture.\n\n6. suivi ET pilotage NE SE PARLENT JAMAIS, MEME POUR CONSOLIDER (ADR-L7-05, ET-P05, regle 1 de CLAUDE.md — motif de REJET IMMEDIAT du lot). DEUX FAMILLES D'ENDPOINTS, deux middlewares, AUCUN endpoint unifie : le client compose. AUCUNE reponse de /suivi/* ne porte une grandeur de pilotage (ni probabilite, ni pipeline brut ou pondere, ni score, ni montant_estime d'entree_pipeline) ; AUCUNE reponse de /pilotage/* ne porte une grandeur de suivi (ni action de suivi, ni ligne de devis, ni article, ni spectre, ni affectation de compte). AUCUNE reponse ne permet de deduire si l'autre module est installe. LE PIEGE EST NOMME : les grandeurs de pilotage portent un vocabulaire de CRM — ca_signe, offres_emises, rdv_effectues, pistes_qualifiees. Leurs sources sont FERMEES par ADR-L6-03 et sont exclusivement core.devis, core.activite, core.type_activite, core.historique_statut_piste, core.piste et pilotage.entree_pipeline. Un developpeur qui chercherait « les offres emises » trouverait une table de suivi : ce serait rendre Pilocom vendu seul silencieusement faux.\n\n7. AUCUNE OPERATION DELETE DANS TOUT CE CONTRAT. Une notification se LIT, puis elle est PURGEE par la tache planifiee core:purger-notifications (ADR-L7-06) ; elle ne se supprime pas a la main. Seuil executable d'ARCHI-L7 : routes_DELETE_sous_notifications = 0. L'absence de tout chemin de suppression EST le filet.\n\nAUTRES REGLES OPPOSABLES.\n- TOUTE LISTE EST PAGINEE. par_page : defaut 25, MAXIMUM 100 ; une valeur superieure est RAMENEE a 100 et JAMAIS rejetee. meta.total est compte APRES le Global Scope et le filtre discriminant, jamais sur la table (CA-19bis, mesure faux a 7 au lieu de 2 en L1). UNE SEULE route de ce contrat porte une entite a volume eleve et elle est paginee : GET /notifications. Les tableaux de bord rendent des ensembles BORNES PAR CONSTRUCTION et ne sont pas pagines — paginer casserait les totaux, qui portent sur l'ensemble et non sur la page.\n- DEUX FAMILLES DE 422, JAMAIS MELANGEES (ARCHI-L7 standards.regle_du_code_d_erreur, QUATRIEME occurrence du meme defaut sur ce projet) : un refus de FormRequest est un 422 DE FORME, SANS champ 'code' ; un refus jete par un SERVICE est un 422 ou un 409 metier AVEC 'code'. CHAQUE code publie ici NOMME LE SERVICE ET LA METHODE qui le produisent, et COMPTE ses causes au lieu de les estimer. Un code dont on ne peut nommer ni le fichier ni la methode n'entre pas dans ce contrat.\n- UN FILTRE N'ELARGIT JAMAIS UN PERIMETRE. ?filiale_id est INTERSECTE avec le perimetre, jamais ajoute : une filiale hors perimetre rend un ENSEMBLE VIDE, pas un 403 — un 403 dirait a l'appelant que cette filiale existe. Le 403 reste reserve a X-Filiale-Id forge, qui est une usurpation de contexte et non un filtre.\n- ORDRE DES TROIS FILTRES, INCHANGE DEPUIS L1 (docs/securite-droits.md lignes 3-4) : module actif -> perimetre (filiale) -> role (Policy). Aucun n'est optionnel, aucun ne s'inverse.\n- core.preference_notification N'EST PAS MIGREE (reserve R-01, ouverte au 24/09/2026). AUCUN chemin, AUCUN parametre et AUCUN champ de ce contrat ne la suppose : il n'existe ni GET /notifications/preferences, ni PUT, ni champ 'canal_prefere', ni 'frequence'. EF-13.6 est un COULD non servi, et c'est ecrit plutot que tu (ARCHI-L7 dette_assumee).",
     "contact": {
       "name": "tech-lead — contrat ARCHI-L7.json, registre .claude/orchestration/registre.json"
@@ -347,6 +347,145 @@
         }
       }
     },
+    "/suivi/tableaux-de-bord/commercial/frequence-activites": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/FilialeContexte"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Tableaux de bord suivi"
+        ],
+        "operationId": "frequenceActivitesCommercialSuivi",
+        "summary": "Frequence d'activites d'un commercial, jour par jour, sur la semaine ou le mois EN COURS (mission BI commercial, decision utilisateur explicite)",
+        "description": "AJOUTE LE 14/10/2026 — DECISION UTILISATEUR EXPLICITE, PAS UNE MAQUETTE : alimente un diagramme frontend du rythme de travail quotidien d'UN commercial, dans la continuite de la mission BI dirigeant_groupe (GET /suivi/tableaux-de-bord/classement-commerciaux) livree la veille.\n\nVIT DANS LE MEME GROUPE QUE GET /suivi/tableaux-de-bord/commercial (routes/api.php, middleware 'module:suivi' PUIS 'contexte.filiale') ET REUTILISE EXACTEMENT LA MEME RESOLUTION DE SUJET ET LA MEME POLICY (Modules\\\\Suivi\\\\Policies\\\\TableauDeBordPolicy::voirCommercial()) : ?commercial_id est ici un SUJET, pas un filtre — ABSENT, c'est l'appelant lui-meme ; PRESENT, il designe un AUTRE commercial et n'est accepte que d'un responsable_commercial sur un membre de SON equipe, d'un dg_filiale sur un membre de SA filiale, ou d'un dirigeant_groupe sur un membre d'une filiale de SON perimetre. Sinon 403, y compris si le compte N'EXISTE PAS (indiscernable a dessein, meme doctrine que ?commercial_id de /commercial).\n\n?periode EST OBLIGATOIRE ET VAUT 'semaine' OU 'mois' — TOUJOURS LA SEMAINE OU LE MOIS CIVIL EN COURS PAR RAPPORT AU JOUR DU SERVEUR, JAMAIS UNE PERIODE CHOISIE PAR DATES LIBRES (aucun ?du/?au sur cette route, a la difference de /commercial) : c'est le sens explicite de la demande. 'semaine' = LUNDI a DIMANCHE de la semaine ISO 8601 courante (meme convention que activites_de_la_semaine de /commercial). 'mois' = du premier au dernier jour du mois civil courant.\n\nUNE SEULE REQUETE GROUPEE (core.activite JOIN core.type_activite, filtree sur le commercial sujet et la fenetre de la periode) : core.activite.filiale_id reste PORTE PAR LE GLOBAL SCOPE DE L'APPELANT (perimetreCommercial(), ADR-L1-11), CETTE ROUTE N'AJOUTE AUCUN whereIn EXPLICITE SUPPLEMENTAIRE NI AUCUN FILTRE DE FILIALE DISTINCT DE CELUI DEJA APPLIQUE PAR Modules\\\\Core\\\\Http\\\\Middleware\\\\ContexteFiliale. CHAQUE JOUR DE LA PERIODE EST ENSUITE ZERO-REMPLI EN PHP (meme discipline que Modules\\\\Core\\\\Services\\\\IndicateursCommerciaux::evolutionMensuelle()) : UN JOUR SANS AUCUNE ACTIVITE APPARAIT QUAND MEME DANS 'jours', AVEC total=0 ET par_type=[], JAMAIS UN JOUR ABSENT DE LA LISTE.\n\n'periode' DE LA REPONSE PUBLIE CE QUE LE SERVEUR A REELLEMENT APPLIQUE (du/au effectifs de la semaine ou du mois en cours) : du/au N'ACCEPTENT AUCUN PARAMETRE DE REQUETE SUR CETTE ROUTE, A LA DIFFERENCE DE /commercial.\n\n'par_type_periode' EST L'AGREGAT SUR TOUTE LA PERIODE (somme de 'jours[*].par_type'), PUBLIE POUR QUE LE CLIENT N'AIT PAS A LE RECALCULER — IL ALIMENTE UN DIAGRAMME DE REPARTITION PAR TYPE, DISTINCT DU DIAGRAMME JOUR PAR JOUR.\n\nCOEXISTE AVEC TableauBordCommercialSuivi.activites_de_la_semaine (EF-12.1, UN SEUL entier hebdomadaire) SANS LE REMPLACER : les deux routes restent, chacune pour son usage.",
+        "security": [
+          {
+            "bearerAuth": [
+              "commercial",
+              "responsable_commercial",
+              "dg_filiale",
+              "dirigeant_groupe"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CommercialIdSujet"
+          },
+          {
+            "$ref": "#/components/parameters/PeriodeFrequence"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Frequence d'activites du commercial sujet, jour par jour, sur la semaine ou le mois civil en cours. UN COMMERCIAL SANS AUCUNE ACTIVITE SUR LA PERIODE RECOIT 200 avec tous les jours a total=0 et par_type=[] — jamais 404 : un zero est une mesure, pas une absence d'information.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FrequenceActivitesCommercial"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "MEMES DEUX CAUSES QUE GET /suivi/tableaux-de-bord/commercial, MEME POLICY (voirCommercial()) : (1) ?commercial_id designe un compte qui n'est pas l'appelant et qui n'est pas dans son perimetre d'encadrement — OU QUI N'EXISTE PAS, indiscernables a dessein. (2) X-Filiale-Id designe une filiale hors perimetre, rendu par Modules\\\\Core\\\\Http\\\\Middleware\\\\ContexteFiliale avant la Policy. UN COMPTE admin_groupe RECOIT 403 PAR LA CAUSE (1) S'IL A FOURNI UN X-Filiale-Id VALIDE, et 404 sinon, par le middleware de module.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "422": {
+            "description": "422 DE FORME, SANS champ 'code' : ?periode absent ou different de 'semaine'/'mois' ; ?commercial_id non entier ou inferieur a 1 ; X-Filiale-Id non entier. AUCUN 422 METIER : cette operation ne fait qu'une lecture.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/suivi/tableaux-de-bord/commercial/fiche": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/FilialeContexte"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Tableaux de bord suivi"
+        ],
+        "operationId": "ficheCommercialeSuivi",
+        "summary": "Fiche commerciale complete d'un commercial : profil, regularite, tendance, cinq KPI, evolution 30 jours, transformation 6 mois, devis emis par mois, dernieres activites, pistes en cours (mission BI, decision utilisateur explicite)",
+        "description": "AJOUTE LE 14/10/2026 — DECISION UTILISATEUR EXPLICITE EN CONVERSATION, PAS UNE REPRISE AUTOMATIQUE DE MAQUETTE : le contenu VISUEL cible est une capture d'ecran precise fournie par l'utilisateur (ecran « Fiche commerciale »), consultation en LECTURE SEULE d'UN commercial par un role en supervision. AUCUNE ecriture n'est exposee ici (ni export, ni commentaire) : voir plus bas.\n\nVIT DANS LE MEME GROUPE QUE GET /suivi/tableaux-de-bord/commercial ET /commercial/frequence-activites (routes/api.php, middleware 'module:suivi' PUIS 'contexte.filiale') ET REUTILISE EXACTEMENT LA MEME RESOLUTION DE SUJET ET LA MEME POLICY (Modules\\\\Suivi\\\\Policies\\\\TableauDeBordPolicy::voirCommercial(), AUCUNE AUTORISATION NOUVELLE N'EST INTRODUITE) : ?commercial_id est un SUJET, pas un filtre. ABSENT : l'appelant lui-meme. PRESENT : un responsable_commercial sur un membre de SON equipe, un dg_filiale sur un membre de SA filiale, un dirigeant_groupe sur un membre d'une filiale de SON perimetre. Sinon 403, y compris si le compte N'EXISTE PAS (indiscernable a dessein).\n\nAUCUN AUTRE PARAMETRE DE REQUETE N'EST ACCEPTE : ni ?du, ni ?au, ni ?type_activite_id, ni ?categorie_solution_id. TOUTES LES FENETRES SONT FIXES PAR LE SERVEUR, PAR RAPPORT AU JOUR DU SERVEUR (Carbon::now()) — meme doctrine que ?periode sur /commercial/frequence-activites : la semaine ISO 8601 courante (badge 'tendance' et kpis.activites_semaine), les QUATRE semaines ISO 8601 precedentes (reference de ce badge), DEUX fenetres glissantes CONTIGUES de 30 jours (kpis et 'evolution_30_jours'), et SIX mois civils (transformation_6_mois, devis_emis_par_mois).\n\nREUTILISATION MAXIMALE, AUCUN CALCUL N'EST RECALCULE DEUX FOIS (voir le docblock de Modules\\\\Suivi\\\\Services\\\\TableauDeBord::ficheCommerciale()) : comptes_actifs et kpis.actions_en_retard.nombre viennent d'UNE SEULE invocation de Modules\\\\Suivi\\\\Services\\\\ChargePortefeuille::pourCommerciaux([sujet->id]) (ARB-L7-11) ; pistes_actives derive de LA MEME requete groupee que pistes_par_statut de TableauBordCommercialSuivi ; pistes_en_cours EST mes_pistes_recentes (ARB-L7-12), REUTILISE SANS RECALCUL, MEME SCHEMA PisteTableauBordResume ; kpis.taux_transformation_30j, et les colonnes « Taux de transformation », « Delai 1er contact -> offre » et « Remise moyenne consentie » de 'evolution_30_jours', REUTILISENT Modules\\\\Core\\\\Services\\\\IndicateursCommerciaux::calculer()/parPorteur(), DEJA LIVRES ; transformation_6_mois et devis_emis_par_mois REUTILISENT IndicateursCommerciaux::evolutionMensuelle(), ETENDUE D'UN TROISIEME CHAMP ADDITIF 'devis_emis_montant' sur MoisEvolutionDevis (voir x-ruptures-de-compatibilite — cette extension beneficie AUSSI a GET /suivi/indicateurs/evolution-mensuelle, operationId=consulterEvolutionMensuelleIndicateurs, existant et inchange par ailleurs) ; kpis.couverture_decisionnelle_30j et la ligne d'evolution « couverture decisionnelle » REUTILISENT Modules\\\\Suivi\\\\Services\\\\CouvertureDecisionnelle::pourPistes(), ETENDUE D'UN SECOND PARAMETRE OPTIONNEL $dateLimiteActivite (PAR DEFAUT null, COMPORTEMENT STRICTEMENT INCHANGE pour les deux appelants existants de cette methode — voir x-ruptures-de-compatibilite).\n\nregularite_semaines ET tendance SONT DES DECISIONS DE CETTE MISSION, AUCUNE RG NE LES NOMME : documentees dans docs/decisions.md, 14/10/2026. regularite_semaines : nombre de semaines ISO 8601 CONSECUTIVES, en remontant depuis la semaine courante, ou core.activite du commercial sujet compte au moins une ligne — la semaine courante NE COMPTE QUE SI elle porte DEJA au moins une activite A L'INSTANT DU CALCUL (sinon le decompte part de la derniere semaine civile COMPLETE), et la PREMIERE semaine sans aucune activite ARRETE le decompte, BORNE A 52 SEMAINES EN ARRIERE. tendance : compare le total d'activites de la semaine civile en cours a la MOYENNE des quatre semaines civiles precedentes (MEME agregation que le graphique de frequenceActivitesCommercialSuivi, PAS UN SECOND CALCUL) — seuils + ou - 15 % ; une moyenne de reference nulle ET une semaine courante strictement positive rendent 'en_progression'.\n\nHORS PERIMETRE, VOLONTAIREMENT : aucun bouton « Exporter » ni « Commenter » cote contrat — aucune route d'export n'existe pour cet ecran (voir x-exports et ECART-L7-02, qui documente deja ce manque cote exports), et « Commenter » ne correspond a aucune fonctionnalite nommee du cahier des charges. Le frontend les omet.",
+        "security": [
+          {
+            "bearerAuth": [
+              "commercial",
+              "responsable_commercial",
+              "dg_filiale",
+              "dirigeant_groupe"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CommercialIdSujet"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Fiche commerciale complete du commercial sujet. UN COMMERCIAL SANS AUCUNE DONNEE RECOIT 200 avec des compteurs a 0, des indicateurs a valeur null (denominateur 0) et des listes vides — jamais 404 : un zero ou un null est une MESURE, pas une absence d'information.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FicheCommercialeSuivi"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "MEMES DEUX CAUSES QUE GET /suivi/tableaux-de-bord/commercial, MEME POLICY (voirCommercial()) : (1) ?commercial_id designe un compte qui n'est pas l'appelant et qui n'est pas dans son perimetre d'encadrement — OU QUI N'EXISTE PAS, indiscernables a dessein. (2) X-Filiale-Id designe une filiale hors perimetre, rendu par Modules\\\\Core\\\\Http\\\\Middleware\\\\ContexteFiliale avant la Policy. UN COMPTE admin_groupe RECOIT 403 PAR LA CAUSE (1) S'IL A FOURNI UN X-Filiale-Id VALIDE, et 404 sinon, par le middleware de module.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "422": {
+            "description": "422 DE FORME, SANS champ 'code' : ?commercial_id non entier ou inferieur a 1 ; X-Filiale-Id non entier. AUCUN 422 METIER : cette operation ne fait qu'une lecture, et n'accepte AUCUN AUTRE PARAMETRE que ?commercial_id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/suivi/tableaux-de-bord/equipe": {
       "parameters": [
         {
@@ -358,8 +497,8 @@
           "Tableaux de bord suivi"
         ],
         "operationId": "tableauDeBordEquipeSuivi",
-        "summary": "Tableau de bord d'equipe : activites par commercial et par type, devis emis, pistes dormantes (EF-12.2, EF-12.6)",
-        "description": "ABSENT DE docs/api.md — voir x-couverture-docs-api. Chemin impose par ARCHI-L7.\n\nSOUS module:suivi. En installation « Pilocom seul » : 404.\n\nPORTEE. responsable_commercial : SON equipe, et seulement elle. dg_filiale : SA filiale, toutes equipes. dirigeant_groupe : les equipes des filiales de SON perimetre. ?equipe_id restreint a une equipe et n'ELARGIT JAMAIS : une equipe hors perimetre rend un ENSEMBLE VIDE, pas un 403 — un 403 dirait a l'appelant que cette equipe existe. Un commercial n'a pas acces a cette route : branche 'commercial' => false.\n\nSOURCES, FERMEES : core.activite et core.type_activite (activites par commercial et par type), core.devis (devis emis et montants), core.piste, core.activite et core.affectation_piste (pistes dormantes), core.utilisateur et core.equipe (composition). AUCUNE SOURCE DE pilotage.\n\nPISTES DORMANTES : SEUL LE NOMBRE EST RENDU, PAS LA LISTE, ET C'EST UNE DECISION. Une liste de pistes dormantes n'est PAS bornee par construction — elle peut compter des centaines de lignes sur une filiale de 500 pistes actives — et ce tableau de bord n'est pas paginable (paginer casserait les totaux). Rendre ici une liste non bornee serait le seul endroit du lot ou un ecran pourrait exploser en volume. LE DRILL-DOWN N'OUVRE AUCUNE ROUTE NOUVELLE : le client redescend par GET /pistes, route existante de L2, avec les memes filtres. Deriver plutot que creer, jusque dans la navigation.\n\nDEFINITION DE « DORMANTE », ECRITE POUR NE PAS ETRE DEVINEE : une piste NON ARCHIVEE, de statut 'qualification', 'en_cours', 'offre_emise' ou 'negociation', dont la derniere activite est anterieure de plus de N jours au jour de reference — ou qui n'a aucune activite et dont la date de creation l'est. N est le parametre de filiale delai_piste_dormante_jours (RG-17, EF-13.4), lu par Modules\\\\Core\\\\Contracts\\\\ResolveurParametreFiliale et JAMAIS code en dur. IL EST RENDU DANS LA REPONSE (seuil_jours) : un seuil invisible rend le nombre inexplicable, ce qu'ET-P04 interdit.\n\nBORNES PAR CONSTRUCTION, DONC NON PAGINE : autant de lignes que l'equipe a de membres, et autant de sous-lignes que la filiale a de types d'activite actifs. Le nombre de requetes SQL est IDENTIQUE pour 3 membres et pour 30 : l'agregation est faite EN UNE REQUETE groupee par commercial et par type, jamais une requete par commercial.",
+        "summary": "Tableau de bord d'equipe : activites par commercial et par type, devis emis, pistes par statut, actions en retard, portefeuille, comptes non travailles, pistes dormantes, conversions en attente (EF-12.2, EF-12.6)",
+        "description": "ABSENT DE docs/api.md — voir x-couverture-docs-api. Chemin impose par ARCHI-L7.\n\nSOUS module:suivi. En installation « Pilocom seul » : 404.\n\nPORTEE. responsable_commercial : SON equipe, et seulement elle. dg_filiale : SA filiale, toutes equipes. dirigeant_groupe : les equipes des filiales de SON perimetre. ?equipe_id restreint a une equipe et n'ELARGIT JAMAIS : une equipe hors perimetre rend un ENSEMBLE VIDE, pas un 403 — un 403 dirait a l'appelant que cette equipe existe. Un commercial n'a pas acces a cette route : branche 'commercial' => false.\n\nSOURCES, FERMEES : core.activite et core.type_activite (activites par commercial et par type), core.devis (devis emis et montants), core.piste (pistes par statut et pistes dormantes), core.utilisateur et core.equipe (composition), suivi.action_suivi (actions en retard), suivi.affectation_compte (portefeuille et comptes non travailles, RG-28), core.historique_statut_tiers et core.tiers (conversions en attente, RG-25). AUCUNE SOURCE DE pilotage.\n\nPISTES DORMANTES : LE NOMBRE RESTE LA SEULE VERITE DU TOTAL (ARB-L7-04, decision NON ANNULEE), MAIS UNE LISTE BORNEE L'ACCOMPAGNE DESORMAIS (ADDENDUM mission BACKEND-suivi, 12/10/2026, ecart maquette « Tableau de bord de l'equipe »). ARB-L7-04 refusait une liste NON BORNEE par construction (potentiellement des centaines de lignes sur une filiale de 500 pistes actives) ; PistesDormantesResume.liste EST BORNEE A CINQ LIGNES PAR CONSTRUCTION, exactement comme mes_pistes_recentes (ARB-L7-12) et les trois autres mini-listes ajoutees par ce meme addendum (comptes_non_travailles_liste, conversions_en_attente). LE DRILL-DOWN VERS L'ENSEMBLE COMPLET N'OUVRE TOUJOURS AUCUNE ROUTE NOUVELLE : le client redescend par GET /pistes, route existante de L2, avec les memes filtres.\n\nDEFINITION DE « DORMANTE », ECRITE POUR NE PAS ETRE DEVINEE : une piste NON ARCHIVEE, de statut 'qualification', 'en_cours', 'offre_emise' ou 'negociation', dont la derniere activite est anterieure de plus de N jours au jour de reference — ou qui n'a aucune activite et dont la date de creation l'est. N est le parametre de filiale delai_piste_dormante_jours (RG-17, EF-13.4), lu par Modules\\\\Core\\\\Contracts\\\\ResolveurParametreFiliale et JAMAIS code en dur. IL EST RENDU DANS LA REPONSE (seuil_jours) : un seuil invisible rend le nombre inexplicable, ce qu'ET-P04 interdit.\n\nBORNES PAR CONSTRUCTION, DONC NON PAGINE : autant de lignes que l'equipe a de membres, et autant de sous-lignes que la filiale a de types d'activite actifs ; pistes_par_statut porte au plus HUIT lignes (l'enumeration fermee de core.piste.statut) ; les quatre mini-listes ajoutees par l'addendum du 12/10/2026 portent chacune au plus CINQ lignes. Le nombre de requetes SQL est IDENTIQUE pour 3 membres et pour 30 : chaque grandeur, EXISTANTE OU AJOUTEE, est obtenue par UNE REQUETE groupee sur l'ensemble des membres, jamais une requete par commercial.",
         "security": [
           {
             "bearerAuth": [
@@ -505,6 +644,84 @@
           },
           "422": {
             "description": "422 DE FORME, SANS champ 'code' : ?filiale_id non entier ou repete avec une valeur non entiere, dates non conformes, ?du posterieur a ?au, X-Filiale-Id non entier. UN ?filiale_id HORS PERIMETRE N'EST PAS UN 422 : il est INTERSECTE avec le perimetre et peut rendre un ensemble vide.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/suivi/tableaux-de-bord/classement-commerciaux": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/FilialeContexte"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Tableaux de bord suivi"
+        ],
+        "operationId": "classementCommerciauxSuivi",
+        "summary": "Classement des commerciaux du perimetre de supervision par score global (35 % devis emis + 35 % taux de transformation + 30 % frequence d'activite) : qui travaille le mieux, avec evolution de rang (mission BI dirigeant_groupe, reproduction fidele de capture_groupe_classement_commerciaux.png, decision utilisateur explicite du 14/10/2026)",
+        "description": "AJOUTE LE 13/10/2026 — DECISION UTILISATEUR EXPLICITE, PAS UNE MAQUETTE : le role dirigeant_groupe est repense pour superviser le FLUX FINANCIER et la PERFORMANCE COMMERCIALE du groupe plutot que le detail operationnel (pistes/activites individuelles), et cette route construit la piece manquante de ce nouveau perimetre.\nVIT DANS LE MEME GROUPE DEDIE QUE GET /suivi/tableaux-de-bord/groupe (routes/api.php, middleware 'module.consolide:suivi' EN PREMIER, ModuleActifSurLePerimetre) : UN PERIMETRE DE SUPERVISION ENTIEREMENT VIDE REND 404 AVANT MEME D'ATTEINDRE LA POLICY, exactement comme /groupe — ce n'est PAS un 200 a liste vide (voir description du 404 ci-dessous pour la distinction avec le 200 a classement = [] qui reste atteignable).\nMEME RESOLUTION DE PERIMETRE QUE /groupe (perimetreDeConsolidation->resoudre(), supervision INTERSECTEE avec filialesActives('suivi')) ET MEME POLICY (TableauDeBordPolicy::voirGroupe(), dirigeant_groupe SEUL — admin_groupe EXPLICITEMENT EXCLU, ADR-L1-11) : AUCUNE AUTORISATION NOUVELLE N'EST INTRODUITE.\nCHAQUE GRANDEUR EST UNE REQUETE GROUPEE SUR L'ENSEMBLE DES COMMERCIAUX DU PERIMETRE, JAMAIS UNE REQUETE PAR COMMERCIAL (ADR-L3-03) : portefeuille/actions_en_retard/comptes_non_travailles proviennent de Modules\\\\Suivi\\\\Services\\\\ChargePortefeuille::pourCommerciaux() (deja livree, REUTILISEE TELLE QUELLE) ; taux_transformation de Modules\\\\Core\\\\Services\\\\IndicateursCommerciaux::parPorteur() (deja livree, REUTILISEE TELLE QUELLE) ; devis_emis et montant_devis_accepte sont des generalisations, au perimetre multi-filiale, de requetes deja eprouvees sur une seule filiale.\nUN COMMERCIAL SANS AUCUNE DONNEE APPARAIT A ZERO PARTOUT DANS 'classement', JAMAIS COMME UNE LIGNE ABSENTE (meme philosophie que ChargePortefeuille::pourCommerciaux() : « un commercial sans portefeuille est l'information cherchee »).\nCOUVERTURE DECISIONNELLE (suivi.spectre_piste, sixieme indicateur de GET /suivi/indicateurs) N'EST PAS INCLUSE ICI : cette mission nomme explicitement huit grandeurs par ligne, pas neuf — A CONFIRMER, voir rapport de livraison de la mission BI dirigeant_groupe du 13/10/2026 ; ni remise_moyenne_consentie_taux, calculee par le meme appel groupe que taux_transformation mais non exposee dans la ligne rendue (meme rapport).\n\nADDENDUM (14/10/2026, DECISION UTILISATEUR EXPLICITE QUI REMPLACE CELLE DU 13/10/2026 — reproduction fidele de capture_groupe_classement_commerciaux.png, voir x-ruptures-de-compatibilite version 2.0.0) : TROIS CHANGEMENTS.\n(1) NOUVEAU CHAMP 'score_global' SUR LigneClassementCommercial, FORMULE PUBLIEE PAR LA LEGENDE AFFICHEE EN BAS DE LA CAPTURE ELLE-MEME ET VERIFIEE ARITHMETIQUEMENT SUR LES TREIZE LIGNES CHIFFREES : 35 % devis_emis.montant_total_ht + 35 % taux_transformation + 30 % activites_total, CHAQUE CRITERE RAPPORTE AU MEILLEUR RESULTAT DU PERIMETRE EFFECTIF (MAX sur l'ensemble des commerciaux de 'classement'), ARITHMETIQUE ENTIERE DE BOUT EN BOUT (ADR-L7-09, Modules\\\\Suivi\\\\Services\\\\TableauDeBord::scoreGlobalParCommercial()) : chaque ratio est TRONQUE en dix-milliemes (intdiv(valeur * 10000, max)), les poids 35/35/30 sont appliques sur cette base entiere, et l'arrondi DEMI SUPERIEUR (meme formule que Modules\\\\Core\\\\Services\\\\IndicateursCommerciaux::indicateurTaux()) n'intervient qu'UNE SEULE FOIS, a la fin. SI LE MAXIMUM D'UN CRITERE VAUT 0 SUR TOUT LE PERIMETRE EFFECTIF, LE RATIO DE CE CRITERE VAUT 0 POUR TOUT LE MONDE (division par zero evitee, jamais une exception). UN COMMERCIAL SANS DEVIS EMIS (taux_transformation.valeur null) RESTE CLASSE, SON RATIO DE TRANSFORMATION VAUT 0 (PAS EXCLU DU CALCUL) — texte exact de la capture : « Un commercial sans devis emis reste classe, avec un score reduit ».\n(2) LE TRI DE 'classement' CHANGE : IL ETAIT montant_devis_accepte DECROISSANT (decision du 13/10/2026), IL DEVIENT score_global DECROISSANT — c'est le rang affiche par la capture (colonne 'Rang'). montant_devis_accepte RESTE UN CHAMP DISPONIBLE, SIMPLEMENT IL NE PILOTE PLUS L'ORDRE. RUPTURE DE COMPORTEMENT ASSUMEE SUR UN CHAMP DEJA DOCUMENTE 'DEJA TRIE PAR LE SERVEUR' : voir x-ruptures-de-compatibilite.\n(3) NOUVEAU CHAMP 'evolution_rang' SUR LigneClassementCommercial (colonne 'Evol.' et encart 'Plus fortes progressions' de la capture) : RECALCULE LE MEME CLASSEMENT (meme formule, memes commerciaux) SUR LA FENETRE DE 30 JOURS GLISSANTS PRECEDENTE, CONTIGUE A LA FENETRE COURANTE (meme discipline que FicheCommercialeSuivi.evolution_30_jours, Modules\\\\Suivi\\\\Services\\\\TableauDeBord::evolutionRangParCommercial()) : TROIS REQUETES GROUPEES SUPPLEMENTAIRES SEULEMENT (devis_emis, taux_transformation, activites_total — montant_devis_accepte/portefeuille/actions_en_retard/comptes_non_travailles N'ENTRENT PAS DANS LA FORMULE DU SCORE ET NE SONT PAS RECALCULES), JAMAIS UNE REQUETE PAR COMMERCIAL. FENETRE COURANTE DE REFERENCE : ?du/?au S'ILS SONT TOUS LES DEUX FOURNIS, SINON LES 30 DERNIERS JOURS GLISSANTS PAR DEFAUT (repli documente, docs/decisions.md 14/10/2026, aucune RG ne le nomme). null SI LE COMPTE N'EXISTAIT PAS ENCORE AU DEBUT DE LA FENETRE PRECEDENTE (created_at POSTERIEUR, comparaison de dates civiles) — PAS DE DELTA INVENTE POUR UN COMMERCIAL NOUVELLEMENT ARRIVE, LE FRONTEND AFFICHE UN BADGE « Nouveau » DANS CE CAS. delta = rang_precedent - rang_actuel (positif = progression, '▲n' sur la capture ; negatif = recul, '▼n' ; 0 = rang inchange, '=', DISTINCT de null).\n(4) NOUVEAU PARAMETRE OPTIONNEL ?filiale_id (FilialeIdFiltre, MEME COMPOSANT PARTAGE ET MEME DOCTRINE QUE /groupe ET /indicateurs) : INTERSECTE LE PERIMETRE EFFECTIF, UN FILTRE N'ELARGIT JAMAIS UN PERIMETRE — une filiale hors perimetre ne rend PAS 403 mais un ENSEMBLE VIDE apres intersection. ABSENT : tout le perimetre de supervision, COMPORTEMENT STRICTEMENT INCHANGE pour un appelant qui ne l'envoie pas. Permet le selecteur « Filiale : toutes / {une filiale} » de la capture.",
+        "security": [
+          {
+            "bearerAuth": [
+              "dirigeant_groupe"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FilialeIdFiltre"
+          },
+          {
+            "$ref": "#/components/parameters/Du"
+          },
+          {
+            "$ref": "#/components/parameters/Au"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Classement des commerciaux du perimetre effectif, TRIE PAR score_global DECROISSANT (ADDENDUM 14/10/2026 : remplace le tri par montant_devis_accepte decroissant du 13/10/2026, voir x-ruptures-de-compatibilite version 2.0.0). UN PERIMETRE NON VIDE MAIS SANS AUCUN COMMERCIAL (aucun utilisateur du role 'commercial' dans les filiales retenues) REND 200 avec classement = [] — jamais une erreur : c'est un etat legitime du perimetre, pas un defaut de route.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassementCommerciauxSuivi"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "X-Filiale-Id designe une filiale hors du perimetre de supervision — Modules\\\\Core\\\\Http\\\\Middleware\\\\ContexteFiliale, avant la Policy, code RG-06, journalise avec l'IP. SEULE CAUSE SUR CETTE ROUTE SANS {id} : un role qui n'est pas dirigeant_groupe recoit 404 (middleware module.consolide, avant meme la Policy), jamais ce 403. ?filiale_id HORS PERIMETRE N'EST PAS UNE CAUSE DE CE 403 : IL EST INTERSECTE ET PEUT RENDRE UN ENSEMBLE VIDE (200).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "UN PERIMETRE DE SUPERVISION ENTIEREMENT VIDE (aucune ligne core.perimetre_supervision pour l'appelant) REND 404 ICI, ET NON 200 : Modules\\\\Core\\\\Http\\\\Middleware\\\\ModuleActifSurLePerimetre s'execute AVANT la Policy et ne peut pas verifier l'activation du module sur un ensemble vide (meme motif que GET /suivi/tableaux-de-bord/groupe, MEME MIDDLEWARE). Tout appelant qui n'est pas dirigeant_groupe recoit aussi ce 404 — admin_groupe, dg_filiale, responsable_commercial et commercial compris — perimetreDeSupervision() rendant [] pour eux.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "422 DE FORME, SANS champ 'code' : dates non conformes, ?du posterieur a ?au, ?filiale_id non entier ou repete avec une valeur non entiere, X-Filiale-Id non entier. AUCUN 422 METIER. UN ?filiale_id HORS PERIMETRE N'EST PAS UN 422 : il est INTERSECTE avec le perimetre et peut rendre un ensemble vide.",
             "content": {
               "application/json": {
                 "schema": {
@@ -851,6 +1068,86 @@
         }
       }
     },
+    "/pilotage/tableaux-de-bord/direction/pdf": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/FilialeContexte"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Tableaux de bord pilotage"
+        ],
+        "operationId": "telechargerSyntheseDirectionPdf",
+        "summary": "Synthese PDF du tableau de bord de direction (ecran « Synthese PDF »)",
+        "description": "AJOUTE le 2026-10-05 (decision utilisateur), HORS CONTRAT D'ORIGINE, meme demarche de gap-filling que /filiales/{id}/parametres et /journal-audit : aucune donnee nouvelle, le document reprend EXACTEMENT ce que rend deja GET /pilotage/tableaux-de-bord/direction (Modules\\\\Pilotage\\\\Services\\\\TableauDeBord::direction(), jamais reecrit ni recalcule), mis en forme PDF au lieu de JSON.\n\nN'EST PAS LE NEUVIEME DES HUIT EXPORTS x-exports : mecanisme different (barryvdh/laravel-dompdf, deja installe pour le PDF de devis suivi — Modules\\\\Suivi\\\\Services\\\\GenerationPdfDevis — PAS openspout), un seul document jamais un jeu de lignes (donc AUCUN plafond de 10 000 lignes, AUCUNE notion de troncature), et une route documentee en 'paths' plutot que dans le bloc narratif ferme x-exports (dont le texte enumere explicitement et a plusieurs reprises « LES HUIT »/« huit routes fermees par construction » — y ajouter un neuvieme element aurait fausse un bloc deja verifie par test). Les deux routes restent neanmoins sœurs : meme authentification, meme Policy, memes parametres de requete, meme filiale de contexte seule (jamais une consolidation groupe).",
+        "security": [
+          {
+            "bearerAuth": [
+              "dg_filiale",
+              "dirigeant_groupe"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/JeuIdRequete"
+          },
+          {
+            "$ref": "#/components/parameters/CategorieSolutionIdFiltre"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Document PDF de synthese de la filiale de contexte. Content-Disposition: attachment; filename=\"synthese-direction-<code_filiale>-<AAAAMMJJ>.pdf\" — nom reconstruit cote serveur, jamais depuis une entree client (meme regle qu'ADR-L4-07/x-exports).",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "MEMES DEUX CAUSES QUE GET /pilotage/tableaux-de-bord/direction (voir ce chemin) : role hors dg_filiale/dirigeant_groupe (TableauDeBordPolicy::voirDirection(), inchangee, reutilisee telle quelle), ou X-Filiale-Id hors perimetre.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "409": {
+            "description": "MEME CODE QUE GET /pilotage/tableaux-de-bord/direction : 'aucun_jeu_actif'.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "422 DE FORME, SANS champ 'code' : memes regles que GET /pilotage/tableaux-de-bord/direction.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/pilotage/previsions/groupe": {
       "parameters": [
         {
@@ -996,6 +1293,86 @@
           },
           "422": {
             "description": "422 DE FORME, SANS champ 'code' : ?jeu_id non entier ou inferieur a 1, X-Filiale-Id non entier. AUCUN 422 METIER.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/suivi/indicateurs/evolution-mensuelle": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/FilialeContexte"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Tableaux de bord suivi"
+        ],
+        "operationId": "consulterEvolutionMensuelleIndicateurs",
+        "summary": "Devis emis et acceptes, par mois civil, sur les six derniers mois (EF-12.4 ADDENDUM, maquette Ecran 14 « Indicateurs de performance »)",
+        "description": "AJOUTE ADDITIVEMENT (mission BACKEND-suivi, Ecart 1, 12/10/2026) — ecart identifie entre GET /suivi/indicateurs (EF-12.4) et la maquette de reference, qui montre un graphique 'Devis emis et acceptes par mois' que l'agregat seul ne peut pas produire.\n\nSOUS module:suivi, MEME GROUPE QUE GET /suivi/indicateurs. MEME POLICY (Modules\\\\Suivi\\\\Policies\\\\TableauDeBordPolicy::voirIndicateurs()), MEMES PARAMETRES DE PERIMETRE ET DE FILTRE (filiale_id repetable intersecte avec le perimetre commercial de l'appelant, equipe_id, commercial_id, du, au) QUE GET /suivi/indicateurs — MEME SEMANTIQUE DE REFUS (403/404), non repetee ici.\n\n?DU EST ACCEPTE PAR LE SCHEMA DE VALIDATION MAIS SANS AUCUN EFFET SUR LE RESULTAT, ET C'EST ECRIT PLUTOT QUE DECOUVERT : la fenetre de six mois est ENTIEREMENT determinee par l'ancrage (?au, ou le mois civil courant si absent) et par le nombre de mois fixe cote serveur — jamais par une intersection avec ?du, qui pourrait produire une fenetre plus etroite que six mois, ambigue pour un graphique a nombre de barres fixe.\n\nDEUX REQUETES SQL AU TOTAL (devis emis groupes par mois, devis acceptes groupes par mois), JAMAIS une requete par mois : meme doctrine anti-N+1 que le reste de L7.",
+        "security": [
+          {
+            "bearerAuth": [
+              "commercial",
+              "responsable_commercial",
+              "dg_filiale",
+              "dirigeant_groupe"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FilialeIdFiltre"
+          },
+          {
+            "$ref": "#/components/parameters/EquipeIdFiltre"
+          },
+          {
+            "$ref": "#/components/parameters/CommercialIdFiltre"
+          },
+          {
+            "$ref": "#/components/parameters/Du"
+          },
+          {
+            "$ref": "#/components/parameters/Au"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Serie des six derniers mois civils complets, ordonnee du plus ancien au plus recent. UN PERIMETRE SANS DONNEE REND 200 avec six mois a 0/0 — jamais 404.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvolutionMensuelleIndicateurs"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "MEMES DEUX CAUSES QUE GET /suivi/indicateurs : (1) branche 'admin_groupe' => false de TableauDeBordPolicy::voirIndicateurs() ; (2) X-Filiale-Id hors perimetre, ContexteFiliale, avant la Policy. UN ?commercial_id OU UN ?equipe_id HORS PERIMETRE N'EST PAS UNE DE CES CAUSES : ce sont des FILTRES, intersectes avec le perimetre, qui rendent une serie a 0/0.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "422": {
+            "description": "422 DE FORME, SANS champ code : parametre non entier, dates non conformes, ?du posterieur a ?au, X-Filiale-Id non entier. AUCUN 422 METIER.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1160,6 +1537,19 @@
           "minimum": 1
         },
         "description": "SUJET DU TABLEAU DE BORD, ET NON UN FILTRE. ABSENT : l'appelant lui-meme. PRESENT : le compte dont on demande le tableau de bord — accepte d'un responsable_commercial sur un membre de SON equipe, d'un dg_filiale sur un membre de SA filiale, d'un dirigeant_groupe sur un membre d'une filiale de SON perimetre. SINON 403, y compris si le compte N'EXISTE PAS : les deux cas sont indiscernables a dessein, sans quoi la route serait un oracle d'existence de comptes. UN COMMERCIAL NE PEUT FOURNIR QUE SON PROPRE IDENTIFIANT ; toute autre valeur lui rend 403. C'est la SEULE occurrence de ce contrat ou un parametre de requete produit un 403 plutot qu'un ensemble vide, et c'est parce qu'il designe DE QUI on parle et non CE QU'ON REGARDE."
+      },
+      "PeriodeFrequence": {
+        "name": "periode",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "semaine",
+            "mois"
+          ]
+        },
+        "description": "ADDENDUM (mission BI commercial, 14/10/2026) — OBLIGATOIRE, GET /suivi/tableaux-de-bord/commercial/frequence-activites SEULEMENT. TOUJOURS LA SEMAINE OU LE MOIS CIVIL EN COURS par rapport au jour du serveur (Carbon::now()), JAMAIS UNE PERIODE CHOISIE PAR DATES LIBRES : il n'existe aucun ?du/?au sur cette route. 'semaine' : LUNDI a DIMANCHE de la semaine ISO 8601 courante (meme convention que activites_de_la_semaine). 'mois' : du premier au dernier jour du mois civil courant."
       },
       "TypeActiviteIdFiltre": {
         "name": "type_activite_id",
@@ -1486,7 +1876,7 @@
       },
       "TableauBordCommercialSuivi": {
         "type": "object",
-        "description": "EF-12.1. Toutes les grandeurs sont DERIVEES A LA LECTURE ; aucune n'est stockee (ADR-L7-03). AUCUNE GRANDEUR DE pilotage N'Y FIGURE : ni probabilite, ni pipeline brut ou pondere, ni score, ni montant_estime d'entree_pipeline (ADR-L7-05, ET-P05).",
+        "description": "EF-12.1. Toutes les grandeurs sont DERIVEES A LA LECTURE ; aucune n'est stockee (ADR-L7-03). AUCUNE GRANDEUR DE pilotage N'Y FIGURE : ni probabilite, ni pipeline brut ou pondere, ni score, ni montant_estime d'entree_pipeline (ADR-L7-05, ET-P05).\n\nADDENDUM (mission BACKEND-suivi, ecart maquette « Mon tableau de bord » identifie le 07/10/2026) : DEUX CHAMPS AJOUTES, comptes_non_travailles et mes_pistes_recentes, TOUS DEUX STRICTEMENT SELF-SCOPE — ils portent EXCLUSIVEMENT sur le commercial SUJET de cette reponse (celui resolu par ?commercial_id ou, a defaut, l'appelant), JAMAIS sur un ensemble de pairs. Voir ARB-L7-11 et ARB-L7-12 ci-dessous.",
         "required": [
           "commercial",
           "filiale",
@@ -1495,7 +1885,9 @@
           "pistes_total",
           "actions",
           "activites_de_la_semaine",
-          "montant_devis_en_cours"
+          "montant_devis_en_cours",
+          "comptes_non_travailles",
+          "mes_pistes_recentes"
         ],
         "properties": {
           "commercial": {
@@ -1531,6 +1923,212 @@
             "type": "integer",
             "minimum": 0,
             "description": "SOMME de core.devis.total_ht, EN ENTIER FCFA SANS CENTIMES, des devis rattaches aux pistes du commercial sujet et de statut 'en_validation', 'valide' ou 'emis'. DEFINITION DECIDEE PAR CE CONTRAT ET NON DEVINEE : « en cours » exclut 'brouillon' (rien n'est engage), 'accepte' et 'refuse' (l'affaire est tranchee), 'expire' et 'remplace' (le devis n'est plus le devis courant). Les huit valeurs de l'enumeration sont celles de docs/schema-donnees.md ligne 326. Voir ARB-L7-02. C'est un TOTAL HT : ni TTC, ni TVA, ni recurrent annualise — le recurrent annualise est une notion de pilotage (docs/calculs.md § 2) et n'a rien a faire dans un ecran de suivi."
+          },
+          "comptes_non_travailles": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ARB-L7-11 (RG-28, EF-13.4, EF-5.8). MEME DEFINITION, MEME SERVICE que components.schemas.LigneChargePortefeuille.comptes_non_travailles d'API-L3 (Modules\\\\Suivi\\\\Services\\\\ChargePortefeuille::pourCommerciaux(), ARB-L3-03) : parmi les affectations de compte ACTIVES du commercial sujet, celles dont le tiers n'a enregistre AUCUNE core.activite depuis delai_compte_non_travaille_jours (parametre de filiale, JAMAIS code en dur — docs/schema-donnees.md ligne 157). LE SERVICE N'EST PAS REECRIT, IL EST RAPPELE POUR UN SEUL COMMERCIAL : Modules\\\\Suivi\\\\Services\\\\TableauDeBord::commercial() appelle ChargePortefeuille::pourCommerciaux([sujet->id]) et lit la cle unique du resultat, exactement comme n'importe quel autre appelant de ce service — ce N'EST PAS un deuxieme calcul de RG-28.\n\nCE CHAMP N'EST PAS UNE OUVERTURE DE GET /suivi/portefeuilles/charge NI DE ChargePortefeuillePolicy, ET C'EST ECRIT POUR QUE LA REVUE NE LE CONFONDE PAS AVEC UNE REGRESSION DE DROITS : cette route (operationId=tableauDeBordCommercialSuivi) reste exactement ce qu'elle etait — un SUJET unique resolu par Modules\\\\Suivi\\\\Policies\\\\TableauDeBordPolicy::voirCommercial(), jamais un ensemble de commerciaux. Un commercial authentifie ne recoit QUE SA PROPRE valeur (le sujet par defaut est l'appelant) ; s'il tente ?commercial_id=<un pair>, voirCommercial() renvoie le MEME 403 qu'avant cet ajout — AUCUNE branche nouvelle n'est ouverte pour le role 'commercial' dans cette Policy. Le service ChargePortefeuille est un simple CALCUL (fonction pure de N identifiants vers N lignes), invoque ici APRES l'autorisation de la route et SANS jamais passer par ChargePortefeuillePolicy::viewAny() — exactement comme Modules\\\\Suivi\\\\Services\\\\CouvertureDecisionnelle::pourPistes() est deja reutilise par Modules\\\\Suivi\\\\Services\\\\TableauDeBord::couvertureMoyenne() sans emprunter la Policy d'un autre endpoint. GET /suivi/portefeuilles/charge et sa Policy ne sont PAS modifies par cet ajout."
+          },
+          "mes_pistes_recentes": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/PisteTableauBordResume"
+            },
+            "description": "ARB-L7-12. BORNE PAR CONSTRUCTION A CINQ LIGNES (ARCHI-L7 principe deja applique a pistes_par_statut : un tableau de bord n'est pas paginable, ses ensembles le sont par construction) : les CINQ pistes NON ARCHIVEES du commercial sujet (porteur OU co-commercial actif, MEME predicat que pistes_par_statut et montant_devis_en_cours) les PLUS RECEMMENT TRAVAILLEES — triees par derniere activite rattachee a la piste (core.activite.date_heure, MAX) DECROISSANTE, les pistes SANS AUCUNE activite passant en DERNIER et etant alors departagees par date de creation decroissante. UNE PISTE SANS DEVIS NI ACTIVITE RECENTE PEUT DONC FIGURER (ELLE EST LA CINQUIEME, PAS LA PREMIERE) : ce n'est pas une liste des pistes « chaudes » seulement, c'est la derivation directe de « Mes pistes » de la maquette, qui montre les pistes sur lesquelles le commercial travaille EN CE MOMENT.\n\nREMPLACE EF-5.6 « budget alloue » PAR UN MONTANT DE DEVIS, ET C'EST UN CHOIX ASSUME : GET /pistes (API-L2) expose deja budget_alloue, un budget ESTIME par le commercial a la qualification — une notion DIFFERENTE d'un montant de devis EMIS. Les deux coexistent, ne se remplacent pas, et cette liste n'ajoute AUCUNE colonne a GET /pistes (qui sert d'autres ecrans avec d'autres besoins) : elle est une PROJECTION DEDIEE a ce seul tableau de bord.\n\nANTI-N+1 (ADR-L3-03) : LA LISTE EST OBTENUE EN UNE SEULE REQUETE groupee (jointure sur une sous-requete MAX(date_heure) GROUP BY piste_id, jamais une requete de derniere activite PAR piste), et montant_devis_courant de chacune des (au plus cinq) pistes retenues est obtenu par UNE SEULE requete supplementaire (DISTINCT ON (piste_id), PostgreSQL) sur ces au plus cinq identifiants — JAMAIS une requete de devis par piste. Le nombre de requetes que ces deux champs ajoutent est donc CONSTANT, qu'il y ait 5 pistes ou 500 dans le perimetre du commercial (ET-P03)."
+          }
+        }
+      },
+      "TiersResumeTableauBord": {
+        "type": "object",
+        "description": "Projection d'un tiers dans une mini-liste de pistes. DEUX CHAMPS, LISTE FERMEE : ni statut, ni rccm, ni code_client, ni aucune autre colonne de core.tiers — un tableau de bord n'est pas une fiche tiers.",
+        "required": [
+          "id",
+          "raison_sociale"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "raison_sociale": {
+            "type": "string"
+          }
+        }
+      },
+      "PisteTableauBordResume": {
+        "type": "object",
+        "description": "ARB-L7-12 — une ligne de mes_pistes_recentes. CINQ CHAMPS, VOLONTAIREMENT AU PLUS PRES DE LA MAQUETTE : ni besoin, ni contraintes, ni budget_alloue, ni porteur (c'est TOUJOURS le commercial sujet, deja nomme par 'commercial' au niveau racine de la reponse) — le detail complet reste a GET /pistes/{id} (API-L2), cette projection est un RESUME, pas un doublon.",
+        "required": [
+          "id",
+          "intitule",
+          "tiers",
+          "statut",
+          "montant_devis_courant",
+          "derniere_activite_le"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "intitule": {
+            "type": "string",
+            "description": "core.piste.intitule."
+          },
+          "tiers": {
+            "$ref": "#/components/schemas/TiersResumeTableauBord"
+          },
+          "statut": {
+            "type": "string",
+            "enum": [
+              "qualification",
+              "en_cours",
+              "offre_emise",
+              "negociation",
+              "gagnee",
+              "perdue",
+              "abandonnee",
+              "veille"
+            ],
+            "description": "core.piste.statut, meme enumeration fermee que PisteParStatut.statut."
+          },
+          "montant_devis_courant": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "DEFINITION DECIDEE PAR CE CONTRAT ET NON DEVINEE, SYMETRIQUE DE CELLE DE montant_devis_en_cours (ARB-L7-02) MAIS DISTINCTE D'ELLE : le total_ht (ENTIER FCFA SANS CENTIMES) du devis NON BROUILLON le plus RECEMMENT CREE de la piste (created_at DESC, id DESC en depart d'egalite), QUEL QUE SOIT SON STATUT FINAL (emis, valide, en_validation, accepte, refuse, expire ou remplace). 'brouillon' est exclu : rien n'y est encore engage. POURQUOI 'created_at DESC' ET NON 'date_emission DESC' : date_emission n'est renseignee qu'a l'emission effective (Core\\\\Services\\\\EmissionDevis) et reste NULL pour un devis 'en_validation' ou 'valide' — l'ordonner sur date_emission ferait disparaitre de ce champ un devis en cours de circuit de validation, qui est pourtant le devis COURANT de la piste au sens de cette colonne. Une nouvelle version d'un devis est une NOUVELLE LIGNE (RG-14, RG-33, colonnes version/parent_id) : elle est donc mecaniquement plus recente que la version qu'elle remplace, et ce tri la fait ressortir SANS avoir a parcourir la chaine de versions. null SI ET SEULEMENT SI la piste ne porte AUCUN devis non brouillon — c'est alors « Pas de devis » cote client, jamais 0 (RG-04 point 4 de ce contrat : null dit « je ne sais pas / il n'y en a pas », 0 dirait « il y en a un et il vaut zero »)."
+          },
+          "derniere_activite_le": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "DATE NUE (pas d'heure), MAX(core.activite.date_heure) parmi les activites rattachees a la piste (core.activite.piste_id). null si la piste n'a ENCORE AUCUNE activite — distinct d'une piste dormante au sens de RG-17 (PistesDormantesResume), qui est une notion d'EQUIPE et non de ce tableau individuel : les deux ne doivent pas etre confondues ni fusionnees."
+          }
+        }
+      },
+      "FicheCommercialeSuivi": {
+        "type": "object",
+        "description": "ADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur explicite — capture d'ecran precise a reproduire, PAS une maquette generique) — API-L7 operationId=ficheCommercialeSuivi, GET /suivi/tableaux-de-bord/commercial/fiche. TOUT EST DERIVE A LA LECTURE (ADR-L7-03), RIEN N'EST STOCKE. AUCUNE GRANDEUR DE pilotage N'Y FIGURE (ADR-L7-05, ET-P05), MEME DOCTRINE QUE TableauBordCommercialSuivi.",
+        "required": [
+          "commercial",
+          "equipe",
+          "filiale",
+          "responsable",
+          "comptes_actifs",
+          "pistes_actives",
+          "regularite_semaines",
+          "tendance",
+          "frequence_hebdomadaire",
+          "kpis",
+          "evolution_30_jours",
+          "transformation_6_mois",
+          "devis_emis_par_mois",
+          "dernieres_activites",
+          "pistes_en_cours"
+        ],
+        "properties": {
+          "commercial": {
+            "$ref": "#/components/schemas/UtilisateurResume"
+          },
+          "equipe": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EquipeResume"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "core.equipe du commercial sujet. null si le commercial sujet n'appartient a aucune equipe (equipe_id NULL — compte recemment cree, ou encadrement direct par la filiale)."
+          },
+          "filiale": {
+            "$ref": "#/components/schemas/FilialeResume"
+          },
+          "responsable": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UtilisateurResume"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Le titulaire du role responsable_commercial de l'equipe du commercial sujet. null si le commercial sujet n'a pas d'equipe, OU si son equipe n'a aucun titulaire de ce role (equipe recemment creee, EF-1.2)."
+          },
+          "comptes_actifs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ARB-L7-11 (RG-27) — REUTILISE TEL QUEL Modules\\\\Suivi\\\\Services\\\\ChargePortefeuille::pourCommerciaux([sujet->id]).comptes_actifs, MEME INVOCATION QUE kpis.actions_en_retard (AUCUN SECOND APPEL)."
+          },
+          "pistes_actives": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Somme des pistes NON ARCHIVEES du commercial sujet (porteur ou co-commercial actif) dont le statut N'EST PAS 'gagnee', 'perdue' NI 'abandonnee' — DERIVEE DE LA MEME requete groupee par statut que TableauBordCommercialSuivi.pistes_par_statut, AUCUN SECOND CALCUL."
+          },
+          "regularite_semaines": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 52,
+            "description": "DECISION (mission BI commercial, 14/10/2026, documentee docs/decisions.md, AUCUNE RG NE LA NOMME) — nombre de semaines ISO 8601 CONSECUTIVES, en remontant depuis la semaine courante, ou core.activite du commercial sujet compte AU MOINS UNE ligne. La semaine courante NE COMPTE QUE SI elle porte DEJA au moins une activite A L'INSTANT DU CALCUL (sinon le decompte part de la derniere semaine civile COMPLETE) ; la PREMIERE semaine sans aucune activite ARRETE le decompte. BORNE A 52 (recherche au plus 52 semaines en arriere, pour eviter un scan illimite) : un commercial regulier depuis plus d'un an rend 52, jamais davantage."
+          },
+          "tendance": {
+            "type": "string",
+            "enum": [
+              "en_progression",
+              "stable",
+              "en_baisse"
+            ],
+            "description": "DECISION (mission BI commercial, 14/10/2026, documentee docs/decisions.md, AUCUNE RG NE LA NOMME) — compare le total d'activites de la semaine civile en cours a la MOYENNE des quatre semaines civiles precedentes (MEME AGREGATION QUE kpis.activites_semaine, AUCUN SECOND CALCUL) : 'en_progression' si strictement superieur a +15 %, 'en_baisse' si strictement inferieur a -15 %, 'stable' sinon. Une moyenne de reference nulle ET une semaine courante strictement positive rendent 'en_progression' (consequence directe du seuil, pas un cas special code a part — voir Modules\\\\Suivi\\\\Services\\\\TableauDeBord::tendanceDepuis())."
+          },
+          "frequence_hebdomadaire": {
+            "type": "array",
+            "minItems": 10,
+            "maxItems": 10,
+            "items": {
+              "$ref": "#/components/schemas/SemaineFrequenceFicheCommerciale"
+            },
+            "description": "ADDENDUM (version 1.5.0, ecart ecran « Fiche commerciale » identifie le 14/10/2026, decision utilisateur explicite — graphique « Frequence d'activite par semaine ») — HISTORIQUE GLISSANT DE DIX SEMAINES CIVILES ISO 8601, DE LA PLUS ANCIENNE A LA PLUS RECENTE, LA SEMAINE EN COURS INCLUSE. BORNE PAR CONSTRUCTION A DIX LIGNES, ZERO-REMPLIES (une semaine sans aucune activite du commercial sujet y figure quand meme, avec total=0 et par_type=[], jamais une semaine absente — meme discipline que FrequenceActivitesCommercial.jours). DISTINCT de FrequenceActivitesCommercial (operationId=frequenceActivitesCommercialSuivi, GET /suivi/tableaux-de-bord/commercial/frequence-activites) : CETTE AUTRE ROUTE NE COUVRE QUE LA SEMAINE OU LE MOIS EN COURS, JOUR PAR JOUR — ELLE RESTE INCHANGEE ET N'EST PAS REMPLACEE PAR CE CHAMP."
+          },
+          "kpis": {
+            "$ref": "#/components/schemas/KpisFicheCommerciale"
+          },
+          "evolution_30_jours": {
+            "$ref": "#/components/schemas/Evolution30JoursFicheCommerciale"
+          },
+          "transformation_6_mois": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MoisTransformationFicheCommerciale"
+            },
+            "description": "BORNE PAR CONSTRUCTION A SIX MOIS (meme ancrage et meme borne que EvolutionMensuelleIndicateurs.mois) : PURE DERIVATION de Modules\\\\Core\\\\Services\\\\IndicateursCommerciaux::evolutionMensuelle([filiale->id], filtres incluant commercial_id=sujet, 6), AUCUN NOUVEAU CHAMP CALCULE."
+          },
+          "devis_emis_par_mois": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MoisDevisEmisFicheCommerciale"
+            },
+            "description": "BORNE PAR CONSTRUCTION A SIX MOIS, MEME SERIE QUE transformation_6_mois (MEME APPEL A evolutionMensuelle(), AUCUN SECOND APPEL) : REUTILISE 'devis_emis'/'devis_emis_montant' DE MoisEvolutionDevis."
+          },
+          "dernieres_activites": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/DerniereActiviteFicheCommerciale"
+            },
+            "description": "Les CINQ activites les plus RECENTES du commercial sujet, TOUS TYPES CONFONDUS."
+          },
+          "pistes_en_cours": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/PisteTableauBordResume"
+            },
+            "description": "ARB-L7-12 — REUTILISE TEL QUEL TableauBordCommercialSuivi.mes_pistes_recentes (MEME APPEL DE SERVICE, MEME SCHEMA, AUCUN RECALCUL) : les cinq pistes du commercial sujet les plus recemment travaillees."
           }
         }
       },
@@ -1550,12 +2148,462 @@
           }
         }
       },
+      "SemaineFrequenceFicheCommerciale": {
+        "type": "object",
+        "description": "ADDENDUM (version 1.5.0, ecart ecran « Fiche commerciale » identifie le 14/10/2026, decision utilisateur explicite) — UNE SEMAINE CIVILE ISO 8601 de FicheCommercialeSuivi.frequence_hebdomadaire. ZERO-REMPLIE (MEME DISCIPLINE QUE JourFrequenceActivites) : une semaine sans aucune activite du commercial sujet apparait quand meme, avec total=0 et par_type=[], JAMAIS COMME UNE SEMAINE ABSENTE de la liste.",
+        "required": [
+          "semaine",
+          "total",
+          "par_type",
+          "moyenne_glissante_4_semaines"
+        ],
+        "properties": {
+          "semaine": {
+            "type": "object",
+            "description": "IDENTIFIANT CIVIL DE LA SEMAINE, EXPRIME EN DATES NUES (MEME CONVENTION QUE PeriodeFrequenceActivites/PeriodeAppliquee ailleurs dans ce contrat), JAMAIS UN NUMERO DE SEMAINE DEPENDANT D'UNE LOCALE D'AFFICHAGE ('S28' ou equivalent) : le client forme lui-meme le libelle court a partir de 'du', exactement comme il le fait deja pour FrequenceActivitesCommercial via sa fonction de formatage de date courte.",
+            "required": [
+              "du",
+              "au"
+            ],
+            "properties": {
+              "du": {
+                "type": "string",
+                "format": "date",
+                "description": "Lundi de la semaine ISO 8601, DATE NUE, borne inferieure INCLUSE."
+              },
+              "au": {
+                "type": "string",
+                "format": "date",
+                "description": "Dimanche de la meme semaine ISO 8601, DATE NUE, borne superieure INCLUSE."
+              }
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Nombre total d'activites du commercial sujet sur cette semaine civile, tous types confondus. Somme des 'nombre' de par_type."
+          },
+          "par_type": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActivitesParType"
+            },
+            "description": "BORNE PAR CONSTRUCTION : autant de lignes que de types d'activite distincts saisis cette semaine-la par le commercial sujet. Un type sans activite cette semaine-la est ABSENT de cette liste, il n'est pas rendu a zero — MEME DISCIPLINE QUE JourFrequenceActivites.par_type."
+          },
+          "moyenne_glissante_4_semaines": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "MOYENNE ARRONDIE DEMI-SUPERIEUR (arithmetique entiere, ADR-L7-09, AUCUN float ni round()/floor()/ceil() PHP, AUCUN AVG() SQL) des totaux des QUATRE semaines civiles PRECEDANT celle-ci — MEME DEFINITION EXACTE QUE kpis.activites_semaine.periode_precedente (voir Modules\\\\Suivi\\\\Services\\\\TableauDeBord::tendanceDepuis()/evolutionActivitesHebdomadaire()), GENERALISEE ICI A CHACUNE DES DIX SEMAINES DE LA SERIE plutot qu'a la seule semaine courante : pour le POINT LE PLUS ANCIEN affiche, cette moyenne est calculee sur un HISTORIQUE TAMPON DE QUATRE SEMAINES SUPPLEMENTAIRES, INTERROGEES MAIS JAMAIS AFFICHEES (voir Modules\\\\Suivi\\\\Services\\\\TableauDeBord::frequenceHebdomadaire() et docs/decisions.md, 14/10/2026) — AUCUN DES DIX POINTS N'A DONC DE MOYENNE NULLE NI SYNTHETIQUE PAR INSUFFISANCE DE FENETRE."
+          }
+        }
+      },
+      "PeriodeFrequenceActivites": {
+        "type": "object",
+        "description": "ADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur explicite) — CE QUE LE SERVEUR A REELLEMENT APPLIQUE pour GET /suivi/tableaux-de-bord/commercial/frequence-activites, jamais une periode choisie par dates libres : 'du'/'au' sont TOUJOURS les bornes de la semaine ISO 8601 ou du mois civil EN COURS par rapport au jour du serveur (Carbon::now()), jamais fournies par le client.",
+        "required": [
+          "type",
+          "du",
+          "au"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "semaine",
+              "mois"
+            ],
+            "description": "Echo de ?periode : la granularite effectivement appliquee."
+          },
+          "du": {
+            "type": "string",
+            "format": "date",
+            "description": "Borne inferieure INCLUSE, DATE NUE : le lundi de la semaine ISO 8601 courante ('semaine'), ou le premier jour du mois civil courant ('mois')."
+          },
+          "au": {
+            "type": "string",
+            "format": "date",
+            "description": "Borne superieure INCLUSE, DATE NUE : le dimanche de la semaine ISO 8601 courante ('semaine'), ou le dernier jour du mois civil courant ('mois')."
+          }
+        }
+      },
+      "JourFrequenceActivites": {
+        "type": "object",
+        "description": "ADDENDUM (mission BI commercial, 14/10/2026) — UN JOUR CIVIL de la periode demandee. ZERO-REMPLI : UN JOUR SANS AUCUNE ACTIVITE DU COMMERCIAL SUJET APPARAIT QUAND MEME, AVEC total=0 ET par_type=[], JAMAIS COMME UN JOUR ABSENT DE 'jours' (meme discipline que Modules\\\\Core\\\\Services\\\\IndicateursCommerciaux::evolutionMensuelle(), MoisEvolutionDevis) : un diagramme jour par jour construit cote frontend sur un tableau a trous serait faux sans le dire.",
+        "required": [
+          "date",
+          "total",
+          "par_type"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "Jour civil, DATE NUE (date(core.activite.date_heure), groupe par jour)."
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Nombre total d'activites du commercial sujet sur ce jour, tous types confondus. Somme des 'nombre' de par_type."
+          },
+          "par_type": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActivitesParType"
+            },
+            "description": "BORNE PAR CONSTRUCTION : autant de lignes que de types d'activite distincts saisis ce jour-la par le commercial sujet. Un type sans activite ce jour-la est ABSENT de cette liste, il n'est pas rendu a zero — a la difference du jour lui-meme (voir la description du schema)."
+          }
+        }
+      },
+      "FrequenceActivitesCommercial": {
+        "type": "object",
+        "description": "ADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur explicite — PAS une maquette) : GET /suivi/tableaux-de-bord/commercial/frequence-activites (operationId=frequenceActivitesCommercialSuivi). Frequence d'activites d'UN commercial, jour par jour, sur la semaine ou le mois EN COURS, destinee a alimenter un diagramme frontend. DANS LA CONTINUITE DE LA MISSION BI dirigeant_groupe (GET /suivi/tableaux-de-bord/classement-commerciaux, livree la veille) MAIS DE PERIMETRE DISTINCT : CE SCHEMA COEXISTE AVEC TableauBordCommercialSuivi (EF-12.1, activites_de_la_semaine, UN SEUL entier), IL NE LE REMPLACE PAS — l'un donne un total hebdomadaire agrege, l'autre une serie jour par jour et par type, au choix semaine OU mois.",
+        "required": [
+          "commercial",
+          "periode",
+          "jours",
+          "total_periode",
+          "par_type_periode"
+        ],
+        "properties": {
+          "commercial": {
+            "$ref": "#/components/schemas/UtilisateurResume"
+          },
+          "periode": {
+            "$ref": "#/components/schemas/PeriodeFrequenceActivites"
+          },
+          "jours": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JourFrequenceActivites"
+            },
+            "description": "BORNE PAR CONSTRUCTION : sept lignes pour 'semaine', au plus trente-et-une pour 'mois' — AUTANT DE LIGNES QUE LA PERIODE COMPTE DE JOURS CIVILS, ZERO-REMPLIES, JAMAIS UN JOUR MANQUANT."
+          },
+          "total_periode": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Somme des 'total' de 'jours'. Rendu par le serveur pour que le client ne le recalcule pas."
+          },
+          "par_type_periode": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActivitesParType"
+            },
+            "description": "AGREGAT SUR TOUTE LA PERIODE (somme de 'jours[*].par_type'), DESTINE A UN DIAGRAMME DE REPARTITION PAR TYPE, DISTINCT DU DIAGRAMME JOUR PAR JOUR. Un type sans aucune activite sur toute la periode est ABSENT, il n'est pas rendu a zero."
+          }
+        }
+      },
+      "VariationPourcentage": {
+        "type": "object",
+        "description": "ADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur explicite) — ratio SIGNE (actuel - reference) / reference, ARITHMETIQUE ENTIERE DE BOUT EN BOUT (ADR-L7-09, AUCUN float, AUCUNE division flottante) : CONTRAIREMENT A IndicateurTaux (toujours dans [0,1]), CETTE VALEUR PEUT ETRE NEGATIVE — une activite en baisse ou un montant en recul le sont reellement. null SI ET SEULEMENT SI 'reference' vaut 0 (variation indefinie — « je ne sais pas », jamais '0.0000').",
+        "required": [
+          "valeur",
+          "actuel",
+          "reference"
+        ],
+        "properties": {
+          "valeur": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^-?[0-9]+\\.[0-9]{4}$",
+            "description": "CHAINE decimale SIGNEE a quatre decimales ('-0.1500' = moins quinze pour cent, '0.2300' = plus vingt-trois pour cent). null SI ET SEULEMENT SI 'reference' vaut 0.",
+            "examples": [
+              "-0.1500"
+            ]
+          },
+          "actuel": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Valeur de la periode courante (ou de la semaine courante pour kpis.activites_semaine), ENTIER."
+          },
+          "reference": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Valeur de reference : periode precedente (effectif simple), ou MOYENNE ARRONDIE DEMI-SUPERIEUR des quatre semaines civiles precedentes pour kpis.activites_semaine/tendance — ce dernier cas EST ARRONDI POUR L'AFFICHAGE, mais 'valeur' est CALCULEE SUR LA SOMME BRUTE DES QUATRE SEMAINES (jamais sur cette moyenne deja arrondie), pour que le seuil de 'tendance' et ce ratio partagent la meme precision."
+          }
+        }
+      },
+      "EvolutionComparee": {
+        "type": "object",
+        "description": "ADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur explicite) — comparaison PERIODE COURANTE / PERIODE PRECEDENTE d'un COMPTEUR ou d'un MONTANT (jamais d'un taux, voir EvolutionIndicateurTaux) : deux fenetres glissantes de 30 jours CONTIGUES (sauf kpis.activites_semaine, ou 'periode_precedente' est la moyenne arrondie des quatre semaines civiles precedentes — voir VariationPourcentage.reference).",
+        "required": [
+          "periode_courante",
+          "periode_precedente",
+          "variation"
+        ],
+        "properties": {
+          "periode_courante": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "periode_precedente": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "variation": {
+            "$ref": "#/components/schemas/VariationPourcentage"
+          }
+        }
+      },
+      "EvolutionIndicateurTaux": {
+        "type": "object",
+        "description": "ADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur explicite) — comparaison PERIODE COURANTE / PERIODE PRECEDENTE d'un IndicateurTaux DEJA CALCULE (taux_transformation, remise_moyenne_consentie_taux, couverture_decisionnelle) : 'evolution_points' est la DIFFERENCE SIGNEE, en points de dix-milliemes (valeur_courante - valeur_precedente), PAS UNE VARIATION RELATIVE (un taux de 10 % qui devient 12 % affiche '+0.0200', pas '+20 %') — UNE VARIATION RELATIVE D'UN POURCENTAGE SERAIT AMBIGUE (« augmente de 20 % » pourrait vouloir dire +2 points ou x1.2) et ce contrat refuse cette ambiguite.",
+        "required": [
+          "periode_courante",
+          "periode_precedente",
+          "evolution_points"
+        ],
+        "properties": {
+          "periode_courante": {
+            "$ref": "#/components/schemas/IndicateurTaux"
+          },
+          "periode_precedente": {
+            "$ref": "#/components/schemas/IndicateurTaux"
+          },
+          "evolution_points": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^-?[0-9]+\\.[0-9]{4}$",
+            "description": "DIFFERENCE SIGNEE, en points de dix-milliemes. null DES QUE L'UNE DES DEUX VALEURS (periode_courante.valeur OU periode_precedente.valeur) EST null — une difference contre un indefini est elle-meme indefinie, jamais 0.0000."
+          }
+        }
+      },
+      "EvolutionIndicateurDelai": {
+        "type": "object",
+        "description": "ADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur explicite) — comparaison PERIODE COURANTE / PERIODE PRECEDENTE d'un IndicateurDelai DEJA CALCULE (delai_moyen_premier_contact_offre_jours). 'evolution_jours' est la DIFFERENCE SIGNEE, en jours civils entiers.",
+        "required": [
+          "periode_courante",
+          "periode_precedente",
+          "evolution_jours"
+        ],
+        "properties": {
+          "periode_courante": {
+            "$ref": "#/components/schemas/IndicateurDelai"
+          },
+          "periode_precedente": {
+            "$ref": "#/components/schemas/IndicateurDelai"
+          },
+          "evolution_jours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "DIFFERENCE SIGNEE, en jours civils entiers (periode_courante.valeur - periode_precedente.valeur). null DES QUE L'UNE DES DEUX VALEURS EST null."
+          }
+        }
+      },
+      "KpiTauxTransformationFicheCommerciale": {
+        "type": "object",
+        "description": "ADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur explicite) — kpis.taux_transformation_30j : le taux de transformation du commercial sujet sur les 30 derniers jours glissants (date_emission), COMPARE A LA MOYENNE DE SA FILIALE SUR LA MEME FENETRE (PAS une evolution temporelle, une comparaison PAIRE). 'commercial' REUTILISE Modules\\\\Core\\\\Services\\\\IndicateursCommerciaux::parPorteur() (porteurIds=[sujet->id]) ; 'moyenne_filiale' REUTILISE IndicateursCommerciaux::calculer() SANS FILTRE commercial_id SUR LE MEME PERIMETRE ET LA MEME FENETRE — DEUX APPELS DE SERVICE DEJA LIVRES, AUCUN TROISIEME CALCUL.",
+        "required": [
+          "commercial",
+          "moyenne_filiale"
+        ],
+        "properties": {
+          "commercial": {
+            "$ref": "#/components/schemas/IndicateurTaux"
+          },
+          "moyenne_filiale": {
+            "$ref": "#/components/schemas/IndicateurTaux"
+          }
+        }
+      },
+      "KpiActionsEnRetardFicheCommerciale": {
+        "type": "object",
+        "description": "ADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur explicite) — kpis.actions_en_retard. REUTILISE Modules\\\\Suivi\\\\Services\\\\ChargePortefeuille::pourCommerciaux().actions_en_retard (MEME invocation que comptes_actifs, racine de FicheCommercialeSuivi — AUCUN SECOND APPEL AU SERVICE). AUCUNE COMPARAISON TEMPORELLE N'EST PUBLIEE ICI, DECISION ASSUMEE ET DOCUMENTEE (docs/decisions.md, 14/10/2026) : ChargePortefeuille est un CALCUL INSTANTANE SANS HISTORIQUE, une comparaison « il y a 30 jours » aurait exige un second service ou une table d'agregat — HORS PERIMETRE DE CETTE MISSION, et LE PLUS SIMPLE A ETE PREFERE A UNE COMPARAISON INVENTEE.",
+        "required": [
+          "nombre"
+        ],
+        "properties": {
+          "nombre": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "KpisFicheCommerciale": {
+        "type": "object",
+        "description": "ADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur explicite) — la bande de CINQ indicateurs de l'ecran « Fiche commerciale ». TOUS DERIVES A LA LECTURE, AUCUN N'EST STOCKE (ADR-L7-03), TOUS REUTILISENT UN SERVICE DEJA LIVRE (voir le docblock de Modules\\\\Suivi\\\\Services\\\\TableauDeBord::ficheCommerciale()).",
+        "required": [
+          "activites_semaine",
+          "devis_emis_30j",
+          "taux_transformation_30j",
+          "actions_en_retard",
+          "couverture_decisionnelle_30j"
+        ],
+        "properties": {
+          "activites_semaine": {
+            "$ref": "#/components/schemas/EvolutionComparee",
+            "description": "Total d'activites de la semaine civile en cours (periode_courante) compare a la MOYENNE ARRONDIE des quatre semaines civiles precedentes (periode_precedente) — MEME AGREGATION QUE 'tendance' (racine de FicheCommercialeSuivi), AUCUN SECOND CALCUL."
+          },
+          "devis_emis_30j": {
+            "$ref": "#/components/schemas/EvolutionComparee",
+            "description": "Montant total HT (ENTIER FCFA) des devis EMIS (date_emission non nulle) du commercial sujet sur les 30 derniers jours glissants, compare aux 30 jours glissants PRECEDENTS (fenetre CONTIGUE). REUTILISE Modules\\\\Core\\\\Services\\\\IndicateursCommerciaux::devisEmisAgregat(), relais etroit de la requete deja existante de requeteDevisEmis() — AUCUNE requete dupliquee."
+          },
+          "taux_transformation_30j": {
+            "$ref": "#/components/schemas/KpiTauxTransformationFicheCommerciale"
+          },
+          "actions_en_retard": {
+            "$ref": "#/components/schemas/KpiActionsEnRetardFicheCommerciale"
+          },
+          "couverture_decisionnelle_30j": {
+            "$ref": "#/components/schemas/IndicateurTaux",
+            "description": "Couverture decisionnelle MOYENNE des pistes ACTIVES (non archivees, porteur ou co-commercial actif) du commercial sujet, CALCULEE A L'INSTANT PRESENT (dateLimiteActivite non fourni — MEME VALEUR que evolution_30_jours.couverture_decisionnelle.periode_courante, REUTILISEE SANS SECOND APPEL). REUTILISE Modules\\\\Suivi\\\\Services\\\\CouvertureDecisionnelle::pourPistes() (RG-09), MEME FORMULE depuisSommeE4() que Modules\\\\Suivi\\\\Services\\\\TableauDeBord::couvertureMoyenne()."
+          }
+        }
+      },
+      "RattachementActiviteFicheCommerciale": {
+        "type": "object",
+        "description": "ADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur explicite, documentee docs/decisions.md) — UNE ligne de dernieres_activites se rattache SOIT a une piste SOIT a un tiers, JAMAIS AUX DEUX A LA FOIS dans ce champ : core.activite.tiers_id n'est jamais nul, mais core.activite.piste_id L'EST EN PROSPECTION AMONT (EF-5.7) — la piste PRIME quand elle existe, parce que c'est l'unite de travail du commercial sur cet ecran. 'type' DISCRIMINE LAQUELLE DES DEUX EST DESIGNEE.",
+        "required": [
+          "type",
+          "id",
+          "libelle"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "piste",
+              "tiers"
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Identifiant de la piste (core.piste.id) si type='piste', du tiers (core.tiers.id) si type='tiers'."
+          },
+          "libelle": {
+            "type": "string",
+            "description": "core.piste.intitule si type='piste', core.tiers.raison_sociale si type='tiers'."
+          }
+        }
+      },
+      "DerniereActiviteFicheCommerciale": {
+        "type": "object",
+        "description": "ADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur explicite) — une ligne de dernieres_activites. BORNEE A CINQ LIGNES PAR CONSTRUCTION (MEME BORNE REUTILISEE, SANS TROISIEME CONSTANTE, qu'ARB-L7-12/mes_pistes_recentes — Modules\\\\Suivi\\\\Services\\\\TableauDeBord::NOMBRE_PISTES_RECENTES), triees par date_heure DECROISSANTE (id DECROISSANT en depart d'egalite). UNE SEULE REQUETE groupee (jointures sur core.type_activite, core.piste EN LEFT JOIN et core.tiers), AUCUN N+1.",
+        "required": [
+          "date_heure",
+          "type_activite",
+          "rattachement",
+          "commentaire"
+        ],
+        "properties": {
+          "date_heure": {
+            "type": "string",
+            "format": "date-time",
+            "description": "core.activite.date_heure, INSTANT (timestamptz), contrairement aux dates nues du reste de ce contrat : cette ligne affiche une HEURE precise (ecran « dernieres activites »), pas seulement un jour civil."
+          },
+          "type_activite": {
+            "$ref": "#/components/schemas/TypeActiviteResume"
+          },
+          "rattachement": {
+            "$ref": "#/components/schemas/RattachementActiviteFicheCommerciale"
+          },
+          "commentaire": {
+            "type": "string",
+            "description": "DECISION, ECRITE ICI POUR NE PAS ETRE DEVINEE (docs/decisions.md, 14/10/2026) : core.activite.objet (TOUJOURS renseigne, NOT NULL) est retenu comme « commentaire bref », PAS core.compte_rendu (NULLABLE, texte libre potentiellement long, destine a un detail d'activite et non a une mini-liste de tableau de bord)."
+          }
+        }
+      },
+      "MoisTransformationFicheCommerciale": {
+        "type": "object",
+        "description": "ADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur explicite) — un mois civil de transformation_6_mois. PURE DERIVATION des deux compteurs DEJA RENDUS par Modules\\\\Core\\\\Services\\\\IndicateursCommerciaux::evolutionMensuelle() (devis_emis, devis_acceptes) : AUCUN NOUVEAU CHAMP N'EST CALCULE ICI, 'taux_transformation' EST tauxDepuisCompteurs(devis_acceptes, devis_emis), RELAIS ETROIT DE LA FORMULE PRIVEE indicateurTaux() DEJA UTILISEE PARTOUT AILLEURS DANS CE CONTRAT.",
+        "required": [
+          "mois",
+          "taux_transformation"
+        ],
+        "properties": {
+          "mois": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+            "description": "Mois civil au format AAAA-MM, MEME CONVENTION que MoisEvolutionDevis.mois."
+          },
+          "taux_transformation": {
+            "$ref": "#/components/schemas/IndicateurTaux"
+          }
+        }
+      },
+      "MoisDevisEmisFicheCommerciale": {
+        "type": "object",
+        "description": "ADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur explicite) — un mois civil de devis_emis_par_mois. REUTILISE LES DEUX CHAMPS 'devis_emis'/'devis_emis_montant' DEJA RENDUS PAR evolutionMensuelle(), SOUS DES NOMS LOCAUX A CETTE LISTE ('nombre'/'montant_total_ht') POUR COHERENCE AVEC DevisEmisResume AILLEURS DANS CE CONTRAT — AUCUNE SECONDE SOURCE, AUCUN SECOND CALCUL.",
+        "required": [
+          "mois",
+          "nombre",
+          "montant_total_ht"
+        ],
+        "properties": {
+          "mois": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"
+          },
+          "nombre": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "montant_total_ht": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA sans centimes (CLAUDE.md article 6)."
+          }
+        }
+      },
+      "Evolution30JoursFicheCommerciale": {
+        "type": "object",
+        "description": "ADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur explicite) — SEPT grandeurs comparant la fenetre glissante de 30 jours COURANTE a la fenetre glissante de 30 jours PRECEDENTE, CONTIGUE (ni chevauchement, ni trou). TROIS GRANDEURS (activites_enregistrees, visites_demonstrations, devis_emis) SONT DES EFFECTIFS OU DES MONTANTS (EvolutionComparee) ; TROIS AUTRES SONT DES TAUX (EvolutionIndicateurTaux) ; UNE EST UN DELAI (EvolutionIndicateurDelai). devis_emis EST LA MEME VALEUR QUE kpis.devis_emis_30j (MEME CALCUL, PAS UN SECOND).",
+        "required": [
+          "activites_enregistrees",
+          "visites_demonstrations",
+          "devis_emis",
+          "taux_transformation",
+          "delai_premier_contact_offre",
+          "remise_moyenne_consentie",
+          "couverture_decisionnelle"
+        ],
+        "properties": {
+          "activites_enregistrees": {
+            "$ref": "#/components/schemas/EvolutionComparee",
+            "description": "COUNT(core.activite) dont auteur_id est le commercial sujet, sur chacune des deux fenetres."
+          },
+          "visites_demonstrations": {
+            "$ref": "#/components/schemas/EvolutionComparee",
+            "description": "COUNT(core.activite) JOIN core.type_activite WHERE compte_rdv = true (RG-P12, booleen EXISTANT, AUCUN filtre par libelle invente), dont auteur_id est le commercial sujet, sur chacune des deux fenetres."
+          },
+          "devis_emis": {
+            "$ref": "#/components/schemas/EvolutionComparee"
+          },
+          "taux_transformation": {
+            "$ref": "#/components/schemas/EvolutionIndicateurTaux"
+          },
+          "delai_premier_contact_offre": {
+            "$ref": "#/components/schemas/EvolutionIndicateurDelai"
+          },
+          "remise_moyenne_consentie": {
+            "$ref": "#/components/schemas/EvolutionIndicateurTaux",
+            "description": "FORME TAUX UNIQUEMENT (remise_moyenne_consentie_taux), JAMAIS LA FORME MONTANT : MEME CHOIX QUE ClassementCommerciauxSuivi.LigneClassementCommercial, qui n'expose deja pas non plus remise_moyenne_consentie_montant."
+          },
+          "couverture_decisionnelle": {
+            "$ref": "#/components/schemas/EvolutionIndicateurTaux",
+            "description": "periode_courante EST dateLimiteActivite=jour de reference (MEME VALEUR que kpis.couverture_decisionnelle_30j, REUTILISEE) ; periode_precedente EST dateLimiteActivite=jour de reference moins 30 jours (date de coupure separant les deux fenetres)."
+          }
+        }
+      },
       "ActivitesParCommercial": {
         "type": "object",
+        "description": "ADDENDUM (mission BACKEND-suivi, ecart maquette « Tableau de bord de l'equipe » identifie le 12/10/2026) : QUATRE PROPRIETES AJOUTEES ADDITIVEMENT (portefeuille, actions_en_retard, pistes_actives, devis_emis), AUCUNE PROPRIETE EXISTANTE N'EST RENOMMEE NI RETIREE. LES QUATRE SONT DES REDERIVATIONS, PAS DE NOUVELLES SOURCES : portefeuille et actions_en_retard reprennent LA MEME DEFINITION que components.schemas.LigneChargePortefeuille d'API-L3 (Modules\\\\Suivi\\\\Services\\\\ChargePortefeuille::pourCommerciaux(), RG-28 / RG-12), pistes_actives derive de la MEME requete groupee que pistes_par_statut (racine de TableauBordEquipeSuivi), et devis_emis est LA VENTILATION PAR COMMERCIAL du MEME ensemble que devis_emis (racine, DevisEmisResume) — leur somme sur toute la liste egale CE TOTAL racine, jamais un chiffre different. ADDENDUM ADDITIF (mission BI dirigeant_groupe, 14/10/2026, decision utilisateur explicite, docs/decisions.md) — DEUX PROPRIETES AJOUTEES : dynamique, taux_transformation.",
         "required": [
           "commercial",
           "total",
-          "par_type"
+          "par_type",
+          "portefeuille",
+          "actions_en_retard",
+          "pistes_actives",
+          "devis_emis",
+          "dynamique",
+          "taux_transformation"
         ],
         "properties": {
           "commercial": {
@@ -1571,6 +2619,38 @@
               "$ref": "#/components/schemas/ActivitesParType"
             },
             "description": "BORNE PAR CONSTRUCTION : autant de lignes que la filiale a de types d'activite ACTIFS. Un type sans activite sur la periode est ABSENT, il n'est pas rendu a zero. L'AGREGATION EST FAITE EN UNE SEULE REQUETE groupee par commercial ET par type ; une requete par commercial serait le N+1 que le seuil d'egalite du nombre de requetes rejette."
+          },
+          "portefeuille": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ADDENDUM 12/10/2026. comptes_actifs de ce commercial, MEME DEFINITION ET MEME SERVICE que LigneChargePortefeuille.comptes_actifs d'API-L3 (suivi.affectation_compte, statut PARMI les trois ACTIFS) : Modules\\\\Suivi\\\\Services\\\\ChargePortefeuille::pourCommerciaux($membreIds) EST APPELE UNE SEULE FOIS POUR TOUTE L'EQUIPE, jamais un appel par ligne — 0 si le commercial n'a aucune affectation active (cle absente du resultat du service, RG-28)."
+          },
+          "actions_en_retard": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ADDENDUM 12/10/2026. MEME DEFINITION QUE RG-12 (ActionSuivi::STATUTS_OUVERTS : statut dans 'a_faire' ou 'en_cours' ET echeance strictement anterieure au jour de reference), responsable_id = ce commercial. Obtenu par UNE SEULE requete groupee par responsable_id sur TOUT $membreIds, jamais une requete par commercial."
+          },
+          "pistes_actives": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ADDENDUM 12/10/2026. Nombre de pistes NON ARCHIVEES dont ce commercial est PORTEUR (porteur_id, PAS le co-commercial : perimetre STRICT d'EF-12.2) et dont le statut N'EST PAS 'gagnee', 'perdue' ou 'abandonnee'. DERIVE DE LA MEME REQUETE groupee (porteur_id, statut) que pistes_par_statut (racine) : aucune requete supplementaire n'est executee pour ce champ."
+          },
+          "devis_emis": {
+            "$ref": "#/components/schemas/DevisEmisResume",
+            "description": "ADDENDUM 12/10/2026. VENTILATION PAR COMMERCIAL (porteur de la piste) du MEME ensemble que devis_emis racine : MEME definition (date_emission non nulle, periode appliquee, UNE ligne par version emise — AMB-L7-03). {nombre: 0, montant_total_ht: 0} si ce commercial n'a emis aucun devis sur la periode."
+          },
+          "dynamique": {
+            "type": "string",
+            "enum": [
+              "en_progression",
+              "stable",
+              "en_baisse"
+            ],
+            "description": "ADDENDUM 14/10/2026. REUTILISE EXACTEMENT ModulesSuiviServicesTableauDeBord::tendanceDepuis() (meme seuils +-15%, meme comparaison croisee entiere, deja ecrite pour FicheCommercialeSuivi.tendance), GENERALISEE A CHAQUE MEMBRE DE LA LISTE plutot qu'au seul sujet d'une fiche individuelle : UNE SEULE requete groupee PAR SEMAINE ET PAR COMMERCIAL (semaine civile courante vs somme des quatre semaines civiles precedentes), jamais une requete par membre."
+          },
+          "taux_transformation": {
+            "$ref": "#/components/schemas/IndicateurTaux",
+            "description": "ADDENDUM 14/10/2026. REUTILISE ModulesCoreServicesIndicateursCommerciaux::parPorteur() (MEME requete groupee que IndicateursCommerciauxResource.par_commercial), aucun second calcul."
           }
         }
       },
@@ -1595,27 +2675,130 @@
       },
       "PistesDormantesResume": {
         "type": "object",
-        "description": "SEUL LE NOMBRE EST RENDU, PAS LA LISTE. Une liste de pistes dormantes n'est PAS bornee par construction, et ce tableau de bord n'est pas paginable : rendre ici une liste serait le seul endroit du lot ou un ecran pourrait exploser en volume. LE DRILL-DOWN PASSE PAR GET /pistes, route existante de L2 — deriver plutot que creer, jusque dans la navigation (ADR-L7-05).",
+        "description": "LE NOMBRE RESTE LA SEULE VERITE DU TOTAL (ARB-L7-04, decision NON ANNULEE) : une liste de pistes dormantes n'est PAS bornee par construction, et ce tableau de bord n'est pas paginable — rendre ICI une liste NON BORNEE serait le seul endroit du lot ou un ecran pourrait exploser en volume. LE DRILL-DOWN VERS L'ENSEMBLE COMPLET PASSE TOUJOURS PAR GET /pistes, route existante de L2.\n\nADDENDUM (mission BACKEND-suivi, ecart maquette « Tableau de bord de l'equipe » identifie le 12/10/2026) : 'liste' COMPLETE CETTE DECISION, ELLE NE L'ANNULE PAS — elle est BORNEE A CINQ LIGNES PAR CONSTRUCTION, exactement comme components.schemas.TableauBordCommercialSuivi.mes_pistes_recentes (ARB-L7-12), ce qui est le cas PRECIS qu'ARB-L7-04 n'excluait pas : une mini-liste bornee n'est pas « la liste non bornee » que cette decision refusait.",
         "required": [
           "nombre",
-          "seuil_jours"
+          "seuil_jours",
+          "liste"
         ],
         "properties": {
           "nombre": {
             "type": "integer",
             "minimum": 0,
-            "description": "Pistes NON ARCHIVEES de statut 'qualification', 'en_cours', 'offre_emise' ou 'negociation' dont la derniere activite est anterieure de plus de seuil_jours au jour de reference — ou qui n'ont aucune activite et dont la creation l'est. RG-17, EF-13.4."
+            "description": "Pistes NON ARCHIVEES de statut 'qualification', 'en_cours', 'offre_emise' ou 'negociation' dont la derniere activite est anterieure de plus de seuil_jours au jour de reference — ou qui n'ont aucune activite et dont la creation l'est. RG-17, EF-13.4. PORTE SUR L'ENSEMBLE COMPLET, PAS SEULEMENT SUR 'liste' : ce compteur n'est jamais recalculable a partir des cinq lignes de 'liste' quand il en depasse cinq."
           },
           "seuil_jours": {
             "type": "integer",
             "minimum": 1,
             "description": "Parametre de filiale delai_piste_dormante_jours, lu par Modules\\\\Core\\\\Contracts\\\\ResolveurParametreFiliale et JAMAIS code en dur. RENDU DANS LA REPONSE parce qu'un seuil invisible rend le nombre inexplicable, ce qu'ET-P04 interdit. SUR UN PERIMETRE MULTI-FILIALES, c'est le seuil de la filiale du contexte ; si les filiales du perimetre portent des seuils differents, le nombre consolide agrege des regles differentes — ce point est porte a la MOA (AMB-L7-01) et n'est pas tranche ici."
+          },
+          "liste": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/PisteDormanteResume"
+            },
+            "description": "ADDENDUM 12/10/2026. Au plus CINQ pistes dormantes au sens de 'nombre' ci-dessus, TRIEES PAR DERNIERE ACTIVITE CROISSANTE (les plus dormantes d'abord : une piste SANS AUCUNE activite est au moins aussi dormante qu'une piste dont la derniere activite est ancienne, elle passe donc EN TETE, departagee par la date de creation la plus ancienne). Une equipe comptant 'nombre' > 5 pistes dormantes ne voit ICI que les cinq les plus dormantes ; le DRILL-DOWN vers l'ensemble complet reste GET /pistes (L2), inchange."
+          }
+        }
+      },
+      "PisteDormanteResume": {
+        "type": "object",
+        "description": "ADDENDUM 12/10/2026 — une ligne de PistesDormantesResume.liste. QUATRE CHAMPS D'IDENTIFICATION PLUS LA DERNIERE ACTIVITE, VOLONTAIREMENT PROCHE DE PisteTableauBordResume (ARB-L7-12) MAIS SANS SON statut NI SON montant_devis_courant : le detail complet reste a GET /pistes/{id} (API-L2), cette projection est le minimum qui permette a un responsable d'identifier ET DE RELANCER la piste depuis l'ecran.",
+        "required": [
+          "id",
+          "intitule",
+          "tiers",
+          "commercial",
+          "derniere_activite_le"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "intitule": {
+            "type": "string",
+            "description": "core.piste.intitule."
+          },
+          "tiers": {
+            "$ref": "#/components/schemas/TiersResumeTableauBord"
+          },
+          "commercial": {
+            "$ref": "#/components/schemas/UtilisateurResume",
+            "description": "Le PORTEUR de la piste (core.piste.porteur_id), toujours un membre de l'equipe ou de la filiale de la reponse — jamais un co-commercial : meme perimetre strict que pistes_par_statut."
+          },
+          "derniere_activite_le": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "DATE NUE, MAX(core.activite.date_heure) parmi les activites rattachees a la piste. null si la piste n'a ENCORE AUCUNE activite — ce cas figure dans 'liste' EN TETE de tri (voir la description de PistesDormantesResume.liste), pas en dernier."
+          }
+        }
+      },
+      "CompteNonTravailleResume": {
+        "type": "object",
+        "description": "ADDENDUM 12/10/2026 — une ligne de TableauBordEquipeSuivi.comptes_non_travailles_liste. MEME CRITERE RG-28 que comptes_non_travailles (le compteur), AU NIVEAU LIGNE : suivi.affectation_compte ACTIVE dont le tiers n'a enregistre aucune core.activite depuis delai_compte_non_travaille_jours (parametre de filiale).",
+        "required": [
+          "affectation_id",
+          "tiers",
+          "commercial",
+          "affecte_depuis_le"
+        ],
+        "properties": {
+          "affectation_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "suivi.affectation_compte.id — permet au client de rejoindre GET /suivi/affectations/{id} (L3) sans qu'une route supplementaire soit ouverte ici."
+          },
+          "tiers": {
+            "$ref": "#/components/schemas/TiersResumeTableauBord"
+          },
+          "commercial": {
+            "$ref": "#/components/schemas/UtilisateurResume",
+            "description": "suivi.affectation_compte.commercial_id, le TITULAIRE actif du compte."
+          },
+          "affecte_depuis_le": {
+            "type": "string",
+            "format": "date",
+            "description": "DATE NUE, suivi.affectation_compte.created_at : date d'ouverture de l'affectation ACTIVE actuelle (RG-27, un seul titulaire actif par tiers — une reaffectation cloture l'ancienne ligne et en cree une nouvelle, donc cette date repart de zero a chaque reaffectation, ce qui est le comportement voulu)."
+          }
+        }
+      },
+      "ConversionEnAttenteResume": {
+        "type": "object",
+        "description": "ADDENDUM 12/10/2026 — une ligne de TableauBordEquipeSuivi.conversions_en_attente. LECTURE PURE de RG-25 / ADR-L2-04 (AMB-L2-03, Modules\\\\Core\\\\Services\\\\ConversionTiers) : AUCUNE NOUVELLE REGLE DE CONVERSION N'EST CREEE ICI. Une DEMANDE de conversion prospect -> client EST une ligne core.historique_statut_tiers a nouveau_statut = 'client' ET valide_par NULL ; tiers.statut ne bascule qu'a la validation (POST /tiers/{id}/conversion/valider, hors perimetre de cette route).",
+        "required": [
+          "historique_id",
+          "tiers",
+          "demande_le",
+          "demande_par"
+        ],
+        "properties": {
+          "historique_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "core.historique_statut_tiers.id."
+          },
+          "tiers": {
+            "$ref": "#/components/schemas/TiersResumeTableauBord"
+          },
+          "demande_le": {
+            "type": "string",
+            "format": "date",
+            "description": "DATE NUE, core.historique_statut_tiers.date : date de la DEMANDE, PAS une date de validation (valide_par est NULL par construction de cet ensemble)."
+          },
+          "demande_par": {
+            "$ref": "#/components/schemas/UtilisateurResume",
+            "description": "core.historique_statut_tiers.created_by — LE COMMERCIAL QUI A FAIT LA DEMANDE (Core\\\\Services\\\\ConversionTiers::demander() l'ecrit a l'auteur), PAS LE TITULAIRE DU PORTEFEUILLE DU TIERS : les deux peuvent diverger en theorie, et c'est le demandeur que cette liste designe, meme logique que actions_en_retard (groupe par responsable, pas par detenteur de compte)."
           }
         }
       },
       "TableauBordEquipeSuivi": {
         "type": "object",
-        "description": "EF-12.2. Derive a la lecture. AUCUNE GRANDEUR DE pilotage.",
+        "description": "EF-12.2. Derive a la lecture. AUCUNE GRANDEUR DE pilotage.\n\nADDENDUM (mission BACKEND-suivi, ecart maquette « Tableau de bord de l'equipe » identifie le 12/10/2026) : CINQ PROPRIETES RACINE AJOUTEES ADDITIVEMENT — pistes_par_statut, actions_en_retard, comptes_non_travailles, comptes_non_travailles_liste, conversions_en_attente. AUCUNE PROPRIETE EXISTANTE N'EST RENOMMEE NI RETIREE ; activites_par_commercial (voir ActivitesParCommercial) et pistes_dormantes (voir PistesDormantesResume) gagnent chacun des champs supplementaires DANS LEUR PROPRE SCHEMA, documentes a cet endroit. TOUTES CES GRANDEURS PARTAGENT EXACTEMENT LE MEME PERIMETRE $membreIds QUE L'EXISTANT (la meme equipe ou la meme filiale resolue par equipe/?equipe_id/?commercial_id) ET LA MEME POLICY (TableauDeBordPolicy::voirEquipe()) : AUCUNE AUTORISATION SUPPLEMENTAIRE N'EST INTRODUITE. ADDENDUM ADDITIF (mission BI dirigeant_groupe, 14/10/2026, decision utilisateur explicite, docs/decisions.md, reproduction fidele de capture_groupe_detail_filiale.png) — QUATRE PROPRIETES RACINE AJOUTEES : nombre_equipes, pipeline_par_statut, pistes_a_fort_enjeu, actions_en_retard_semaine_precedente. repartition_par_solution (categorie de solution des devis emis, visible sur la capture) EST VOLONTAIREMENT OMIS : core.piste_categorie_solution est une relation MANY-TO-MANY (une piste peut porter plusieurs categories), AUCUNE colonne ni jointure fiable ne relie un devis a UNE SEULE categorie sans double-compter son montant sur plusieurs categories a la fois — question remontee plutot que decidee seule, voir docs/decisions.md et le rapport de livraison.",
         "required": [
           "equipe",
           "filiale",
@@ -1623,7 +2806,16 @@
           "activites_par_commercial",
           "activites_total",
           "devis_emis",
-          "pistes_dormantes"
+          "pistes_dormantes",
+          "pistes_par_statut",
+          "actions_en_retard",
+          "comptes_non_travailles",
+          "comptes_non_travailles_liste",
+          "conversions_en_attente",
+          "nombre_equipes",
+          "pipeline_par_statut",
+          "pistes_a_fort_enjeu",
+          "actions_en_retard_semaine_precedente"
         ],
         "properties": {
           "equipe": {
@@ -1660,12 +2852,70 @@
           },
           "pistes_dormantes": {
             "$ref": "#/components/schemas/PistesDormantesResume"
+          },
+          "pistes_par_statut": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PisteParStatut"
+            },
+            "description": "ADDENDUM 12/10/2026. Une ligne par statut REELLEMENT PRESENT (au plus HUIT, un statut sans piste est ABSENT — MEME CONVENTION que components.schemas.TableauBordCommercialSuivi.pistes_par_statut) parmi les pistes NON ARCHIVEES dont le PORTEUR (porteur_id, perimetre STRICT d'EF-12.2 — pas le co-commercial) appartient a l'equipe ou a la filiale de la reponse. Obtenu par UNE SEULE requete groupee par porteur_id ET par statut, jamais par une requete par commercial (le detail par commercial de ce meme agregat alimente ActivitesParCommercial.pistes_actives)."
+          },
+          "actions_en_retard": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ADDENDUM 12/10/2026. TOTAL EQUIPE, MEME DEFINITION QUE RG-12 (ActionSuivi::STATUTS_OUVERTS, deja utilisee par CompteursActions.en_retard et par LigneChargePortefeuille.actions_en_retard d'API-L3) : statut dans 'a_faire' ou 'en_cours' ET echeance strictement anterieure au jour de reference, responsable_id parmi les membres de l'equipe. Somme de ActivitesParCommercial[*].actions_en_retard, jamais un second calcul independant."
+          },
+          "comptes_non_travailles": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ADDENDUM 12/10/2026. TOTAL EQUIPE, MEME DEFINITION ET MEME SERVICE que TableauBordCommercialSuivi.comptes_non_travailles (ARB-L7-11, RG-28, Modules\\\\Suivi\\\\Services\\\\ChargePortefeuille::pourCommerciaux()) : parmi les affectations de compte ACTIVES des membres de l'equipe, celles dont le tiers n'a enregistre aucune core.activite depuis delai_compte_non_travaille_jours (parametre de filiale). LE SERVICE EST APPELE UNE SEULE FOIS POUR TOUTE L'EQUIPE (jamais un appel par commercial), et ce total est la SOMME de ce que ce meme appel rend pour chaque membre."
+          },
+          "comptes_non_travailles_liste": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/CompteNonTravailleResume"
+            },
+            "description": "ADDENDUM 12/10/2026. Au plus CINQ comptes au sens de comptes_non_travailles ci-dessus, TRIES PAR DATE D'AFFECTATION LA PLUS ANCIENNE D'ABORD (les comptes non travailles depuis le plus longtemps en tete). BORNEE PAR CONSTRUCTION, comme pistes_dormantes.liste : le drill-down vers l'ensemble complet reste GET /suivi/affectations?commercial_id&statut (L3), route existante, AUCUNE ROUTE NOUVELLE N'EST OUVERTE ICI."
+          },
+          "conversions_en_attente": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/ConversionEnAttenteResume"
+            },
+            "description": "ADDENDUM 12/10/2026. Au plus CINQ demandes de conversion prospect -> client EN ATTENTE (RG-25, ADR-L2-04) faites par un membre de l'equipe, TRIEES PAR DATE DE DEMANDE LA PLUS ANCIENNE D'ABORD. AUCUNE NOUVELLE REGLE DE CONVERSION N'EST CREEE PAR CE CHAMP : lecture pure de core.historique_statut_tiers a nouveau_statut = 'client' ET valide_par NULL (Core\\\\Services\\\\ConversionTiers, deja livre par L2). Le drill-down et la validation elle-meme restent POST /tiers/{id}/conversion/valider (L2), AUCUNE ROUTE NOUVELLE N'EST OUVERTE ICI."
+          },
+          "nombre_equipes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ADDENDUM 14/10/2026. Nombre de core.equipe ACTIVES (actif=true) de la filiale de la reponse. Simple COUNT, INDEPENDANT du filtre ?equipe_id (toujours le nombre d'equipes de la filiale entiere, meme quand la reponse porte sur une seule equipe)."
+          },
+          "pipeline_par_statut": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LignePipelineParStatutFiliale"
+            },
+            "description": "ADDENDUM 14/10/2026. Une ligne par statut REELLEMENT PRESENT parmi les pistes NON ARCHIVEES du MEME perimetre que pistes_par_statut (equipe ou filiale entiere selon ?equipe_id), avec en plus le montant de devis actif par statut (ARB-L7-02)."
+          },
+          "pistes_a_fort_enjeu": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/PisteTableauBordResume"
+            },
+            "description": "ADDENDUM 14/10/2026. Au plus CINQ pistes NON ARCHIVEES du MEME perimetre que pistes_par_statut (equipe ou filiale entiere), TRIEES PAR montant_devis_courant DECROISSANT (ARB-L7-02), les pistes SANS DEVIS en dernier. DIFFERENT de TableauBordCommercialSuivi.mes_pistes_recentes (triee par recence, scopee a UN commercial) : ici le tri est par montant, sur TOUT le perimetre de la reponse."
+          },
+          "actions_en_retard_semaine_precedente": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ADDENDUM 14/10/2026 — DECISION ASSUMEE (docs/decisions.md) : MEME DEFINITION que actions_en_retard (racine, RG-12, ActionSuivi::STATUTS_OUVERTS) mais avec le jour de reference decale de SEPT JOURS EN ARRIERE (echeance < jour_de_reference - 7 jours). CE N'EST PAS UNE VRAIE PHOTOGRAPHIE HISTORIQUE : c'est un indicateur RETROSPECTIF recalcule sur l'etat ACTUEL des echeances (meme doctrine que CouvertureDecisionnelle.dateLimiteActivite), permettant au client d'afficher '3 de plus que la semaine passee'."
           }
         }
       },
       "LigneConsolidationSuivi": {
         "type": "object",
-        "description": "Une ligne par filiale du perimetre effectif. C'EST CETTE LISTE QUI EST LA « COMPARAISON INTER-FILIALES » D'EF-12.3 : aucun classement, aucun rang et aucun ecart a la moyenne ne sont calcules cote serveur — le client trie et compare. Calculer un rang serait une grandeur de plus a expliquer (ET-P04) pour un service que le tri client rend deja.",
+        "description": "Une ligne par filiale du perimetre effectif. C'EST CETTE LISTE QUI EST LA « COMPARAISON INTER-FILIALES » D'EF-12.3 : aucun classement, aucun rang et aucun ecart a la moyenne ne sont calcules cote serveur — le client trie et compare. Calculer un rang serait une grandeur de plus a expliquer (ET-P04) pour un service que le tri client rend deja.\n\nADDENDUM ADDITIF (mission BACKEND-suivi, 13/10/2026, ecart maquettes 13/15 « groupe ») — QUATRE CHAMPS AJOUTES : commerciaux, portefeuille, actions_en_retard, nouveaux_clients. CHACUN EST UNE REQUETE GROUPEE SUPPLEMENTAIRE (GROUP BY filiale_id, jamais une requete par filiale), MEME DISCIPLINE ANTI-N+1 que le reste de ce schema. ADDENDUM ADDITIF (mission BI dirigeant_groupe, 14/10/2026, decision utilisateur explicite, docs/decisions.md, reproduction fidele de capture_groupe_filiales.png/capture_groupe_detail_filiale.png) — SEPT CHAMPS AJOUTES : dg, ville, pistes_par_statut, evolution_mensuelle, meilleur_commercial, situation, points_attention. repartition_par_solution (ticket moyen par ligne de solution, visible sur la capture de detail) EST VOLONTAIREMENT OMIS : ADR-L7-05 (AUCUNE donnee de pilotage dans un tableau de bord dirigeant_groupe) interdit de melanger une notion de pilotage (ticket moyen par categorie) dans un ecran suivi — voir docs/decisions.md.",
         "required": [
           "filiale",
           "pistes",
@@ -1674,7 +2924,18 @@
           "devis_emis",
           "montant_devis_emis",
           "montant_devis_acceptes",
-          "taux_transformation"
+          "taux_transformation",
+          "commerciaux",
+          "portefeuille",
+          "actions_en_retard",
+          "nouveaux_clients",
+          "dg",
+          "ville",
+          "pistes_par_statut",
+          "evolution_mensuelle",
+          "meilleur_commercial",
+          "situation",
+          "points_attention"
         ],
         "properties": {
           "filiale": {
@@ -1710,12 +2971,93 @@
           },
           "taux_transformation": {
             "$ref": "#/components/schemas/IndicateurTaux"
+          },
+          "commerciaux": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ADDENDUM 13/10/2026. Nombre d'utilisateurs de la filiale portant le role 'commercial' (public.model_has_roles, role_name='commercial', filiale_id de la ligne)."
+          },
+          "portefeuille": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ADDENDUM 13/10/2026. Nombre de comptes ACTIFS de la filiale (suivi.affectation_compte, statut dans AffectationCompte::STATUTS_ACTIFS — RG-27)."
+          },
+          "actions_en_retard": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ADDENDUM 13/10/2026. MEME DEFINITION RG-12 que partout ailleurs dans API-L7 (suivi.action_suivi, statut dans ActionSuivi::STATUTS_OUVERTS, echeance < aujourd'hui), groupee ICI par filiale_id plutot que par responsable_id."
+          },
+          "nouveaux_clients": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ADDENDUM 13/10/2026 — DECISION ECRITE ICI, AUCUNE RG NE LA NOMME : nombre de core.tiers de la filiale dont converti_at est NON NUL et tombe dans la fenetre [?du, ?au] (borne absente = pas de borne sur ce cote). Lecture la plus litterale de « nouveaux clients sur la periode » compte tenu des colonnes reellement disponibles sur core.tiers — A CONFIRMER, voir rapport de livraison de la mission BACKEND-suivi du 13/10/2026."
+          },
+          "dg": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UtilisateurResume"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ADDENDUM 14/10/2026. Titulaire du role dg_filiale de cette filiale. PLUSIEURS comptes peuvent porter ce role pour une meme filiale (etat constate en base de dev) : DEPARTAGE DETERMINISTE PAR id LE PLUS ANCIEN (docs/decisions.md). null si aucun titulaire."
+          },
+          "ville": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100,
+            "description": "ADDENDUM 14/10/2026. core.filiale.ville. null si non renseignee."
+          },
+          "pistes_par_statut": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PisteParStatut"
+            },
+            "description": "ADDENDUM 14/10/2026. MEME AGREGATION que TableauBordEquipeSuivi.pistes_par_statut (schema PisteParStatut, pistes non archivees), GROUPEE ICI PAR filiale_id (TOUS les commerciaux de la filiale) plutot que par equipe/porteur. Une ligne par statut REELLEMENT PRESENT, au plus HUIT."
+          },
+          "evolution_mensuelle": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MoisEvolutionDevis"
+            },
+            "description": "ADDENDUM 14/10/2026. SIX MOIS de la MEME DEFINITION QUE l'evolution_mensuelle racine de TableauBordGroupeSuivi (ModulesCoreServicesIndicateursCommerciaux::evolutionMensuelleParFiliale(), generalisation de evolutionMensuelle() groupee EN PLUS PAR filiale_id), SCOPEE A CETTE SEULE FILIALE. UNE SEULE requete groupee SUPPLEMENTAIRE POUR TOUTES LES FILIALES DU PERIMETRE (ET-P03, jamais une requete par filiale)."
+          },
+          "meilleur_commercial": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MeilleurCommercialConsolidation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ADDENDUM 14/10/2026. Le commercial de la filiale au taux de transformation le plus eleve sur la periode (argmax EN PHP sur ModulesCoreServicesIndicateursCommerciaux::parPorteur(), UN SEUL APPEL POUR TOUS LES COMMERCIAUX DU PERIMETRE). null si la filiale n'a aucun commercial ou qu'aucun n'a de taux defini (denominateur 0 partout)."
+          },
+          "situation": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "vigilance",
+              "attention"
+            ],
+            "description": "ADDENDUM 14/10/2026 — DECISION ASSUMEE, AUCUNE RG NE LA NOMME (docs/decisions.md, 14/10/2026). Compare le taux de transformation de la filiale a la moyenne du perimetre (totaux.taux_transformation) et le ratio actions_en_retard/max(pistes,1) a des seuils fixes (10% / 25%), ARITHMETIQUE ENTIERE EN DIX-MILLIEMES (intdiv), JAMAIS un flottant. Voir docs/decisions.md pour la formule complete (trois branches : moyenne du perimetre indefinie, filiale sans taux defini, cas general)."
+          },
+          "points_attention": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+              "$ref": "#/components/schemas/PointAttentionConsolidation"
+            },
+            "description": "ADDENDUM 14/10/2026 — DECISION ASSUMEE (docs/decisions.md). BORNE A TROIS PAR CONSTRUCTION, un signal par type, un signal absent n'apparait PAS (tableau vide si les trois sont absents, JAMAIS une ligne 'Aucune alerte' generee cote serveur — le client l'affiche lui-meme). UNIQUEMENT des signaux suivi+core DEJA CALCULABLES, JAMAIS une grandeur de pilotage (ADR-L7-05) : (1) '{N} actions en retard, dont {M} chez {commercial}' si actions_en_retard > 0 ; (2) 'Piste dormante : {intitule} / derniere activite il y a {N} jours' (ou 'jamais'), RG-17, piste la plus dormante de la filiale ; (3) '{intitule} : devis en validation depuis {N} jours', le plus ancien core.devis.statut='en_validation' de la filiale. Un encart 'Ligne Formation / ticket moyen' figure sur la capture de reference (capture_groupe_detail_filiale.png) : IL N'EST PAS REPRODUIT, melanger une notion de pilotage (ticket moyen par categorie de solution) dans un tableau de bord suivi violerait ADR-L7-05 et CLAUDE.md regle 1 — omission ASSUMEE, voir docs/decisions.md."
           }
         }
       },
       "TotauxConsolidationSuivi": {
         "type": "object",
-        "description": "Totaux du perimetre effectif. CE SONT DES SOMMES DE LIGNES, jamais un agregat calcule independamment : deux chemins de calcul pour un meme total finiraient par diverger, et le premier a diverger serait celui que personne ne regarde.",
+        "description": "Totaux du perimetre effectif. CE SONT DES SOMMES DE LIGNES, jamais un agregat calcule independamment : deux chemins de calcul pour un meme total finiraient par diverger, et le premier a diverger serait celui que personne ne regarde.\n\nADDENDUM ADDITIF (13/10/2026) — QUATRE CHAMPS AJOUTES, MEME SOMME DE LIGNES que le reste de ce schema : commerciaux, portefeuille, actions_en_retard, nouveaux_clients.",
         "required": [
           "pistes",
           "pistes_gagnees",
@@ -1723,7 +3065,11 @@
           "devis_emis",
           "montant_devis_emis",
           "montant_devis_acceptes",
-          "taux_transformation"
+          "taux_transformation",
+          "commerciaux",
+          "portefeuille",
+          "actions_en_retard",
+          "nouveaux_clients"
         ],
         "properties": {
           "pistes": {
@@ -1752,18 +3098,40 @@
           },
           "taux_transformation": {
             "$ref": "#/components/schemas/IndicateurTaux"
+          },
+          "commerciaux": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ADDENDUM 13/10/2026. Somme de LigneConsolidationSuivi.commerciaux sur le perimetre effectif."
+          },
+          "portefeuille": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ADDENDUM 13/10/2026. Somme de LigneConsolidationSuivi.portefeuille sur le perimetre effectif."
+          },
+          "actions_en_retard": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ADDENDUM 13/10/2026. Somme de LigneConsolidationSuivi.actions_en_retard sur le perimetre effectif."
+          },
+          "nouveaux_clients": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ADDENDUM 13/10/2026. Somme de LigneConsolidationSuivi.nouveaux_clients sur le perimetre effectif."
           }
         }
       },
       "TableauBordGroupeSuivi": {
         "type": "object",
-        "description": "EF-12.3. AUCUNE GRANDEUR DE pilotage : le pipeline brut et pondere consolides sont rendus par GET /pilotage/previsions/groupe, et LE CLIENT COMPOSE LES DEUX ECRANS (ADR-L7-05). Deux appels au lieu d'un : la consequence est assumee et ecrite — deux resolutions de perimetre au lieu d'une, sur le chemin le plus expose du projet, ce qui aggrave mecaniquement ce que BUG-L1-12 mesure deja. Le client PEUT PARALLELISER ses deux appels ; le cout reseau reel est celui du plus lent, pas la somme.",
+        "description": "EF-12.3. AUCUNE GRANDEUR DE pilotage : le pipeline brut et pondere consolides sont rendus par GET /pilotage/previsions/groupe, et LE CLIENT COMPOSE LES DEUX ECRANS (ADR-L7-05). Deux appels au lieu d'un : la consequence est assumee et ecrite — deux resolutions de perimetre au lieu d'une, sur le chemin le plus expose du projet, ce qui aggrave mecaniquement ce que BUG-L1-12 mesure deja. Le client PEUT PARALLELISER ses deux appels ; le cout reseau reel est celui du plus lent, pas la somme.\n\nADDENDUM ADDITIF (mission BACKEND-suivi, 13/10/2026, ecart maquettes 13/15 « groupe ») — 'evolution_mensuelle' AJOUTE au niveau racine.\n\nADDENDUM ADDITIF (mission BI dirigeant_groupe, 15/10/2026, decision utilisateur explicite, docs/decisions.md) — 'pistes_a_fort_enjeu' AJOUTE au niveau racine : GENERALISATION DE TableauBordEquipeSuivi.pistes_a_fort_enjeu (14/10/2026) AU PERIMETRE EFFECTIF ENTIER DE CETTE CONSOLIDATION.",
         "required": [
           "devise_consolidation",
           "periode",
           "filiales_retenues",
           "totaux",
-          "par_filiale"
+          "par_filiale",
+          "evolution_mensuelle",
+          "pistes_a_fort_enjeu"
         ],
         "properties": {
           "devise_consolidation": {
@@ -1789,6 +3157,20 @@
               "$ref": "#/components/schemas/LigneConsolidationSuivi"
             },
             "description": "BORNE PAR CONSTRUCTION : une ligne par filiale du perimetre effectif, dix au plus (ET-P03). Chaque ligne porte son filiale_id, ce qui suffit au drill-down par les routes existantes de L2."
+          },
+          "evolution_mensuelle": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MoisEvolutionDevis"
+            },
+            "description": "ADDENDUM 13/10/2026 (ecart maquettes 13/15 « groupe »). PROXY DIRECT de Modules\\\\Core\\\\Services\\\\IndicateursCommerciaux::evolutionMensuelle() sur le PERIMETRE EFFECTIF de cette consolidation (equipe_id et commercial_id toujours null) : MEME SOURCE EXACTE (core.devis seul, date_emission/date_acceptation) que GET /suivi/indicateurs/evolution-mensuelle, AUCUN second calcul. REND LE SCHEMA MoisEvolutionDevis DEJA DEFINI (reutilise sans duplication), PAS le schema EvolutionMensuelleIndicateurs : celui-ci redoublerait jour_de_reference et filiales_retenues, deja publies a la racine de CETTE reponse. BORNE PAR CONSTRUCTION A SIX MOIS, SERIE COMPLETE ET ORDONNEE du plus ancien au plus recent, un mois sans aucun devis y figure avec 0/0 (meme doctrine que MoisEvolutionDevis)."
+          },
+          "pistes_a_fort_enjeu": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PisteTableauBordResume"
+            },
+            "description": "ADDENDUM (mission BI dirigeant_groupe, 15/10/2026, decision utilisateur explicite, docs/decisions.md) — GENERALISATION DE TableauBordEquipeSuivi.pistes_a_fort_enjeu (14/10/2026) AU PERIMETRE EFFECTIF ENTIER DE CETTE CONSOLIDATION : les CINQ pistes NON ARCHIVEES au montant_devis_courant le plus eleve parmi TOUTES LES FILIALES RETENUES, TOUS COMMERCIAUX CONFONDUS (AUCUNE restriction par porteur_id, a la difference de la version equipe) — MEME SCHEMA (PisteTableauBordResume), MEME BORNE (cinq), MEME TRI (montant_devis_courant decroissant, les pistes sans devis en dernier), UNE SEULE requete groupee SUR TOUT LE PERIMETRE, JAMAIS une requete par filiale (ET-P03) : la liste est FUSIONNEE ET RETRIEE sur l'ensemble, pas cinq pistes par filiale concatenees."
           }
         }
       },
@@ -1925,6 +3307,13 @@
           },
           "couverture_decisionnelle_moyenne": {
             "$ref": "#/components/schemas/IndicateurTaux"
+          },
+          "par_commercial": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommercialIndicateursPerformance"
+            },
+            "description": "ADDITIF ET OPTIONNEL (Ecart 2, mission BACKEND-suivi, 12/10/2026) — ABSENT de 'required' : LA PROPRIETE N'APPARAIT DANS LA REPONSE QUE QUAND UNE CIBLE SE RESOUT, DANS CET ORDRE DE PRIORITE : (1) ?equipe_id FOURNI ET APPARTENANT AU PERIMETRE EFFECTIF -> decomposition PAR CETTE EQUIPE ; (2) SINON, responsable_commercial SANS ?equipe_id -> decomposition PAR SA PROPRE EQUIPE ; (3) SINON, ADDENDUM (mission BI dirigeant_groupe, 15/10/2026, decision utilisateur explicite, docs/decisions.md) — ?filiale_id FOURNI ET RESOLVANT EXACTEMENT UNE FILIALE DU PERIMETRE EFFECTIF (meme doctrine d'intersection que FilialeIdFiltre : hors perimetre -> filiale ignoree, pas d'erreur) -> decomposition PAR TOUS LES UTILISATEURS PORTANT LE ROLE 'commercial' DE CETTE FILIALE, TOUTES EQUIPES CONFONDUES (reproduit le tableau « Par commercial » de la capture 'filtre Burkina Faso', qui n'est pas scope a une equipe nommee). SINON (plusieurs filiales dans le perimetre effectif, ou aucune filiale/equipe ne s'y resout) LA CLE EST ABSENTE DU JSON, JAMAIS null NI []. Un client qui ne regenere pas ses types ne voit rien casser : AUCUN CHAMP EXISTANT N'EST RENOMME, RETIRE NI RETYPE par cet ajout."
           }
         }
       },
@@ -2168,9 +3557,14 @@
           "filiale",
           "jeu",
           "jour_de_reference",
+          "part_objectif",
+          "objectif_ca",
+          "ca_signe",
+          "ecart_absolu",
           "pipeline",
           "scores_perimes",
           "rythme_requis",
+          "realise_mois_courant",
           "par_ligne_offre"
         ],
         "properties": {
@@ -2187,6 +3581,66 @@
             "type": "string",
             "format": "date",
             "description": "JOUR CIVIL du serveur, DATE NUE, resolu par une source unique injectable. Il definit les mois restants du rythme requis et la peremption des scores ; sans lui, ni l'un ni l'autre n'est explicable (ET-P04)."
+          },
+          "realise_mois_courant": {
+            "type": "object",
+            "description": "AJOUTE (ex-absent). Quatre compteurs REELS bornes au mois calendaire en cours (pas depuis le debut du jeu), sources core UNIQUEMENT (core.activite via type_activite.compte_rdv RG-P12, core.historique_statut_piste en ajout seul RG-22) : AUCUNE table de suivi, ADR-L6-03 respecte. Sert les mini-barres 'Mon rythme' (X / Y ce mois) du tableau de bord commercial, X ici, Y = rythme_requis.*.",
+            "required": [
+              "rdv",
+              "offres",
+              "pistes",
+              "affaires"
+            ],
+            "properties": {
+              "rdv": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Activites de type compte_rdv=true, auteur = ce commercial, ce mois-ci."
+              },
+              "offres": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Devis emis (date_emission non nulle) ce mois-ci sur une piste de ce commercial, versions comprises."
+              },
+              "pistes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Entrees en pipeline (historique_statut_piste, nouveau_statut='en_cours') ce mois-ci pour ce commercial."
+              },
+              "affaires": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Gains (historique_statut_piste, nouveau_statut='gagnee') ce mois-ci pour ce commercial."
+              }
+            }
+          },
+          "part_objectif": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[01]\\.[0-9]{4}$",
+            "description": "pilotage.repartition_commercial.part du sujet, decimal(5,4) en CHAINE a quatre decimales. Memes semantique et champ que LigneCommercialPilotage.part_objectif (docs/calculs.md). null quand aucune ligne n'existe pour ce commercial dans le jeu resolu — EF-P6.4 n'est qu'un SHOULD."
+          },
+          "objectif_ca": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "ENTIER FCFA, part appliquee a jeu.objectif_ca par ARRONDI DEMI-SUPERIEUR en arithmetique entiere. null si part_objectif est null. AJOUTE (ex-absent) : le sujet d'un appel a /pilotage/tableaux-de-bord/commercial peut etre le commercial lui-meme (TableauDeBordPolicy::voirCommercial() l'autorise deja) ; sans ce champ, un commercial consultant SA PROPRE fiche ne pouvait voir ni son objectif ni son CA signe, alors que /responsable les publie pour la MEME grandeur des lors qu'un responsable regarde ce commercial. MEME CALCUL que LigneCommercialPilotage, jamais recalcule differemment."
+          },
+          "ca_signe": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ENTIER FCFA (docs/calculs.md § 7, RG-P15). Ce n'est PAS un null quand il vaut zero. AJOUTE (ex-absent), meme raison et meme calcul que objectif_ca ci-dessus."
+          },
+          "ecart_absolu": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "ca_signe moins objectif_ca, ENTIER FCFA SIGNE. null quand objectif_ca est null. AJOUTE (ex-absent), meme raison que ci-dessus."
           },
           "pipeline": {
             "$ref": "#/components/schemas/PipelineResume"
@@ -2777,6 +4231,301 @@
             "description": "Nombre de notifications de l'appelant dont lu_at IS NULL ET canal = 'application', compte APRES le Global Scope de filiale. Vaut 0 pour admin_groupe, toujours."
           }
         }
+      },
+      "MoisEvolutionDevis": {
+        "type": "object",
+        "description": "EF-12.4 ADDENDUM (Ecart 1, mission BACKEND-suivi, 12/10/2026). UN MOIS CIVIL de la serie 'Devis emis et acceptes par mois' de la maquette Ecran 14. MEMES DEFINITIONS EXACTES que devis_emis/IndicateursCommerciaux.taux_transformation.denominateur (date_emission non nulle) et que le numerateur de taux_transformation (statut='accepte', sur date_acceptation) — PAS un sous-ensemble filtre differemment, LA MEME DEFINITION, groupee par mois plutot qu'agregee sur toute la periode.\n\nADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur explicite) — 'devis_emis_montant' AJOUTE ADDITIVEMENT : AUCUN CHAMP EXISTANT N'EST RENOMME NI RETIRE (voir x-ruptures-de-compatibilite). CE CHAMP BENEFICIE A DEUX CONSOMMATEURS DE CE SCHEMA PARTAGE : GET /suivi/indicateurs/evolution-mensuelle (operationId=consulterEvolutionMensuelleIndicateurs, EXISTANT, INCHANGE PAR AILLEURS) ET GET /suivi/tableaux-de-bord/commercial/fiche (operationId=ficheCommercialeSuivi, NOUVEAU, qui en derive devis_emis_par_mois).",
+        "required": [
+          "mois",
+          "devis_emis",
+          "devis_emis_montant",
+          "devis_acceptes",
+          "devis_acceptes_montant"
+        ],
+        "properties": {
+          "mois": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+            "description": "Mois civil au format AAAA-MM (to_char PostgreSQL 'YYYY-MM'), jamais un nombre JSON.",
+            "examples": [
+              "2026-09"
+            ]
+          },
+          "devis_emis": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Nombre de devis dont date_emission tombe dans ce mois civil. 0 si aucun — JAMAIS un mois absent de la serie."
+          },
+          "devis_emis_montant": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ADDENDUM (mission BI commercial, 14/10/2026) — SOMME de total_ht (ENTIER FCFA sans centimes, CLAUDE.md article 6) sur LE MEME ENSEMBLE que 'devis_emis', PAS UNE SECONDE REQUETE (meme selectRaw groupe par mois). 0 si aucun devis emis ce mois civil."
+          },
+          "devis_acceptes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Nombre de devis de statut 'accepte' dont date_acceptation tombe dans ce mois civil. 0 si aucun."
+          },
+          "devis_acceptes_montant": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ADDENDUM (mission BI dirigeant_groupe, 15/10/2026) — SOMME de total_ht (ENTIER FCFA sans centimes, CLAUDE.md article 6) sur LE MEME ENSEMBLE que 'devis_acceptes' (statut='accepte', groupe par date_acceptation), PAS UNE SECONDE REQUETE (meme selectRaw groupe par mois), SYMETRIQUE de 'devis_emis_montant'. 0 si aucun devis accepte ce mois civil. Necessaire pour tracer la ligne « Devis acceptes » en FCFA (pas seulement en nombre) sur les graphiques des ecrans Indicateurs de performance et Vue consolidee du groupe."
+          }
+        }
+      },
+      "EvolutionMensuelleIndicateurs": {
+        "type": "object",
+        "description": "EF-12.4 ADDENDUM (Ecart 1, mission BACKEND-suivi, 12/10/2026). LIT core.devis SEUL (date_emission, date_acceptation, statut), N'ECRIT RIEN ET NE RECALCULE AUCUN AGREGAT DE GET /suivi/indicateurs : CE SONT LES DEUX MEMES SOURCES, mises en forme differemment (serie mensuelle plutot qu'agregat sur la periode).",
+        "required": [
+          "jour_de_reference",
+          "filiales_retenues",
+          "mois"
+        ],
+        "properties": {
+          "jour_de_reference": {
+            "type": "string",
+            "format": "date"
+          },
+          "filiales_retenues": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Nombre de filiales du perimetre effectif sur lesquelles porte la serie (meme perimetre que GET /suivi/indicateurs)."
+          },
+          "mois": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MoisEvolutionDevis"
+            },
+            "description": "BORNE PAR CONSTRUCTION A SIX MOIS (nombre de mois fixe par le serveur, non parametrable par le client a ce jour). LA SERIE EST COMPLETE ET ORDONNEE DU PLUS ANCIEN AU PLUS RECENT : les six derniers mois civils complets se terminant au mois courant, ou au mois de ?au si fourni. Un mois sans aucun devis y figure avec 0/0, JAMAIS un mois manquant."
+          }
+        }
+      },
+      "CommercialIndicateursPerformance": {
+        "type": "object",
+        "description": "EF-12.4 ADDENDUM (Ecart 2 « Par commercial », mission BACKEND-suivi, 12/10/2026). UNE LIGNE PAR MEMBRE DE L'EQUIPE RESOLUE (meme resolution que GET /suivi/tableaux-de-bord/equipe), QUATRE INDICATEURS SEULEMENT (la maquette Ecran 14 n'en montre pas six a ce niveau) : taux_transformation, delai_moyen_premier_contact_offre_jours, remise_moyenne_consentie_taux (JAMAIS la variante montant) et couverture_decisionnelle_moyenne. UN COMMERCIAL SANS AUCUNE DONNEE SUR UN INDICATEUR REND {valeur: null, numerateur: 0, denominateur: 0} POUR CET INDICATEUR, JAMAIS UNE LIGNE ABSENTE DE LA LISTE.",
+        "required": [
+          "commercial",
+          "taux_transformation",
+          "delai_moyen_premier_contact_offre_jours",
+          "remise_moyenne_consentie_taux",
+          "couverture_decisionnelle_moyenne"
+        ],
+        "properties": {
+          "commercial": {
+            "$ref": "#/components/schemas/UtilisateurResume"
+          },
+          "taux_transformation": {
+            "$ref": "#/components/schemas/IndicateurTaux"
+          },
+          "delai_moyen_premier_contact_offre_jours": {
+            "$ref": "#/components/schemas/IndicateurDelai"
+          },
+          "remise_moyenne_consentie_taux": {
+            "$ref": "#/components/schemas/IndicateurTaux"
+          },
+          "couverture_decisionnelle_moyenne": {
+            "$ref": "#/components/schemas/IndicateurTaux"
+          }
+        }
+      },
+      "FilialeResumeTableauBord": {
+        "type": "object",
+        "description": "ADDENDUM (mission BI dirigeant_groupe, 13/10/2026) — Identification MINIMALE d'une filiale dans une ligne de classement multi-filiale. DEUX CHAMPS, LISTE FERMEE, MEME DOCTRINE QUE TiersResumeTableauBord (id + raison_sociale seulement) : ni code ni devise ici — a la difference de FilialeResume (consolidation financiere par filiale, ou la devise conditionne le 409 d'ADR-L7-10), cette ligne identifie seulement a QUELLE filiale appartient un commercial, elle n'additionne aucun montant par filiale qui justifierait de publier la devise.",
+        "required": [
+          "id",
+          "raison_sociale"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "raison_sociale": {
+            "type": "string"
+          }
+        }
+      },
+      "LigneClassementCommercial": {
+        "type": "object",
+        "description": "ADDENDUM (mission BI dirigeant_groupe, 13/10/2026, decision utilisateur explicite) — une ligne de ClassementCommerciauxSuivi.classement : un commercial du perimetre de supervision avec ses grandeurs de performance et de flux financier. UN COMMERCIAL SANS AUCUNE DONNEE REND UNE LIGNE A ZERO PARTOUT (score_global=0, montant_devis_accepte=0, devis_emis={nombre:0, montant_total_ht:0}, taux_transformation={valeur:null, numerateur:0, denominateur:0}, portefeuille=0, actions_en_retard=0, comptes_non_travailles=0, activites_total=0), JAMAIS UNE LIGNE ABSENTE DE LA LISTE (meme philosophie que Modules\\\\Suivi\\\\Services\\\\ChargePortefeuille::pourCommerciaux() : « un commercial sans portefeuille est l'information cherchee »).",
+        "required": [
+          "commercial",
+          "filiale",
+          "score_global",
+          "evolution_rang",
+          "montant_devis_accepte",
+          "devis_emis",
+          "taux_transformation",
+          "portefeuille",
+          "actions_en_retard",
+          "comptes_non_travailles",
+          "activites_total"
+        ],
+        "properties": {
+          "commercial": {
+            "$ref": "#/components/schemas/UtilisateurResume"
+          },
+          "filiale": {
+            "$ref": "#/components/schemas/FilialeResumeTableauBord"
+          },
+          "score_global": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "ADDENDUM (14/10/2026, decision utilisateur explicite — reproduction fidele de capture_groupe_classement_commerciaux.png, formule publiee par la legende affichee en bas de la capture elle-meme, VERIFIEE ARITHMETIQUEMENT sur les treize lignes chiffrees) : 35 % devis_emis.montant_total_ht + 35 % taux_transformation + 30 % activites_total, CHAQUE CRITERE RAPPORTE AU MEILLEUR RESULTAT DU PERIMETRE EFFECTIF (MAX sur l'ensemble des commerciaux de 'classement', PAS un maximum theorique). ARITHMETIQUE ENTIERE DE BOUT EN BOUT (ADR-L7-09) : chaque ratio est TRONQUE en dix-milliemes (intdiv(valeur * 10000, max)), les poids sont appliques sur cette base entiere, et l'arrondi DEMI SUPERIEUR n'intervient qu'UNE SEULE FOIS, a la fin (Modules\\\\Suivi\\\\Services\\\\TableauDeBord::scoreGlobalParCommercial()). SI LE MAXIMUM D'UN CRITERE VAUT 0 SUR TOUT LE PERIMETRE EFFECTIF, SON RATIO VAUT 0 POUR TOUT LE MONDE. UN COMMERCIAL SANS DEVIS EMIS (taux_transformation.valeur null) RESTE CLASSE AVEC UN RATIO DE TRANSFORMATION A 0, JAMAIS EXCLU DU CALCUL. C'EST LA NOUVELLE COLONNE DE TRI DE 'classement', DECROISSANT (remplace montant_devis_accepte, voir x-ruptures-de-compatibilite version 2.0.0)."
+          },
+          "evolution_rang": {
+            "description": "ADDENDUM (14/10/2026, decision utilisateur explicite) — comparaison du rang de ce commercial dans LE MEME CLASSEMENT (meme formule score_global, memes commerciaux) RECALCULE SUR LA FENETRE DE 30 JOURS GLISSANTS PRECEDENTE, CONTIGUE A LA FENETRE COURANTE. null SI LE COMPTE N'EXISTAIT PAS ENCORE AU DEBUT DE CETTE FENETRE PRECEDENTE (created_at posterieur) — AUCUN DELTA INVENTE POUR UN COMMERCIAL NOUVELLEMENT ARRIVE, le frontend affiche alors un badge « Nouveau ». Sinon un objet EvolutionRangClassement : delta = rang_precedent - rang_actuel (positif = progression, '▲n' sur la capture ; negatif = recul, '▼n' ; 0 = rang inchange, '=', DISTINCT de null).",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EvolutionRangClassement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "montant_devis_accepte": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "LA GRANDEUR QUI REPOND DIRECTEMENT A « qui fait gagner le plus au groupe » — SOMME de core.devis.total_ht (ENTIER FCFA, CLAUDE.md article 6, AUCUN CENTIME) des devis de statut 'accepte' dont la piste est portee par ce commercial (core.piste.porteur_id), DANS LA FENETRE [?du, ?au] APPLIQUEE SUR date_acceptation (et non date_emission : c'est la date a laquelle le gain est acquis au groupe, pas celle a laquelle l'offre a ete envoyee). RESTE DISPONIBLE MAIS NE PILOTE PLUS L'ORDRE DE 'classement' DEPUIS LE 14/10/2026 (voir score_global et x-ruptures-de-compatibilite version 2.0.0) : AUCUN CHAMP N'EST RETIRE, SEUL LE TRI CHANGE."
+          },
+          "devis_emis": {
+            "$ref": "#/components/schemas/DevisEmisResume",
+            "description": "MEME DEFINITION EXACTE que DevisEmisResume ailleurs dans ce contrat (date_emission non nulle, fenetre sur date_emission), restreinte ici aux devis dont la piste est portee par ce commercial."
+          },
+          "taux_transformation": {
+            "$ref": "#/components/schemas/IndicateurTaux",
+            "description": "MEME DEFINITION EXACTE que LigneConsolidationSuivi.taux_transformation (devis ACCEPTES / devis EMIS, sur date_emission), ISSUE DU MEME APPEL GROUPE que Modules\\\\Core\\\\Services\\\\IndicateursCommerciaux::parPorteur() (EF-12.4 ADDENDUM, Ecart 2) — AUCUN SECOND CALCUL."
+          },
+          "portefeuille": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Nombre de comptes ACTIFS de ce commercial (suivi.affectation_compte, statut dans AffectationCompte::STATUTS_ACTIFS, RG-27) — Modules\\\\Suivi\\\\Services\\\\ChargePortefeuille::pourCommerciaux().comptes_actifs, REUTILISEE SANS SECOND CALCUL."
+          },
+          "actions_en_retard": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "MEME DEFINITION RG-12 que partout ailleurs dans ce contrat (suivi.action_suivi, statut dans ActionSuivi::STATUTS_OUVERTS, echeance < aujourd'hui), groupee par responsable_id — ChargePortefeuille::pourCommerciaux().actions_en_retard."
+          },
+          "comptes_non_travailles": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "MEME DEFINITION RG-28, EF-5.8 que partout ailleurs dans ce contrat (suivi.affectation_compte ACTIVE dont le tiers n'a enregistre aucune core.activite depuis delai_compte_non_travaille_jours, parametre de filiale) — ChargePortefeuille::pourCommerciaux().comptes_non_travailles."
+          },
+          "activites_total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Nombre de core.activite dont l'auteur (auteur_id) est ce commercial, DANS LA FENETRE [?du, ?au] APPLIQUEE SUR date_heure."
+          }
+        }
+      },
+      "EvolutionRangClassement": {
+        "type": "object",
+        "description": "ADDENDUM (14/10/2026, decision utilisateur explicite — reproduction fidele de capture_groupe_classement_commerciaux.png, colonne 'Evol.' et encart 'Plus fortes progressions') — rang_precedent du meme commercial dans LE MEME CLASSEMENT (meme formule score_global, memes commerciaux du perimetre) RECALCULE SUR LA FENETRE DE 30 JOURS GLISSANTS PRECEDENTE, CONTIGUE A LA FENETRE COURANTE (meme discipline que FicheCommercialeSuivi.evolution_30_jours). Le conteneur LigneClassementCommercial.evolution_rang est NULLABLE (voir sa description) ; CET OBJET NE L'EST PAS quand il est present.",
+        "required": [
+          "rang_precedent",
+          "delta"
+        ],
+        "properties": {
+          "rang_precedent": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Position (1 = premier) de ce commercial dans le classement recalcule sur la fenetre de 30 jours glissants precedente."
+          },
+          "delta": {
+            "type": "integer",
+            "description": "rang_precedent - rang_actuel. POSITIF = progression (badge '▲n' sur la capture), NEGATIF = recul ('▼n'), ZERO = rang inchange ('=') — UN RESULTAT VALIDE, DISTINCT DE evolution_rang=null (compte trop recent pour avoir existe au debut de la fenetre precedente)."
+          }
+        }
+      },
+      "ClassementCommerciauxSuivi": {
+        "type": "object",
+        "description": "ADDENDUM (mission BI dirigeant_groupe, 13/10/2026, decision utilisateur explicite) — GET /suivi/tableaux-de-bord/classement-commerciaux. Classement, par le serveur, des commerciaux du perimetre de supervision effectif du dirigeant_groupe appelant (plusieurs filiales, eventuellement restreint par ?filiale_id depuis le 14/10/2026), PAR score_global DECROISSANT (depuis le 14/10/2026 — etait montant_devis_accepte decroissant jusqu'au 13/10/2026, voir x-ruptures-de-compatibilite version 2.0.0) : « qui travaille le mieux, qui fait gagner le plus au groupe ».",
+        "required": [
+          "periode",
+          "filiales_retenues",
+          "classement"
+        ],
+        "properties": {
+          "periode": {
+            "$ref": "#/components/schemas/PeriodeAppliquee"
+          },
+          "filiales_retenues": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Nombre de filiales du perimetre effectif (perimetre de supervision INTERSECTE filialesActives('suivi'), LUI-MEME INTERSECTE AVEC ?filiale_id DEPUIS LE 14/10/2026 s'il est fourni — UN FILTRE N'ELARGIT JAMAIS UN PERIMETRE, voir FilialeIdFiltre et x-ruptures-de-compatibilite version 2.0.0)."
+          },
+          "classement": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LigneClassementCommercial"
+            },
+            "description": "DEJA TRIE PAR LE SERVEUR, PAR score_global DECROISSANT (depuis le 14/10/2026, remplace montant_devis_accepte decroissant — voir x-ruptures-de-compatibilite version 2.0.0) : ce n'est pas une liste brute a trier cote client, c'est le classement lui-meme. BORNE PAR CONSTRUCTION : une ligne par utilisateur portant le role 'commercial' dans une filiale du perimetre effectif, AUCUNE AUTRE BORNE (contrairement aux mini-listes de tableau de bord individuel comme mes_pistes_recentes) — un perimetre de supervision non vide mais sans aucun commercial (ou un filtre de periode qui n'exclut aucun commercial, seulement leurs donnees) REND [] ET NON UNE ERREUR."
+          }
+        }
+      },
+      "PointAttentionConsolidation": {
+        "type": "object",
+        "description": "ADDENDUM (mission BI dirigeant_groupe, 14/10/2026, decision utilisateur explicite, docs/decisions.md) — une ligne de LigneConsolidationSuivi.points_attention. UNE SEULE PROPRIETE VOLONTAIREMENT : un texte pret a afficher, jamais une structure a recomposer cote client (trois signaux possibles, UN SEUL CHAMP CHACUN, voir la description de points_attention pour le detail des trois formats).",
+        "required": [
+          "libelle"
+        ],
+        "properties": {
+          "libelle": {
+            "type": "string"
+          }
+        }
+      },
+      "MeilleurCommercialConsolidation": {
+        "type": "object",
+        "description": "ADDENDUM (14/10/2026) — LigneConsolidationSuivi.meilleur_commercial : argmax de taux_transformation parmi les commerciaux de la filiale sur la periode. Schema dedie (pas une reutilisation de LigneClassementCommercial, qui porte sept autres champs sans rapport avec cette ligne de consolidation).",
+        "required": [
+          "commercial",
+          "taux_transformation"
+        ],
+        "properties": {
+          "commercial": {
+            "$ref": "#/components/schemas/UtilisateurResume"
+          },
+          "taux_transformation": {
+            "$ref": "#/components/schemas/IndicateurTaux"
+          }
+        }
+      },
+      "LignePipelineParStatutFiliale": {
+        "type": "object",
+        "description": "ADDENDUM (mission BI dirigeant_groupe, 14/10/2026, decision utilisateur explicite, docs/decisions.md) — une ligne de TableauBordEquipeSuivi.pipeline_par_statut. MEME CONVENTION QUE PisteParStatut (un statut sans piste est ABSENT, pas rendu a zero) PLUS un montant : SCHEMA DEDIE (pas une extension de PisteParStatut, schema partage par d'autres appelants qui n'ont pas besoin du montant).",
+        "required": [
+          "statut",
+          "nombre",
+          "montant_devis_actif"
+        ],
+        "properties": {
+          "statut": {
+            "type": "string",
+            "enum": [
+              "qualification",
+              "en_cours",
+              "offre_emise",
+              "negociation",
+              "gagnee",
+              "perdue",
+              "abandonnee",
+              "veille"
+            ],
+            "description": "core.piste.statut, meme enumeration fermee que PisteParStatut.statut."
+          },
+          "nombre": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "montant_devis_actif": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "SOMME de montant_devis_courant (ARB-L7-02, MEME DEFINITION que PisteTableauBordResume.montant_devis_courant : le devis non-brouillon le plus recemment cree de chaque piste) des pistes de ce statut, scopee au meme perimetre que le reste de TableauBordEquipeSuivi (equipe ou filiale entiere)."
+          }
+        }
       }
     }
   },
@@ -2798,9 +4547,10 @@
       "GET /pilotage/tableaux-de-bord/commercial — ABSENT. Porte par EF-P8.1 (MUST).",
       "GET /pilotage/tableaux-de-bord/responsable — ABSENT. Porte par EF-P8.2 (MUST).",
       "GET /pilotage/tableaux-de-bord/direction — ABSENT. Porte par EF-P8.3 (MUST).",
-      "GET /pilotage/evolution-mensuelle — ABSENT. Porte par EF-P8.5 (MUST)."
+      "GET /pilotage/evolution-mensuelle — ABSENT. Porte par EF-P8.5 (MUST).",
+      "GET /suivi/indicateurs/evolution-mensuelle — ABSENT. AJOUTE le 12/10/2026 (mission BACKEND-suivi, EF-12.4 ADDENDUM) sur le meme fondement que GET /suivi/indicateurs ci-dessus."
     ],
-    "sens_2_total": "DOUZE CHEMINS SUR TREIZE SONT ABSENTS DE docs/api.md. C'EST UN DEFAUT DOCUMENTAIRE, PAS UNE INVENTION DE CONTRAT, et la nuance est la seule chose qui compte ici : chacun des douze est nomme, mot pour mot, par ARCHI-L7 standards.routes_imposees — qui ecrit « IMPOSEES, PAS PROPOSEES » et « API-L7 les publie telles quelles » — et chacun est adosse a une exigence NOMMEE du cahier des charges, dont HUIT SONT DES MUST. Aucun chemin de ce contrat n'a ete imagine pour faire bonne mesure : la regle « une route inventee est un besoin invente » est tenue par la tracabilite EF, pas par le silence. VOIR ECART-L7-05 : docs/api.md doit gagner une section L7, et le tech-lead n'a pas le droit d'ecrire dans docs/.",
+    "sens_2_total": "TREIZE CHEMINS SUR QUATORZE SONT ABSENTS DE docs/api.md (douze a la publication initiale du contrat, plus GET /suivi/indicateurs/evolution-mensuelle ajoute le 12/10/2026 sur le meme fondement qu'EF-12.4). C'EST UN DEFAUT DOCUMENTAIRE, PAS UNE INVENTION DE CONTRAT : chacun reste adosse a une exigence NOMMEE du cahier des charges. VOIR ECART-L7-05 : docs/api.md doit gagner une section L7, et le tech-lead n'a pas le droit d'ecrire dans docs/.",
     "sens_2_ecarts_de_forme": "AUCUN. Le seul chemin commun aux deux documents, GET /pilotage/previsions/groupe, est repris caractere pour caractere : ni /pilotage/previsions-groupe, ni /pilotage/consolidation, ni /pilotage/groupe/previsions. Publier un chemin concurrent la ou docs/api.md en publie un creerait deux verites pour une meme grandeur, et c'est precisement ce qu'ARCHI-L7 standards.routes_imposees._regle_de_reutilisation interdit.",
     "huit_chemins_volontairement_non_publies": "LES HUIT EXPORTS — /suivi/exports/prospects, /pistes, /activites, /actions, /devis et /pilotage/exports/pipeline, /cascade, /suivi-mensuel. Ils sont NOMMES par ARCHI-L7 et ABSENTS de docs/api.md. Ils sont decrits en entier dans x-exports et ne sont PAS publies dans 'paths'. Voir ARB-L7-07 et ECART-L7-02.",
     "aucune_route_delete": "VERIFIE : zero operation DELETE dans tout le contrat. Une notification se lit puis se purge (ADR-L7-06), elle ne se supprime pas a la main. Seuil ARCHI-L7 routes_DELETE_sous_notifications = 0.",
@@ -2865,9 +4615,10 @@
     {
       "id": "ARB-L7-04",
       "objet": "Les pistes dormantes et les scores perimes doivent-ils sortir en LISTE ou en NOMBRE ?",
-      "decision": "EN NOMBRE SEUL. Aucune liste n'est rendue par un tableau de bord.",
-      "justification": "Un tableau de bord n'est PAS paginable — paginer casserait les totaux, qui portent sur l'ensemble et non sur la page (ARCHI-L7 standards.pagination). Or une liste de pistes dormantes n'est PAS bornee par construction : elle peut compter des centaines de lignes sur une filiale de 500 pistes actives. Y rendre une liste serait le SEUL endroit du lot ou un ecran pourrait exploser en volume, et il n'aurait aucune protection. LE DRILL-DOWN N'OUVRE AUCUNE ROUTE NOUVELLE : GET /pistes (L2) et GET /pilotage/pipeline?score_perime= (L5, docs/api.md ligne 128) existent deja.",
-      "cout_accepte": "Le client fait un appel de plus pour afficher le detail. C'est le prix d'un ecran dont le volume est borne, et il est faible."
+      "decision": "EN NOMBRE SEUL, SAUF COMPLEMENT NOMME CI-DESSOUS. Aucune liste NON BORNEE n'est rendue par un tableau de bord.",
+      "justification": "Un tableau de bord n'est PAS paginable — paginer casserait les totaux, qui portent sur l'ensemble et non sur la page (ARCHI-L7 standards.pagination). Or une liste de pistes dormantes n'est PAS bornee par construction : elle peut compter des centaines de lignes sur une filiale de 500 pistes actives. Y rendre une liste NON BORNEE serait le SEUL endroit du lot ou un ecran pourrait exploser en volume, et il n'aurait aucune protection. LE DRILL-DOWN N'OUVRE AUCUNE ROUTE NOUVELLE : GET /pistes (L2) et GET /pilotage/pipeline?score_perime= (L5, docs/api.md ligne 128) existent deja.",
+      "cout_accepte": "Le client fait un appel de plus pour afficher le detail complet. C'est le prix d'un ecran dont le volume est borne, et il est faible.",
+      "complement_12_10_2026": "MISSION BACKEND-suivi, ecart maquette « Tableau de bord de l'equipe ». CETTE DECISION N'EST PAS ANNULEE : PistesDormantesResume.nombre RESTE LA SEULE VERITE DU TOTAL, et aucune liste NON BORNEE n'est ajoutee. CE QUI EST AJOUTE EST UNE AUTRE CHOSE : PistesDormantesResume.liste, BORNEE A CINQ LIGNES PAR CONSTRUCTION — LA MEME BORNE QUE mes_pistes_recentes (ARB-L7-12), qui existait DEJA au moment de cette decision sans qu'ARB-L7-04 la mentionne, parce qu'une mini-liste bornee n'est PAS « la liste non bornee » que ce ADR refusait. Le meme raisonnement vaut desormais pour comptes_non_travailles_liste et conversions_en_attente (racine de TableauBordEquipeSuivi), ajoutes par la meme mission."
     },
     {
       "id": "ARB-L7-05",
@@ -3049,6 +4800,67 @@
       "origine": "ARCHI-L7-ADDENDUM, ADR-L7-11.",
       "objet": "Les deux routes de consolidation : mecanisme tranche, avertissement bloquant retire, cause (1) du 403 retiree.",
       "impact_client": "REEL sur la lecture du contrat, NUL sur le comportement : aucune de ces routes n'est implementee. Ce que dev-frontend doit retenir tient en une phrase : X-FILIALE-ID RETRECIT LA CONSOLIDATION, le client qui veut le groupe ne l'envoie pas."
+    },
+    {
+      "version": "1.2.0",
+      "date": "2026-10-12",
+      "origine": "mission BACKEND-suivi — ecart maquette « Ecran 11 : Tableau de bord de l'equipe » (responsable_commercial) identifie le 12/10/2026 entre GET /suivi/tableaux-de-bord/equipe et la maquette de reference.",
+      "objet": "GET /suivi/tableaux-de-bord/equipe (operationId=tableauDeBordEquipeSuivi) complete ADDITIVEMENT. AUCUN CHAMP EXISTANT N'EST RENOMME, RETIRE NI RETYPE.",
+      "detail": "CINQ PROPRIETES RACINE AJOUTEES a TableauBordEquipeSuivi : pistes_par_statut (list<PisteParStatut>, schema REUTILISE sans modification), actions_en_retard (integer, total equipe), comptes_non_travailles (integer, total equipe, MEME SERVICE que TableauBordCommercialSuivi.comptes_non_travailles), comptes_non_travailles_liste (list<CompteNonTravailleResume>, 5 lignes au plus, NOUVEAU schema), conversions_en_attente (list<ConversionEnAttenteResume>, 5 lignes au plus, NOUVEAU schema, lecture pure de RG-25/ADR-L2-04). QUATRE PROPRIETES AJOUTEES a ActivitesParCommercial (portefeuille, actions_en_retard, pistes_actives, devis_emis — ce dernier reutilisant DevisEmisResume). UNE PROPRIETE AJOUTEE a PistesDormantesResume (liste, list<PisteDormanteResume>, 5 lignes au plus, NOUVEAU schema) — voir le complement du 12/10/2026 sur ARB-L7-04 : ce n'est pas une annulation de cette decision, c'est son complement nomme. DEUX NOUVEAUX SCHEMAS SUPPLEMENTAIRES : PisteDormanteResume et CompteNonTravailleResume, ConversionEnAttenteResume (listes ci-dessus).",
+      "impact_client": "NUL SUR LE COMPORTEMENT EXISTANT : un client ecrit pour la version 1.1.0 continue de lire les memes cles aux memes emplacements, avec les memes valeurs. REEL SUR LA GENERATION DE TYPES : un client qui regenere ses types depuis ce contrat gagne les nouvelles proprietes (certaines marquees 'required' parce que le serveur les rend desormais TOUJOURS, meme a zero ou liste vide — JAMAIS omises) ; un client qui ne regenere pas ses types ne voit RIEN CASSER, il ignore simplement les champs qu'il ne consomme pas encore. Aucun code d'erreur, aucune route, aucune Policy n'est modifie par cet addendum."
+    },
+    {
+      "version": "1.3.0",
+      "date": "2026-10-12",
+      "origine": "mission BACKEND-suivi — ecarts maquette « Ecran 14 : Indicateurs de performance » (responsable_commercial) identifies entre GET /suivi/indicateurs et la maquette de reference : (1) absence de serie mensuelle 'Devis emis et acceptes par mois', (2) absence de decomposition 'Par commercial'.",
+      "objet": "DEUX AJOUTS PUREMENT ADDITIFS, AUCUN CHAMP EXISTANT N'EST RENOMME, RETIRE NI RETYPE.",
+      "detail": "(1) NOUVELLE OPERATION GET /suivi/indicateurs/evolution-mensuelle (operationId=consulterEvolutionMensuelleIndicateurs), NOUVEAUX SCHEMAS EvolutionMensuelleIndicateurs et MoisEvolutionDevis. (2) NOUVELLE PROPRIETE OPTIONNELLE 'par_commercial' sur IndicateursCommerciaux (GET /suivi/indicateurs, operationId=consulterIndicateursCommerciaux inchange), ABSENTE de 'required', PRESENTE UNIQUEMENT QUAND UNE EQUIPE SE RESOUT ; NOUVEAU SCHEMA CommercialIndicateursPerformance, qui reutilise SANS MODIFICATION les schemas IndicateurTaux, IndicateurDelai et UtilisateurResume deja geles.",
+      "impact_client": "NUL SUR LE COMPORTEMENT EXISTANT : un client ecrit pour la version 1.2.0 continue de lire GET /suivi/indicateurs aux memes cles, aux memes emplacements, avec les memes valeurs — 'par_commercial' est absent tant qu'aucune equipe ne se resout, et sa presence n'affecte aucun des six champs existants. REEL SUR LA GENERATION DE TYPES : un client qui regenere ses types depuis ce contrat gagne la nouvelle route et la nouvelle propriete optionnelle ; un client qui ne regenere pas ne voit rien casser."
+    },
+    {
+      "version": "1.4.0",
+      "date": "2026-10-14",
+      "origine": "mission BI commercial — ecran « Fiche commerciale », capture d'ecran precise fournie par l'utilisateur (decision directe en conversation, PAS une reprise automatique de maquette).",
+      "objet": "TROIS AJOUTS, TOUS ADDITIFS. AUCUN CHEMIN EXISTANT N'EST RETIRE, AUCUN CHAMP EXISTANT N'EST RENOMME NI RETYPE.",
+      "detail": "(1) NOUVELLE OPERATION GET /suivi/tableaux-de-bord/commercial/fiche (operationId=ficheCommercialeSuivi), MEME GROUPE DE MIDDLEWARE ET MEME POLICY QUE tableauDeBordCommercialSuivi/frequenceActivitesCommercialSuivi (TableauDeBordPolicy::voirCommercial(), AUCUNE AUTORISATION NOUVELLE). NOUVEAU SCHEMA RACINE FicheCommercialeSuivi ET DOUZE SCHEMAS AUXILIAIRES (VariationPourcentage, EvolutionComparee, EvolutionIndicateurTaux, EvolutionIndicateurDelai, KpiTauxTransformationFicheCommerciale, KpiActionsEnRetardFicheCommerciale, KpisFicheCommerciale, RattachementActiviteFicheCommerciale, DerniereActiviteFicheCommerciale, MoisTransformationFicheCommerciale, MoisDevisEmisFicheCommerciale, Evolution30JoursFicheCommerciale) — AUCUN NE REMPLACE UN SCHEMA EXISTANT, PLUSIEURS CHAMPS REUTILISENT LES SCHEMAS DEJA GELES UtilisateurResume/EquipeResume/FilialeResume/IndicateurTaux/IndicateurDelai/TypeActiviteResume/PisteTableauBordResume SANS LES MODIFIER. (2) MoisEvolutionDevis GAGNE LE CHAMP ADDITIF 'devis_emis_montant' (desormais 'required' : le serveur le rend TOUJOURS) — CE SCHEMA EST PARTAGE AVEC GET /suivi/indicateurs/evolution-mensuelle (operationId=consulterEvolutionMensuelleIndicateurs, EXISTANT, DONT AUCUN AUTRE CHAMP N'EST TOUCHE) : un client ecrit pour la version 1.3.0 de CETTE route continue de lire les memes cles aux memes emplacements et gagne SIMPLEMENT un champ qu'il peut ignorer. (3) Modules\\\\Suivi\\\\Services\\\\CouvertureDecisionnelle::pourPistes() GAGNE UN SECOND PARAMETRE OPTIONNEL $dateLimiteActivite (PAR DEFAUT null) — CHANGEMENT INTERNE AU CODE PHP, SANS AUCUNE SURFACE HTTP PROPRE (aucune route n'expose ce parametre directement) : signale ici par souci de tracabilite COMPLETE, PAS parce qu'il romprait un contrat HTTP. VERIFIE AVANT CET AJOUT : les DEUX SEULS appelants existants de cette methode (Modules\\\\Suivi\\\\Services\\\\TableauDeBord::couvertureMoyenne() et ::couvertureMoyenneParPorteur()) NE FOURNISSENT PAS ce second parametre et NE VOIENT DONC AUCUNE DIFFERENCE ; l'interface partagee avec Pilotage (Modules\\\\Core\\\\Contracts\\\\FournisseurCouvertureDecisionnelle::pourPiste(int): ?string) N'EST PAS TOUCHEE.",
+      "ecart_de_versionnage_signale_sans_etre_corrige_retroactivement": "info.version de ce contrat affichait encore '1.2.0' IMMEDIATEMENT AVANT CETTE ENTREE, ALORS QUE L'HISTORIQUE CI-DESSUS PORTE DEJA UNE ENTREE '1.3.0' (12/10/2026, evolution-mensuelle) ET QUE LE CORPS DU CONTRAT CONTIENT DEJA DEUX OPERATIONS SUPPLEMENTAIRES NON VERSIONNEES ICI : classementCommerciauxSuivi (13/10/2026) et frequenceActivitesCommercialSuivi (14/10/2026), TOUTES DEUX DEJA LIVREES ET TESTEES (voir leurs propres descriptions inline, qui documentent leur decision la ou x-ruptures-de-compatibilite aurait du le faire). CETTE MISSION NE RECONSTRUIT PAS RETROACTIVEMENT CES DEUX ENTREES MANQUANTES (le risque d'inventer une date ou un detail non verifie serait pire que le trou constate) : LE TECH-LEAD EST LE DESTINATAIRE NATUREL DE CE SIGNALEMENT, a traiter dans un addendum dedie plutot que par un dev-backend qui comblerait un historique qu'il n'a pas vecu. info.version passe directement a '1.4.0' (SEMANTIQUE : additif, donc MINEUR, en continuite du dernier chiffre REELLEMENT PUBLIE ici, 1.3.0).",
+      "impact_client": "NUL SUR LE COMPORTEMENT DES ROUTES EXISTANTES : aucune route geree avant cette mission ne change de forme sauf l'ajout additif de 'devis_emis_montant' decrit au point (2), qu'un client peut ignorer sans rien casser. REEL SUR LA GENERATION DE TYPES : un client qui regenere ses types gagne la nouvelle route et les nouveaux schemas ; un client qui ne regenere pas ne voit rien casser."
+    },
+    {
+      "version": "1.5.0",
+      "date": "2026-10-14",
+      "origine": "mission BI commercial — ecran « Fiche commerciale », capture d'ecran precise (capture d'ecrans/zenys-crm/capture_groupe_fiche_commercial.png), decision utilisateur explicite : le graphique principal « Frequence d'activite par semaine » manquait a GET /suivi/tableaux-de-bord/commercial/fiche.",
+      "objet": "UN SEUL AJOUT, PUREMENT ADDITIF. AUCUN CHEMIN EXISTANT N'EST RETIRE, AUCUN CHAMP EXISTANT N'EST RENOMME NI RETYPE.",
+      "detail": "NOUVELLE PROPRIETE 'frequence_hebdomadaire' (desormais 'required' : le serveur la rend TOUJOURS) sur FicheCommercialeSuivi (operationId=ficheCommercialeSuivi, GET /suivi/tableaux-de-bord/commercial/fiche, EXISTANT, AUCUN AUTRE CHAMP N'EST TOUCHE) : historique glissant de DIX semaines civiles ISO 8601 (semaine courante incluse), BORNE PAR CONSTRUCTION, ZERO-REMPLI, barres par type d'activite plus une moyenne glissante sur quatre semaines PAR POINT. NOUVEAU SCHEMA SemaineFrequenceFicheCommerciale, qui REUTILISE SANS MODIFICATION le schema ActivitesParType deja gele. DISTINCT ET SANS AUCUN IMPACT sur FrequenceActivitesCommercial (operationId=frequenceActivitesCommercialSuivi, GET /suivi/tableaux-de-bord/commercial/frequence-activites) : cette autre route, qui ne couvre que la semaine ou le mois EN COURS jour par jour, N'EST PAS TOUCHEE PAR CETTE MISSION. IMPLEMENTATION (Modules\\\\Suivi\\\\Services\\\\TableauDeBord::frequenceHebdomadaire()) : UNE SEULE REQUETE SQL GROUPEE PAR SEMAINE ET PAR TYPE (date_trunc('week', date_heure), meme convention que regulariteSemaines()), SUR UNE FENETRE DE 14 SEMAINES (10 affichees + 4 semaines de tampon, jamais affichees, necessaires pour que le PREMIER point affiche dispose lui aussi d'une moyenne glissante calculee sur de vraies donnees anterieures — voir docs/decisions.md, 14/10/2026). Arithmetique entiere de bout en bout (ADR-L7-09) : moyenne_glissante_4_semaines reutilise LA MEME FORMULE que kpis.activites_semaine.periode_precedente (Modules\\\\Suivi\\\\Services\\\\TableauDeBord::moyenneEntiere()), generalisee a chacun des dix points plutot qu'a la seule semaine courante.",
+      "impact_client": "NUL SUR LE COMPORTEMENT EXISTANT : un client ecrit pour la version 1.4.0 continue de lire GET /suivi/tableaux-de-bord/commercial/fiche aux memes cles, aux memes emplacements, avec les memes valeurs — 'frequence_hebdomadaire' est un champ en plus, qu'il peut ignorer. REEL SUR LA GENERATION DE TYPES : un client qui regenere ses types gagne le nouveau champ et le nouveau schema ; un client qui ne regenere pas ne voit rien casser."
+    },
+    {
+      "version": "1.6.0",
+      "date": "2026-10-14",
+      "origine": "Mission BI dirigeant_groupe, decision utilisateur explicite (reproduction fidele de capture_groupe_filiales.png et capture_groupe_detail_filiale.png).",
+      "objet": "LigneConsolidationSuivi : sept champs ajoutes (dg, ville, pistes_par_statut, evolution_mensuelle, meilleur_commercial, situation, points_attention). TableauBordEquipeSuivi : quatre champs racine ajoutes (nombre_equipes, pipeline_par_statut, pistes_a_fort_enjeu, actions_en_retard_semaine_precedente). ActivitesParCommercial : deux champs ajoutes (dynamique, taux_transformation). Nouveaux schemas PointAttentionConsolidation, MeilleurCommercialConsolidation, LignePipelineParStatutFiliale.",
+      "nature": "ADDITIF, NON UNE RUPTURE : aucun champ existant n'est retire ni retype sur aucun des trois schemas. Un client qui ignore ces ajouts continue de fonctionner a l'identique.",
+      "motif": "Reproduction fidele des deux captures d'ecran de reference fournies par l'utilisateur pour les pages /filiales (liste) et /filiales/:id (detail) du front CRM Groupe.",
+      "omission_assumee": "repartition_par_solution (ticket moyen / categorie de solution, visible sur capture_groupe_detail_filiale.png, encart 'Ligne Formation') N'EST PAS IMPLEMENTE : (1) melanger une notion de pilotage (ticket moyen) dans un tableau de bord suivi violerait ADR-L7-05 et CLAUDE.md regle 1 — refuse explicitement ; (2) core.piste_categorie_solution est une relation many-to-many (une piste peut porter plusieurs categories), aucune jointure fiable ne relie un devis a une seule categorie sans double-compter son montant — question remontee au rapport de livraison plutot que tranchee seule.",
+      "impact_client": "AUCUN pour les champs existants. Les nouveaux champs sont tous additifs et documentes individuellement sur leur schema."
+    },
+    {
+      "version": "2.0.0",
+      "date": "2026-10-14",
+      "origine": "Mission BI dirigeant_groupe, reproduction fidele de capture_groupe_classement_commerciaux.png sur /classement-commerciaux (frontend ClassementCommerciauxComponent), decision utilisateur explicite en conversation.",
+      "objet": "GET /suivi/tableaux-de-bord/classement-commerciaux (operationId=classementCommerciauxSuivi) : TROIS CHANGEMENTS SUR LigneClassementCommercial et ClassementCommerciauxSuivi, DONT UNE VRAIE RUPTURE DE COMPORTEMENT SUR LE TRI (pas seulement des ajouts additifs — c'est pourquoi la version MAJEURE passe a 2.0.0, et non 1.7.0).",
+      "nature": "RUPTURE ASSUMEE SUR LE TRI DE 'classement' (point 2 ci-dessous), ADDITIVE SUR LE RESTE (points 1, 3 et 4).",
+      "detail": "(1) NOUVEAU CHAMP 'score_global' (integer, 0-100, REQUIS) sur LigneClassementCommercial : 35 % devis_emis.montant_total_ht + 35 % taux_transformation + 30 % activites_total, chaque critere rapporte au meilleur resultat du perimetre effectif — formule publiee par la legende affichee en bas de la capture elle-meme, VERIFIEE ARITHMETIQUEMENT sur les treize lignes chiffrees de la capture (pas seulement les trois mises en avant). Arithmetique entiere de bout en bout (ADR-L7-09), arrondi demi superieur une seule fois a la fin. (2) RUPTURE : LE TRI DE 'classement' CHANGE DE montant_devis_accepte DECROISSANT (decision du 13/10/2026, documentee docs/decisions.md et dans ce contrat jusqu'a la veille) A score_global DECROISSANT — c'est desormais le rang affiche par la capture. montant_devis_accepte N'EST PAS RETIRE (toujours present, toujours calcule), IL NE PILOTE PLUS L'ORDRE. UN CLIENT QUI AURAIT CODE EN DUR UNE HYPOTHESE SUR L'ORDRE DE 'classement' (par exemple 'le premier element a le montant_devis_accepte le plus eleve') VERRAIT CETTE HYPOTHESE DEVENIR FAUSSE SANS ERREUR DE COMPILATION NI DE VALIDATION DE SCHEMA — C'EST POURQUOI CE CHANGEMENT EST DECLARE ICI PLUTOT QUE TRAITE COMME UN SIMPLE AJOUT, MEME SI AUCUN CHAMP N'EST RETYPE NI RENOMME. (3) NOUVEAU CHAMP 'evolution_rang' (REQUIS, VALEUR NULLABLE) sur LigneClassementCommercial, nouveau schema EvolutionRangClassement (rang_precedent, delta) : rang recalcule sur la fenetre de 30 jours glissants precedente, meme discipline que FicheCommercialeSuivi.evolution_30_jours. null si le compte n'existait pas encore au debut de cette fenetre precedente (compte 'Nouveau'). TROIS REQUETES GROUPEES SUPPLEMENTAIRES SEULEMENT, jamais une requete par commercial (ET-P03). (4) NOUVEAU PARAMETRE OPTIONNEL '?filiale_id' (FilialeIdFiltre, meme composant partage que GET /suivi/tableaux-de-bord/groupe et GET /suivi/indicateurs) : INTERSECTE le perimetre effectif — absent auparavant (le contrat disait explicitement 'AUCUN ?filiale_id ne vient l'intersecter'), desormais accepte. ABSENT de la requete : comportement STRICTEMENT INCHANGE (tout le perimetre de supervision).",
+      "impact_client": "REEL ET DELIBERE SUR LE POINT (2) : un client qui lisait 'classement[0]' en supposant implicitement le montant_devis_accepte le plus eleve doit regenerer ses types ET relire sa logique d'affichage — c'est le comportement voulu, le rang affiche doit desormais refleter score_global. NUL SUR LES CHAMPS EXISTANTS AUTREMENT : aucun champ n'est retire ni retype, 'montant_devis_accepte' reste lisible a la meme cle. ?filiale_id est ignorable par un client qui ne l'envoie pas. evolution_rang et score_global sont de nouveaux champs requis (la cle est toujours presente, sa valeur peut etre null pour evolution_rang) : un client qui regenere ses types les voit apparaitre ; un client qui ne regenere pas et lit le JSON brut sans valider son schema continue de fonctionner, les cles qu'il lisait deja n'ayant pas change de forme."
+    },
+    {
+      "version": "2.1.0",
+      "date": "2026-10-15",
+      "origine": "Mission BI dirigeant_groupe, reproduction fidele de capture_groupe_indicateurs_toutes.png, capture_groupe_indicateurs_filtre_burkina.png (page /indicateurs) et capture_groupe_vue_consolidee.png (page /vue-consolidee), decision utilisateur explicite en conversation.",
+      "objet": "TROIS AJOUTS, TOUS PUREMENT ADDITIFS. AUCUN CHEMIN EXISTANT N'EST RETIRE, AUCUN CHAMP EXISTANT N'EST RENOMME NI RETYPE NI RETIRE.",
+      "nature": "ADDITIF, NON UNE RUPTURE : contrairement a la version 2.0.0, aucun comportement existant (tri, resolution par defaut) n'est modifie pour un client qui n'utilise aucun des nouveaux ajouts.",
+      "detail": "(1) MoisEvolutionDevis gagne le champ ADDITIF 'devis_acceptes_montant' (desormais 'required' : le serveur le rend TOUJOURS), SYMETRIQUE de 'devis_emis_montant' (14/10/2026) — SOMME de total_ht sur le MEME ensemble que 'devis_acceptes', MEME REQUETE SQL, PAS UNE SECONDE. CE SCHEMA PARTAGE BENEFICIE A TROIS CONSOMMATEURS : GET /suivi/indicateurs/evolution-mensuelle (consulterEvolutionMensuelleIndicateurs, EXISTANT), le champ racine 'evolution_mensuelle' de GET /suivi/tableaux-de-bord/groupe (tableauDeBordGroupeSuivi, EXISTANT) et LigneConsolidationSuivi.evolution_mensuelle (PAR FILIALE, EXISTANT, Modules\\\\Core\\\\Services\\\\IndicateursCommerciaux::evolutionMensuelleParFiliale(), generalisee symetriquement). (2) GET /suivi/indicateurs (consulterIndicateursCommerciaux, EXISTANT) : 'par_commercial' GAGNE UNE TROISIEME CONDITION D'APPARITION, DISJOINTE DES DEUX EXISTANTES (?equipe_id fourni ; responsable_commercial implicite) — ?equipe_id ABSENT ET ?filiale_id FOURNI ET RESOLVANT EXACTEMENT UNE FILIALE DU PERIMETRE EFFECTIF (meme doctrine d'intersection que FilialeIdFiltre partout ailleurs dans ce contrat) : la decomposition porte alors sur TOUS les utilisateurs du role 'commercial' de cette filiale, TOUTES EQUIPES CONFONDUES (reproduit la capture 'filtre Burkina Faso', qui affiche un tableau 'Par commercial' scope a une filiale entiere et non a une equipe nommee). Modules\\\\Suivi\\\\Services\\\\TableauDeBord::parCommercial() est GENERALISEE pour accepter Equipe|Filiale (AVANT CETTE MISSION : Equipe seule) ; les DEUX BRANCHES EXISTANTES (equipe nommee, equipe implicite du responsable_commercial) restent STRICTEMENT PRIORITAIRES ET INCHANGEES — si aucune des trois conditions n'est remplie (notamment plusieurs filiales dans le perimetre effectif, ou ?filiale_id absent), 'par_commercial' reste ABSENT comme avant cette mission. (3) NOUVEAU CHAMP RACINE 'pistes_a_fort_enjeu' (ARRAY de PisteTableauBordResume, desormais 'required' : le serveur le rend TOUJOURS, liste vide possible) sur TableauBordGroupeSuivi (tableauDeBordGroupeSuivi, GET /suivi/tableaux-de-bord/groupe, EXISTANT) : GENERALISATION DE TableauBordEquipeSuivi.pistes_a_fort_enjeu (14/10/2026) AU PERIMETRE EFFECTIF ENTIER DE LA CONSOLIDATION GROUPE — MEME SCHEMA, MEME BORNE (cinq), MEME TRI (montant_devis_courant decroissant), mais TOUS COMMERCIAUX ET TOUTES FILIALES RETENUES CONFONDUS (aucune restriction par porteur_id, a la difference de la version equipe), UNE SEULE requete groupee sur tout le perimetre (ET-P03), JAMAIS une requete par filiale ni une concatenation de cinq pistes par filiale.",
+      "impact_client": "NUL SUR LE COMPORTEMENT EXISTANT : un client ecrit pour la version 2.0.0 continue de lire les memes cles, aux memes emplacements, avec les memes valeurs, pour TOUTES les routes touchees — 'devis_acceptes_montant' et 'pistes_a_fort_enjeu' sont des champs en plus qu'il peut ignorer ; 'par_commercial' n'apparait de facon supplementaire QUE pour un appel qui fournit desormais ?filiale_id seul sans ?equipe_id, combinaison qui ne produisait auparavant aucune decomposition (absence de cle, jamais une erreur). REEL SUR LA GENERATION DE TYPES : un client qui regenere ses types gagne les nouveaux champs et doit les marquer requis cote client (devis_acceptes_montant, pistes_a_fort_enjeu) ; un client qui ne regenere pas ne voit rien casser."
     }
   ]
 }

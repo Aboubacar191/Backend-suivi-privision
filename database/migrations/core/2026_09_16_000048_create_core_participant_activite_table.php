@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L2 § modele_donnees « core.participant_activite » —
+// ARCHI-L2 § modele_donnees « core_participant_activite » —
 // docs/schema-donnees.md lignes 311-312. Nature Commerciale.
 //
 // filiale_id present malgre le caractere de table de liaison : une table de
@@ -16,16 +16,16 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('core.participant_activite', function (Blueprint $table) {
+        Schema::create('core_participant_activite', function (Blueprint $table) {
             $table->id();
 
-            $table->foreignId('filiale_id')->constrained('core.filiale');
-            $table->foreignId('activite_id')->constrained('core.activite');
-            $table->foreignId('contact_id')->nullable()->constrained('core.contact');
-            $table->foreignId('utilisateur_id')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
+            $table->foreignId('activite_id')->constrained('core_activite');
+            $table->foreignId('contact_id')->nullable()->constrained('core_contact');
+            $table->foreignId('utilisateur_id')->nullable()->constrained('core_utilisateur');
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -39,20 +39,18 @@ return new class extends Migration
 
         // « l'un des deux » (schema ligne 312), donc exactement un, jamais
         // zero ni les deux.
-        DB::statement('ALTER TABLE core.participant_activite ADD CONSTRAINT chk_participant_activite_un_seul
-                       CHECK ((contact_id IS NOT NULL)::int + (utilisateur_id IS NOT NULL)::int = 1)');
+        DB::statement('ALTER TABLE core_participant_activite ADD CONSTRAINT chk_participant_activite_un_seul
+                       CHECK ((contact_id IS NOT NULL) <> (utilisateur_id IS NOT NULL))');
 
         DB::statement('CREATE UNIQUE INDEX uq_participant_contact
-                       ON core.participant_activite (activite_id, contact_id)
-                       WHERE contact_id IS NOT NULL');
+                       ON core_participant_activite (activite_id, contact_id)');
 
         DB::statement('CREATE UNIQUE INDEX uq_participant_utilisateur
-                       ON core.participant_activite (activite_id, utilisateur_id)
-                       WHERE utilisateur_id IS NOT NULL');
+                       ON core_participant_activite (activite_id, utilisateur_id)');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('core.participant_activite');
+        Schema::dropIfExists('core_participant_activite');
     }
 };

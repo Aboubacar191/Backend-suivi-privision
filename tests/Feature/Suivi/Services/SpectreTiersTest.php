@@ -55,7 +55,7 @@ class SpectreTiersTest extends TestCase
             ['fonction_decisionnelle_id' => $this->fonction->getKey(), 'contact_id' => $this->contact->getKey(), 'poids' => 3],
         ], $this->auteur);
 
-        $this->assertDatabaseHas('suivi.spectre_decision', [
+        $this->assertDatabaseHas('suivi_spectre_decision', [
             'tiers_id' => $this->tiers->getKey(),
             'poids' => 3,
         ]);

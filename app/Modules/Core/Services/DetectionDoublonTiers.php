@@ -14,7 +14,7 @@ use Modules\Core\Services\Resultats\CandidatDoublonTiers;
  *   - LEG RCCM (index simple) -> 409 'doublon_rccm_probable', CONFIRMABLE
  *     par confirmer_doublon=true. Ce drapeau NE DESACTIVE JAMAIS le leg nom.
  *
- * La recherche est soumise au Global Scope de core.tiers (nature
+ * La recherche est soumise au Global Scope de core_tiers (nature
  * Commerciale) : un homonyme d'une autre filiale n'est jamais revele
  * (CA-22, CA-32). $filialeId est en outre filtre EXPLICITEMENT pour que le
  * resultat reste correct meme hors contexte HTTP authentifie (commande,

@@ -15,7 +15,7 @@ use Illuminate\Contracts\Events\ShouldDispatchAfterCommit;
  * utilisateur authentifie, donc sans Global Scope utilisable ; ce que
  * l'ecouteur relit, il le relit explicitement et sous sa propre
  * responsabilite. tiers_id est AJOUTE au-dela du tableau de
- * docs/architecture.md : sans lui, l'ecouteur relirait core.piste pour un
+ * docs/architecture.md : sans lui, l'ecouteur relirait core_piste pour un
  * seul champ.
  */
 final class PisteQualifiee implements ShouldDispatchAfterCommit

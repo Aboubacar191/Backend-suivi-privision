@@ -5,9 +5,9 @@ namespace Tests\Unit\Architecture;
 use PHPUnit\Framework\TestCase;
 
 /**
- * ARCHI-L2 § ADR-L2-05 — « core ne lit JAMAIS suivi.ligne_devis, dans
+ * ARCHI-L2 § ADR-L2-05 — « core ne lit JAMAIS suivi_ligne_devis, dans
  * aucune configuration. » C'est ce qui rend l'installation « Pilocom seul »
- * possible (EF-P1.6) : core.devis se suffit a lui-meme, en-tete et totaux
+ * possible (EF-P1.6) : core_devis se suffit a lui-meme, en-tete et totaux
  * SAISIS, jamais recalcules a la lecture. Complement CIBLE au test generique
  * IsolationSuiviPilotageTest (qui cherche 'Modules\Suivi' et les motifs
  * 'suivi\.xxx') : verifie explicitement l'ABSENCE de la chaine
@@ -19,7 +19,7 @@ use PHPUnit\Framework\TestCase;
  * de test DEDIEE (hors de crm_pilocom_test, partagee par toute la suite) et
  * donc une configuration .env supplementaire — explicitement hors
  * perimetre de cette mission (« ne touche pas .env »). Ce test-ci verifie
- * la propriete la plus determinante (aucune lecture de suivi.ligne_devis)
+ * la propriete la plus determinante (aucune lecture de suivi_ligne_devis)
  * au niveau du CODE ; le test d'integration complet est signale comme
  * ambiguite/reste-a-faire pour l'ingenieur-devops (base ephemere dediee).
  */
@@ -49,7 +49,7 @@ class DevisAutonomeSansSuiviTest extends TestCase
             $contenu = file_get_contents($fichier);
 
             // Hors commentaires/docblocs : ces memes fichiers CITENT la
-            // regle (« core ne lit jamais suivi.ligne_devis ») pour
+            // regle (« core ne lit jamais suivi_ligne_devis ») pour
             // l'expliquer, ce qui serait sinon un faux positif.
             if ($contenu !== false && str_contains($this->codeSansCommentaires($contenu), 'ligne_devis')) {
                 $violations[] = basename($fichier);

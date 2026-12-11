@@ -79,7 +79,7 @@ class ExportsHttpTest extends TestCase
      */
     private function assertJournalExport(string $ressource, int $nombreLignes): void
     {
-        $ligne = DB::table('core.journal_audit')->where('action', 'export')->where('objet_type', $ressource)->latest('id')->first();
+        $ligne = DB::table('core_journal_audit')->where('action', 'export')->where('objet_type', $ressource)->latest('id')->first();
 
         $this->assertNotNull($ligne, "Aucune ligne de journal_audit pour l'export {$ressource}.");
 
@@ -323,7 +323,7 @@ class ExportsHttpTest extends TestCase
         ]);
 
         foreach (array_chunk($lots, 1000) as $lot) {
-            DB::table('suivi.action_suivi')->insert($lot);
+            DB::table('suivi_action_suivi')->insert($lot);
         }
 
         $reponse = $this->requeteAvec($this->commercial)->get('/api/v1/suivi/exports/actions');
@@ -370,7 +370,7 @@ class ExportsHttpTest extends TestCase
         ]);
 
         foreach (array_chunk($lots, 1000) as $lot) {
-            DB::table('suivi.action_suivi')->insert($lot);
+            DB::table('suivi_action_suivi')->insert($lot);
         }
 
         // DEUX CHRONOS SEPARES, POUR NE PAS SURESTIMER LE SERVEUR : la

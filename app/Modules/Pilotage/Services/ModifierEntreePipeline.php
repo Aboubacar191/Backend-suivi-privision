@@ -50,7 +50,7 @@ final class ModifierEntreePipeline
             if (str_contains($exception->getMessage(), self::CONTRAINTE_GEL)) {
                 throw new ConflitDonnees(
                     'entree_figee',
-                    "Cette modification a ete refusee par le gel de l'entree (RG-P04)."
+                    "Cette modification a ete refusee par le gel de l'entree."
                 );
             }
 
@@ -69,7 +69,7 @@ final class ModifierEntreePipeline
         if (in_array($entree->piste->statut, self::STATUTS_PISTE_CLOSE, true)) {
             throw new ConflitDonnees(
                 'piste_close',
-                "La piste #{$entree->piste_id} est close : la ligne d'offre principale n'est plus modifiable (RG-P02)."
+                "La piste #{$entree->piste_id} est close : la ligne d'offre principale n'est plus modifiable."
             );
         }
 
@@ -78,7 +78,7 @@ final class ModifierEntreePipeline
         if ($ligneOffre === null || $ligneOffre->filiale_id !== $entree->filiale_id || ! $ligneOffre->actif) {
             throw new DonneeInvalideMetier(
                 'ligne_offre_inactive',
-                "La ligne d'offre #{$ligneOffreId} est inactive ou n'appartient pas a cette filiale (RG-P02)."
+                "La ligne d'offre #{$ligneOffreId} est inactive ou n'appartient pas a cette filiale."
             );
         }
 

@@ -13,7 +13,7 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L4 § modele_donnees « suivi.article » — docs/schema-donnees.md
+ * ARCHI-L4 § modele_donnees « suivi_article » — docs/schema-donnees.md
  * lignes 511-515. Catalogue de la filiale (EF-11.x, RG-30, RG-31).
  *
  * Nature Commerciale, malgre les apparences d'un referentiel : elle porte
@@ -56,7 +56,7 @@ class Article extends Model
     /** @use HasFactory<ArticleFactory> */
     use HasFactory;
 
-    protected $table = 'suivi.article';
+    protected $table = 'suivi_article';
 
     protected $fillable = [
         'filiale_id',

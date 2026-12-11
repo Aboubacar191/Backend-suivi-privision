@@ -4,6 +4,7 @@ namespace Tests\Feature\Pilotage;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Modules\Core\Exceptions\ConflitDonnees;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Groupe;
 use Modules\Core\Models\Utilisateur;
@@ -129,6 +130,26 @@ class RevisionJeuHypothesesTest extends TestCase
 
         $this->assertSame('actif', $source->statut);
         $this->assertSame(1, HypotheseLigne::query()->where('jeu_id', $source->getKey())->count());
+    }
+
+    /**
+     * GARDE AJOUTEE le 26/10/2026 (ECART-L6-02 ferme) : EF-P6.6 parle de
+     * « verrouiller un jeu ACTIF » — un brouillon n'a pas besoin d'etre
+     * revise, il se modifie directement (PATCH, ECART-L6-01).
+     */
+    public function test_reviser_refuse_un_jeu_source_non_actif(): void
+    {
+        $source = JeuHypotheses::factory()->create(['filiale_id' => $this->filiale->getKey(), 'statut' => 'brouillon']);
+
+        $this->expectException(ConflitDonnees::class);
+
+        try {
+            $this->service->reviser($source);
+        } catch (ConflitDonnees $exception) {
+            $this->assertSame('jeu_non_actif', $exception->codeMetier);
+
+            throw $exception;
+        }
     }
 
     public function test_dupliquer_sur_la_periode_suivante_cree_un_jeu_sans_revision_de_id_avec_les_dates_decalees(): void

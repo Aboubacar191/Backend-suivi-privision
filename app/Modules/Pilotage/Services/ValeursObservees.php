@@ -10,7 +10,7 @@ use Modules\Pilotage\Models\SuiviPeriode;
 /**
  * EF-P6.8, RG-P19 — les QUATRE valeurs observees face aux hypotheses
  * saisies, et leur ecart. DERIVE A LA LECTURE (ADR-L6-03), a partir des
- * lignes DEJA PERSISTEES de pilotage.suivi_periode : aucune requete
+ * lignes DEJA PERSISTEES de pilotage_suivi_periode : aucune requete
  * supplementaire sur core.
  *
  * REGLE DU NULL (ADR-L5-06, reprise mot pour mot par ADR-L6-03) : un ratio
@@ -99,7 +99,7 @@ final class ValeursObservees
      * divise par un effectif, ca_signe / affaires), sans quoi RG-P19 ne
      * compare rien. Le montant moyen PLANIFIE par le jeu est donc
      * objectif_ca / Sigma(affaires), Sigma(affaires) etant CELUI QUE LA
-     * CASCADE A DEJA CALCULE (pilotage.cascade_calculee, ligne de TOTAL a
+     * CASCADE A DEJA CALCULE (pilotage_cascade_calculee, ligne de TOTAL a
      * ligne_offre_id NULL — Pilotage\Services\EnregistrementCascade). On ne
      * le recalcule jamais a la main ici : une moyenne PONDEREE par part
      * (Sigma ticket_i x part_i) est une statistique DIFFERENTE, qui ne

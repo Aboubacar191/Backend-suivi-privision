@@ -24,7 +24,7 @@ use Modules\Pilotage\Models\LigneOffreCategorie;
  * API-L5 tag « Entree au pipeline » — GET /pilotage/pistes/en-attente-entree
  * (RG-P03, EF-P3.4). ENSEMBLE DERIVE PAR DIFFERENCE, jamais une table
  * (AMB-L5-01) : pistes 'en_cours', non archivees, de la filiale du contexte,
- * SANS ligne pilotage.entree_pipeline.
+ * SANS ligne pilotage_entree_pipeline.
  *
  * PIEGE DE ROUTAGE (API-L5) : cette route est declaree dans routes/api.php
  * AVANT /pilotage/pistes/{id}/..., et {id} porte ->whereNumber('id') — deux
@@ -62,8 +62,8 @@ class PisteEnAttenteEntreeController extends ControllerAbstrait
             ->where('archive', false)
             ->whereNotExists(function ($sous): void {
                 $sous->selectRaw('1')
-                    ->from('pilotage.entree_pipeline')
-                    ->whereColumn('pilotage.entree_pipeline.piste_id', 'core.piste.id');
+                    ->from('pilotage_entree_pipeline')
+                    ->whereColumn('pilotage_entree_pipeline.piste_id', 'core_piste.id');
             })
             ->with(['tiers', 'porteur']);
 
@@ -90,9 +90,9 @@ class PisteEnAttenteEntreeController extends ControllerAbstrait
         $terme = '%'.$q.'%';
 
         $requete->where(function ($sous) use ($terme): void {
-            $sous->where('intitule', 'ilike', $terme)
+            $sous->where('intitule', 'like', $terme)
                 ->orWhereHas('tiers', function ($sousTiers) use ($terme): void {
-                    $sousTiers->where('raison_sociale', 'ilike', $terme);
+                    $sousTiers->where('raison_sociale', 'like', $terme);
                 });
         });
     }

@@ -118,7 +118,7 @@ final class CalculProbabilite
         if ($score < 0 || $score > 100) {
             throw new DonneeInvalideMetier(
                 'score_hors_bornes',
-                "Le score {$score} est hors des bornes 0..100 (RG-P08)."
+                "Le score {$score} est hors des bornes 0..100."
             );
         }
 
@@ -150,7 +150,7 @@ final class CalculProbabilite
         if (preg_match('/^\d\.\d{4}$/', $decimal) !== 1) {
             throw new DonneeInvalideMetier(
                 'format_probabilite_invalide',
-                "La probabilite '{$decimal}' ne respecte pas le format attendu a quatre decimales (RG-P08)."
+                "La probabilite '{$decimal}' ne respecte pas le format attendu a quatre decimales."
             );
         }
 

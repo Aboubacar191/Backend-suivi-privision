@@ -3,6 +3,7 @@
 namespace Modules\Core\Services;
 
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Modules\Core\Exceptions\DonneeInvalideMetier;
 use Modules\Core\Models\Devis;
@@ -12,12 +13,12 @@ use Modules\Core\Models\Tiers;
 /**
  * API-L7 operationId=consulterIndicateursCommerciaux (EF-12.4, Should) —
  * ARCHI-L7 § standards.structure_des_services_de_L7.core : « les six
- * indicateurs se calculent a partir de core SEUL — core.tiers, core.piste,
- * core.devis, core.activite — et le service vit donc dans CORE, consomme
+ * indicateurs se calculent a partir de core SEUL — core_tiers, core_piste,
+ * core_devis, core_activite — et le service vit donc dans CORE, consomme
  * par les deux modules sans etre reecrit par aucun ». CINQ DES SIX SONT ICI.
  *
  * LE SIXIEME, couverture_decisionnelle_moyenne, N'EST PAS CALCULE PAR CE
- * SERVICE : sa source est suivi.spectre_piste (Modules\Suivi\Services\
+ * SERVICE : sa source est suivi_spectre_piste (Modules\Suivi\Services\
  * CouvertureDecisionnelle, deja livre), et Core NE PEUT PAS reference
  * Modules\Suivi (CLAUDE.md regle 1, seuil references_de_module_dans_core).
  * C'est Modules\Suivi\Http\Controllers\TableauDeBordController::indicateurs()
@@ -32,8 +33,8 @@ use Modules\Core\Models\Tiers;
  *
  * ?type_activite_id ET ?categorie_solution_id SONT ACCEPTES PAR LE
  * CONTROLEUR (EF-12.6) MAIS N'ONT AUCUN EFFET ICI, ET C'EST ECRIT PLUTOT QUE
- * TU : aucun des six indicateurs ne derive de core.activite ni de
- * core.categorie_solution/suivi.article — un filtre qui les poserait sans
+ * TU : aucun des six indicateurs ne derive de core_activite ni de
+ * core_categorie_solution/suivi.article — un filtre qui les poserait sans
  * effet serait un piege pour le client (API-L7 description de
  * TypeActiviteIdFiltre : « cette absence d'effet est ECRITE plutot que
  * decouverte »).
@@ -54,6 +55,309 @@ final class IndicateursCommerciaux
             'ticket_moyen_devis_accepte' => $this->ticketMoyenDevisAccepte($perimetreEffectif, $filtres),
             ...$this->remiseMoyenneConsentie($perimetreEffectif, $filtres),
         ];
+    }
+
+    /**
+     * ADDENDUM (mission BACKEND-suivi, Ecart 1 « Devis emis et acceptes par
+     * mois », 12/10/2026) — API-L7 operationId=
+     * consulterEvolutionMensuelleIndicateurs, GET /suivi/indicateurs/
+     * evolution-mensuelle (EF-12.4 ADDENDUM). MEMES DEFINITIONS EXACTES que
+     * requeteDevisEmis()/requeteDevisAcceptes() ci-dessous (date_emission/
+     * date_acceptation, statut='accepte'), groupees PAR MOIS CIVIL plutot
+     * qu'agregees sur toute la periode : CE SONT LES DEUX MEMES REQUETES DE
+     * BASE, reutilisees telles quelles, auxquelles seul un selectRaw +
+     * groupBy sur le mois sont ajoutes.
+     *
+     * ANCRAGE, DECISION ECRITE ICI POUR NE PAS ETRE DEVINEE (aucune RG ne la
+     * nomme) : le DERNIER mois de la serie est le mois civil de
+     * $filtres['au'] s'il est fourni, SINON le mois civil COURANT
+     * (Carbon::now(), coherent avec 'jour_de_reference' deja rendu par
+     * TableauDeBord::indicateurs()). $filtres['du'] N'EST PAS UTILISE ICI :
+     * la fenetre est ENTIEREMENT determinee par $nombreMois et l'ancrage,
+     * jamais par une intersection avec ?du qui pourrait produire une fenetre
+     * plus etroite que $nombreMois, ambigue pour un graphique a nombre de
+     * barres fixe (6 sur la maquette).
+     *
+     * DEUX REQUETES AU TOTAL (devis emis, devis acceptes), CHACUNE GROUPEE
+     * PAR MOIS, JAMAIS une requete par mois. LA SERIE EST COMPLETE ET
+     * ORDONNEE, du plus ancien au plus recent : un mois sans aucun devis
+     * figure avec 0/0, jamais un mois manquant (meme doctrine que Modules\
+     * Pilotage\Services\TableauDeBord::evolutionMensuelle()/MoisEvolution,
+     * API-L7).
+     *
+     * ADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur
+     * explicite) — 'devis_emis_montant' AJOUTE ADDITIVEMENT (voir son
+     * commentaire plus bas) : AUCUNE REQUETE SUPPLEMENTAIRE, meme
+     * selectRaw que 'devis_emis'.
+     *
+     * ADDENDUM (mission BI dirigeant_groupe, 15/10/2026, decision
+     * utilisateur explicite) — 'devis_acceptes_montant' AJOUTE
+     * SYMETRIQUEMENT : SOMME de total_ht (ENTIER FCFA) sur le MEME ensemble
+     * que 'devis_acceptes' (statut='accepte', groupe par date_acceptation),
+     * MEME REQUETE, PAS UNE SECONDE (coalesce(sum(total_ht),0) ajoute au
+     * selectRaw de requeteDevisAcceptes() ci-dessous).
+     *
+     * @param  list<int>  $perimetreEffectif
+     * @param  array{equipe_id: int|null, commercial_id: int|null, du: string|null, au: string|null}  $filtres
+     * @return list<array{mois: string, devis_emis: int, devis_emis_montant: int, devis_acceptes: int, devis_acceptes_montant: int}>
+     */
+    public function evolutionMensuelle(array $perimetreEffectif, array $filtres, int $nombreMois = 6): array
+    {
+        $ancrage = $filtres['au'] !== null
+            ? Carbon::parse($filtres['au'])->startOfMonth()
+            : Carbon::now()->startOfMonth();
+
+        $moisListe = [];
+
+        for ($i = $nombreMois - 1; $i >= 0; $i--) {
+            $moisListe[] = $ancrage->copy()->subMonths($i)->format('Y-m');
+        }
+
+        if ($perimetreEffectif === []) {
+            return array_map(
+                fn (string $mois): array => ['mois' => $mois, 'devis_emis' => 0, 'devis_emis_montant' => 0, 'devis_acceptes' => 0, 'devis_acceptes_montant' => 0],
+                $moisListe
+            );
+        }
+
+        $filtresFenetre = [
+            'equipe_id' => $filtres['equipe_id'],
+            'commercial_id' => $filtres['commercial_id'],
+            'du' => $ancrage->copy()->subMonths($nombreMois - 1)->toDateString(),
+            'au' => $ancrage->copy()->endOfMonth()->toDateString(),
+        ];
+
+        $emisParMois = $this->requeteDevisEmis($perimetreEffectif, $filtresFenetre)
+            ->selectRaw("DATE_FORMAT(date_emission, '%Y-%m') as mois, count(*) as nombre, coalesce(sum(total_ht), 0) as montant")
+            ->groupByRaw("DATE_FORMAT(date_emission, '%Y-%m')")
+            ->toBase()
+            ->get()
+            ->keyBy('mois');
+
+        $acceptesParMois = $this->requeteDevisAcceptes($perimetreEffectif, $filtresFenetre)
+            ->selectRaw("DATE_FORMAT(date_acceptation, '%Y-%m') as mois, count(*) as nombre, coalesce(sum(total_ht), 0) as montant")
+            ->groupByRaw("DATE_FORMAT(date_acceptation, '%Y-%m')")
+            ->toBase()
+            ->get()
+            ->keyBy('mois');
+
+        return array_map(fn (string $mois): array => [
+            'mois' => $mois,
+            'devis_emis' => (int) ($emisParMois[$mois]->nombre ?? 0),
+            // ADDENDUM (mission BI commercial, 14/10/2026, decision
+            // utilisateur explicite) — CHAMP ADDITIF, AUCUN CHAMP EXISTANT
+            // RENOMME NI RETIRE (meme discipline que les ADDENDUM
+            // precedents de ce service) : SOMME de total_ht (ENTIER FCFA)
+            // sur le MEME ensemble que 'devis_emis', PAS UNE SECONDE
+            // REQUETE (coalesce(sum(total_ht),0) ajoute au selectRaw
+            // ci-dessus, dans la MEME requete groupee par mois).
+            'devis_emis_montant' => (int) ($emisParMois[$mois]->montant ?? 0),
+            'devis_acceptes' => (int) ($acceptesParMois[$mois]->nombre ?? 0),
+            // ADDENDUM (mission BI dirigeant_groupe, 15/10/2026, decision
+            // utilisateur explicite) — SYMETRIQUE de 'devis_emis_montant' :
+            // SOMME de total_ht sur le MEME ensemble que 'devis_acceptes',
+            // PAS UNE SECONDE REQUETE.
+            'devis_acceptes_montant' => (int) ($acceptesParMois[$mois]->montant ?? 0),
+        ], $moisListe);
+    }
+
+    /**
+     * ADDENDUM (mission BI dirigeant_groupe, 14/10/2026, decision
+     * utilisateur explicite, docs/decisions.md) — GENERALISATION
+     * d'evolutionMensuelle() ci-dessus : MEME ANCRAGE, MEME FENETRE DE
+     * $nombreMois MOIS, MEMES DEUX REQUETES DE BASE (date_emission non
+     * nulle / statut='accepte' sur date_acceptation), mais chacune GROUPEE
+     * EN PLUS PAR filiale_id — UNE SEULE requete groupee supplementaire
+     * POUR TOUTES LES FILIALES DU PERIMETRE A LA FOIS (jamais une requete
+     * par filiale, ET-P03/ADR-L3-03), consommee par Modules\Suivi\Services\
+     * TableauDeBord::groupe() pour LigneConsolidationSuivi.evolution_mensuelle
+     * (serie PAR FILIALE, a la difference d'evolutionMensuelle() qui agrege
+     * tout le perimetre en une seule serie).
+     *
+     * $filtres['equipe_id'] et $filtres['commercial_id'] NE SONT PAS
+     * APPLIQUES ICI (MEME DOCTRINE que parPorteur()) : cette methode sert
+     * un ecran dirigeant_groupe ou le perimetre EST deja filiale_id, jamais
+     * une equipe ou un commercial.
+     *
+     * ADDENDUM (mission BI dirigeant_groupe, 15/10/2026, decision
+     * utilisateur explicite) — 'devis_acceptes_montant' AJOUTE
+     * SYMETRIQUEMENT, MEME DEFINITION QU'evolutionMensuelle() ci-dessus,
+     * GROUPEE EN PLUS PAR filiale_id comme le reste de cette methode :
+     * AUCUNE REQUETE SUPPLEMENTAIRE, meme selectRaw que 'devis_acceptes'.
+     *
+     * @param  list<int>  $perimetreEffectif
+     * @param  array{equipe_id: int|null, commercial_id: int|null, du: string|null, au: string|null}  $filtres
+     * @return array<int, list<array{mois: string, devis_emis: int, devis_emis_montant: int, devis_acceptes: int, devis_acceptes_montant: int}>>
+     */
+    public function evolutionMensuelleParFiliale(array $perimetreEffectif, array $filtres, int $nombreMois = 6): array
+    {
+        $ancrage = $filtres['au'] !== null
+            ? Carbon::parse($filtres['au'])->startOfMonth()
+            : Carbon::now()->startOfMonth();
+
+        $moisListe = [];
+
+        for ($i = $nombreMois - 1; $i >= 0; $i--) {
+            $moisListe[] = $ancrage->copy()->subMonths($i)->format('Y-m');
+        }
+
+        $serieVide = array_map(
+            fn (string $mois): array => ['mois' => $mois, 'devis_emis' => 0, 'devis_emis_montant' => 0, 'devis_acceptes' => 0, 'devis_acceptes_montant' => 0],
+            $moisListe
+        );
+
+        if ($perimetreEffectif === []) {
+            return [];
+        }
+
+        $filtresFenetre = [
+            'equipe_id' => null,
+            'commercial_id' => null,
+            'du' => $ancrage->copy()->subMonths($nombreMois - 1)->toDateString(),
+            'au' => $ancrage->copy()->endOfMonth()->toDateString(),
+        ];
+
+        $emisParFilialeEtMois = $this->requeteDevisEmis($perimetreEffectif, $filtresFenetre)
+            ->selectRaw("filiale_id, DATE_FORMAT(date_emission, '%Y-%m') as mois, count(*) as nombre, coalesce(sum(total_ht), 0) as montant")
+            ->groupBy('filiale_id')
+            ->groupByRaw("DATE_FORMAT(date_emission, '%Y-%m')")
+            ->toBase()
+            ->get()
+            ->groupBy('filiale_id');
+
+        $acceptesParFilialeEtMois = $this->requeteDevisAcceptes($perimetreEffectif, $filtresFenetre)
+            ->selectRaw("filiale_id, DATE_FORMAT(date_acceptation, '%Y-%m') as mois, count(*) as nombre, coalesce(sum(total_ht), 0) as montant")
+            ->groupBy('filiale_id')
+            ->groupByRaw("DATE_FORMAT(date_acceptation, '%Y-%m')")
+            ->toBase()
+            ->get()
+            ->groupBy('filiale_id');
+
+        $resultats = [];
+
+        foreach ($perimetreEffectif as $filialeId) {
+            $emisParMois = ($emisParFilialeEtMois->get($filialeId) ?? collect())->keyBy('mois');
+            $acceptesParMois = ($acceptesParFilialeEtMois->get($filialeId) ?? collect())->keyBy('mois');
+
+            $resultats[$filialeId] = array_map(fn (string $mois): array => [
+                'mois' => $mois,
+                'devis_emis' => (int) ($emisParMois[$mois]->nombre ?? 0),
+                'devis_emis_montant' => (int) ($emisParMois[$mois]->montant ?? 0),
+                'devis_acceptes' => (int) ($acceptesParMois[$mois]->nombre ?? 0),
+                'devis_acceptes_montant' => (int) ($acceptesParMois[$mois]->montant ?? 0),
+            ], $moisListe);
+        }
+
+        return $resultats;
+    }
+
+    /**
+     * ADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur
+     * explicite) — expose EN LECTURE SEULE l'agregat (nombre, montant total
+     * HT) des devis EMIS d'un perimetre/filtres donnes, REUTILISANT
+     * requeteDevisEmis() SANS EN DUPLIQUER LA REQUETE DE BASE : methode
+     * PUBLIQUE ETROITE (une seule selectRaw ajoutee a la requete deja
+     * existante), preferee a un elargissement de visibilite de
+     * requeteDevisEmis() elle-meme — AUCUN appelant existant (tauxTransformation(),
+     * ticketMoyenDevisAccepte(), evolutionMensuelle()) n'est affecte par cet
+     * ajout.
+     *
+     * @param  list<int>  $perimetreEffectif
+     * @param  array{equipe_id: int|null, commercial_id: int|null, du: string|null, au: string|null}  $filtres
+     * @return array{nombre: int, montant_total_ht: int}
+     */
+    public function devisEmisAgregat(array $perimetreEffectif, array $filtres): array
+    {
+        if ($perimetreEffectif === []) {
+            return ['nombre' => 0, 'montant_total_ht' => 0];
+        }
+
+        $ligne = $this->requeteDevisEmis($perimetreEffectif, $filtres)
+            ->selectRaw('count(*) as nombre, coalesce(sum(total_ht), 0) as montant_total_ht')
+            ->toBase()
+            ->first();
+
+        return [
+            'nombre' => (int) ($ligne->nombre ?? 0),
+            'montant_total_ht' => (int) ($ligne->montant_total_ht ?? 0),
+        ];
+    }
+
+    /**
+     * ADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur
+     * explicite) — expose PUBLIQUEMENT, SANS LA DUPLIQUER, la FORME DE
+     * CALCUL d'un IndicateurTaux (arrondi demi-superieur en dix-milliemes,
+     * ADR-L7-09) a partir d'un numerateur et d'un denominateur DEJA CONNUS
+     * de l'appelant — indicateurTaux() reste PRIVEE et UNIQUE PROPRIETAIRE
+     * de la formule ; cette methode n'en est qu'un relais etroit, utilise
+     * par Modules\Suivi\Services\TableauDeBord::ficheCommerciale() pour
+     * deriver « taux par mois = devis_acceptes/devis_emis » a partir des
+     * DEUX COMPTEURS DEJA RENDUS par evolutionMensuelle(), SANS reecrire
+     * l'arithmetique une troisieme fois sur ce projet.
+     *
+     * @return array{valeur: string|null, numerateur: int, denominateur: int}
+     */
+    public function tauxDepuisCompteurs(int $numerateur, int $denominateur): array
+    {
+        return $this->indicateurTaux($numerateur, $denominateur);
+    }
+
+    /**
+     * ADDENDUM (mission BACKEND-suivi, Ecart 2 « Par commercial », 12/10/2026)
+     * — GENERALISATION de tauxTransformation(), delaiMoyenPremierContactOffre()
+     * et de la variante TAUX de remiseMoyenneConsentie() : MEME DEFINITION,
+     * MEME ARITHMETIQUE ENTIERE, mais GROUPEES PAR core_piste.porteur_id
+     * (le PORTEUR REEL, pas ?commercial_id) au lieu d'etre agregees sur tout
+     * le perimetre. N'AJOUTE AUCUNE QUATRIEME GRANDEUR : couverture_
+     * decisionnelle_moyenne vit dans suivi_spectre_piste et reste calculee
+     * par Modules\Suivi\Services\TableauDeBord (CLAUDE.md regle 1, Core NE
+     * PEUT PAS referencer Suivi).
+     *
+     * TROIS REQUETES AU TOTAL (une par grandeur), CHACUNE GROUPEE PAR
+     * porteur_id, JAMAIS une requete par commercial. $filtres['equipe_id']
+     * et $filtres['commercial_id'] NE SONT PAS APPLIQUES ICI : $porteurIds
+     * EST DEJA le perimetre exact demande (resolu par l'appelant, Modules\
+     * Suivi\Services\TableauDeBord, a partir de la MEME resolution d'equipe
+     * que TableauDeBord::equipe()) ; les reappliquer en plus serait soit
+     * redondant soit contradictoire si l'equipe a ete resolue IMPLICITEMENT
+     * (responsable_commercial sans ?equipe_id dans la requete).
+     *
+     * CHAQUE $porteurIds RECOIT UNE LIGNE, MEME SANS AUCUNE DONNEE (valeur
+     * null, numerateur et denominateur a 0) : JAMAIS UNE CLE ABSENTE, meme
+     * philosophie que Modules\Suivi\Services\ChargePortefeuille::
+     * pourCommerciaux() (« un commercial sans portefeuille est l'information
+     * cherchee »).
+     *
+     * @param  list<int>  $perimetreEffectif
+     * @param  array{equipe_id: int|null, commercial_id: int|null, du: string|null, au: string|null}  $filtres
+     * @param  list<int>  $porteurIds
+     * @return array<int, array{taux_transformation: array{valeur: string|null, numerateur: int, denominateur: int}, delai_moyen_premier_contact_offre_jours: array{valeur: int|null, numerateur: int, denominateur: int}, remise_moyenne_consentie_taux: array{valeur: string|null, numerateur: int, denominateur: int}}>
+     */
+    public function parPorteur(array $perimetreEffectif, array $filtres, array $porteurIds): array
+    {
+        if ($perimetreEffectif === [] || $porteurIds === []) {
+            return array_fill_keys($porteurIds, [
+                'taux_transformation' => $this->indicateurTauxVide(),
+                'delai_moyen_premier_contact_offre_jours' => $this->indicateurMontantVide(),
+                'remise_moyenne_consentie_taux' => $this->indicateurTauxVide(),
+            ]);
+        }
+
+        $tauxParPorteur = $this->tauxTransformationParPorteur($perimetreEffectif, $filtres, $porteurIds);
+        $delaiParPorteur = $this->delaiMoyenPremierContactOffreParPorteur($perimetreEffectif, $filtres, $porteurIds);
+        $remiseParPorteur = $this->remiseMoyenneConsentieTauxParPorteur($perimetreEffectif, $filtres, $porteurIds);
+
+        $resultats = [];
+
+        foreach ($porteurIds as $porteurId) {
+            $resultats[$porteurId] = [
+                'taux_transformation' => $tauxParPorteur[$porteurId] ?? $this->indicateurTauxVide(),
+                'delai_moyen_premier_contact_offre_jours' => $delaiParPorteur[$porteurId] ?? $this->indicateurMontantVide(),
+                'remise_moyenne_consentie_taux' => $remiseParPorteur[$porteurId] ?? $this->indicateurTauxVide(),
+            ];
+        }
+
+        return $resultats;
     }
 
     /**
@@ -84,7 +388,7 @@ final class IndicateursCommerciaux
             ))
             ->when($filtres['du'] !== null, fn ($requete) => $requete->whereDate('created_at', '>=', $filtres['du']))
             ->when($filtres['au'] !== null, fn ($requete) => $requete->whereDate('created_at', '<=', $filtres['au']))
-            ->selectRaw("count(*) as denominateur, count(*) filter (where statut in ('client', 'ancien_client')) as numerateur")
+            ->selectRaw("count(*) as denominateur, coalesce(sum(case when statut in ('client', 'ancien_client') then 1 else 0 end), 0) as numerateur")
             ->toBase()
             ->first();
 
@@ -108,7 +412,7 @@ final class IndicateursCommerciaux
         }
 
         $ligne = $this->requeteDevisEmis($perimetreEffectif, $filtres)
-            ->selectRaw("count(*) as denominateur, count(*) filter (where statut = 'accepte') as numerateur")
+            ->selectRaw("count(*) as denominateur, coalesce(sum(case when statut = 'accepte' then 1 else 0 end), 0) as numerateur")
             ->toBase()
             ->first();
 
@@ -136,7 +440,7 @@ final class IndicateursCommerciaux
         }
 
         $ligne = Piste::query()
-            ->whereIn('core.piste.filiale_id', $perimetreEffectif)
+            ->whereIn('core_piste.filiale_id', $perimetreEffectif)
             ->whereNotNull('date_premier_contact')
             ->when($filtres['commercial_id'] !== null, fn ($requete) => $requete->where('porteur_id', $filtres['commercial_id']))
             ->when($filtres['equipe_id'] !== null, fn ($requete) => $requete->whereHas(
@@ -152,10 +456,10 @@ final class IndicateursCommerciaux
                 'premiere_offre_par_piste',
                 'premiere_offre_par_piste.piste_id',
                 '=',
-                'core.piste.id'
+                'core_piste.id'
             )
-            ->whereColumn('premiere_offre_par_piste.premiere_offre', '>=', 'core.piste.date_premier_contact')
-            ->selectRaw('count(*) as denominateur, coalesce(sum(premiere_offre_par_piste.premiere_offre - core.piste.date_premier_contact), 0) as numerateur')
+            ->whereColumn('premiere_offre_par_piste.premiere_offre', '>=', 'core_piste.date_premier_contact')
+            ->selectRaw('count(*) as denominateur, coalesce(sum(DATEDIFF(premiere_offre_par_piste.premiere_offre, core_piste.date_premier_contact)), 0) as numerateur')
             ->toBase()
             ->first();
 
@@ -184,7 +488,7 @@ final class IndicateursCommerciaux
     /**
      * REMISE MOYENNE CONSENTIE, SOUS DEUX FORMES (ARCHI-L7 standards.
      * arithmetique_des_indicateurs, EF-12.4) — UN SEUL INDICATEUR, deux
-     * transports. core.devis.remise_globale est un POURCENTAGE stocke en
+     * transports. core_devis.remise_globale est un POURCENTAGE stocke en
      * chaine decimale a deux decimales (« 10.00 » = dix pour cent, JAMAIS un
      * montant — commentaire de Modules\Core\Models\Devis). CONVERSION EN
      * DIX-MILLIEMES SANS FLOTTANT : remise_e4 = round(remise_globale x 100),
@@ -273,6 +577,137 @@ final class IndicateursCommerciaux
             ))
             ->when($filtres['du'] !== null, fn ($requete) => $requete->whereDate('date_acceptation', '>=', $filtres['du']))
             ->when($filtres['au'] !== null, fn ($requete) => $requete->whereDate('date_acceptation', '<=', $filtres['au']));
+    }
+
+    /**
+     * ADDENDUM (Ecart 2, 12/10/2026) — GENERALISATION de tauxTransformation()
+     * PAR core_piste.porteur_id. JOINT core_piste (necessaire pour exposer
+     * porteur_id au SELECT/GROUP BY, ce que whereHas() ne permet pas :
+     * requeteDevisEmis() ne peut donc pas etre reutilisee ici). CHAQUE
+     * COLONNE EST QUALIFIEE (core_devis.statut / core_piste.porteur_id) :
+     * 'statut' et 'filiale_id' existent SUR LES DEUX TABLES jointes, piege
+     * deja rencontre deux fois sur ce projet (SQLSTATE 42702).
+     *
+     * @param  list<int>  $perimetreEffectif
+     * @param  array{equipe_id: int|null, commercial_id: int|null, du: string|null, au: string|null}  $filtres
+     * @param  list<int>  $porteurIds
+     * @return array<int, array{valeur: string|null, numerateur: int, denominateur: int}>
+     */
+    private function tauxTransformationParPorteur(array $perimetreEffectif, array $filtres, array $porteurIds): array
+    {
+        $lignes = Devis::query()
+            ->whereIn('core_devis.filiale_id', $perimetreEffectif)
+            ->whereNotNull('core_devis.date_emission')
+            ->join('core_piste', 'core_piste.id', '=', 'core_devis.piste_id')
+            ->whereIn('core_piste.porteur_id', $porteurIds)
+            ->when($filtres['du'] !== null, fn ($requete) => $requete->whereDate('core_devis.date_emission', '>=', $filtres['du']))
+            ->when($filtres['au'] !== null, fn ($requete) => $requete->whereDate('core_devis.date_emission', '<=', $filtres['au']))
+            ->selectRaw(
+                "core_piste.porteur_id, count(*) as denominateur, coalesce(sum(case when core_devis.statut = 'accepte' then 1 else 0 end), 0) as numerateur"
+            )
+            ->groupBy('core_piste.porteur_id')
+            ->toBase()
+            ->get();
+
+        $resultats = [];
+
+        foreach ($lignes as $ligne) {
+            $resultats[(int) $ligne->porteur_id] = $this->indicateurTaux((int) $ligne->numerateur, (int) $ligne->denominateur);
+        }
+
+        return $resultats;
+    }
+
+    /**
+     * ADDENDUM (Ecart 2, 12/10/2026) — GENERALISATION de
+     * delaiMoyenPremierContactOffre() PAR core_piste.porteur_id. MEME
+     * DEFINITION, MEME jointure sur la sous-requete premiere_offre_par_piste,
+     * MEME exclusion des diffs negatifs. TOUTES LES COLONNES DE core_piste
+     * SONT QUALIFIEES : AUCUN JOIN SUPPLEMENTAIRE n'est ajoute ici (la seule
+     * jointure est la sous-requete deja aliasee premiere_offre_par_piste,
+     * sans colonne homonyme), mais la qualification est maintenue PAR
+     * COHERENCE avec le reste de cette generalisation.
+     *
+     * @param  list<int>  $perimetreEffectif
+     * @param  array{equipe_id: int|null, commercial_id: int|null, du: string|null, au: string|null}  $filtres
+     * @param  list<int>  $porteurIds
+     * @return array<int, array{valeur: int|null, numerateur: int, denominateur: int}>
+     */
+    private function delaiMoyenPremierContactOffreParPorteur(array $perimetreEffectif, array $filtres, array $porteurIds): array
+    {
+        $lignes = Piste::query()
+            ->whereIn('core_piste.filiale_id', $perimetreEffectif)
+            ->whereIn('core_piste.porteur_id', $porteurIds)
+            ->whereNotNull('core_piste.date_premier_contact')
+            ->when($filtres['du'] !== null, fn ($requete) => $requete->whereDate('core_piste.date_premier_contact', '>=', $filtres['du']))
+            ->when($filtres['au'] !== null, fn ($requete) => $requete->whereDate('core_piste.date_premier_contact', '<=', $filtres['au']))
+            ->joinSub(
+                Devis::query()->selectRaw('piste_id, min(date_emission) as premiere_offre')
+                    ->whereNotNull('date_emission')
+                    ->groupBy('piste_id'),
+                'premiere_offre_par_piste',
+                'premiere_offre_par_piste.piste_id',
+                '=',
+                'core_piste.id'
+            )
+            ->whereColumn('premiere_offre_par_piste.premiere_offre', '>=', 'core_piste.date_premier_contact')
+            ->selectRaw('core_piste.porteur_id, count(*) as denominateur, coalesce(sum(DATEDIFF(premiere_offre_par_piste.premiere_offre, core_piste.date_premier_contact)), 0) as numerateur')
+            ->groupBy('core_piste.porteur_id')
+            ->toBase()
+            ->get();
+
+        $resultats = [];
+
+        foreach ($lignes as $ligne) {
+            $resultats[(int) $ligne->porteur_id] = $this->indicateurMontant((int) $ligne->numerateur, (int) $ligne->denominateur);
+        }
+
+        return $resultats;
+    }
+
+    /**
+     * ADDENDUM (Ecart 2, 12/10/2026) — GENERALISATION de la variante TAUX de
+     * remiseMoyenneConsentie() PAR core_piste.porteur_id : MEME BOUCLE PHP
+     * DE PARSING (aucun floatval(), pourcentageEnDixMilliemes() reste
+     * l'unique conversion), mais ACCUMULEE SEPAREMENT PAR PORTEUR plutot que
+     * dans un seul total. UNE SEULE REQUETE SQL (JOIN core_piste pour
+     * exposer porteur_id), jamais une requete par commercial.
+     *
+     * @param  list<int>  $perimetreEffectif
+     * @param  array{equipe_id: int|null, commercial_id: int|null, du: string|null, au: string|null}  $filtres
+     * @param  list<int>  $porteurIds
+     * @return array<int, array{valeur: string|null, numerateur: int, denominateur: int}>
+     */
+    private function remiseMoyenneConsentieTauxParPorteur(array $perimetreEffectif, array $filtres, array $porteurIds): array
+    {
+        $lignes = Devis::query()
+            ->whereIn('core_devis.filiale_id', $perimetreEffectif)
+            ->where('core_devis.statut', 'accepte')
+            ->join('core_piste', 'core_piste.id', '=', 'core_devis.piste_id')
+            ->whereIn('core_piste.porteur_id', $porteurIds)
+            ->when($filtres['du'] !== null, fn ($requete) => $requete->whereDate('core_devis.date_acceptation', '>=', $filtres['du']))
+            ->when($filtres['au'] !== null, fn ($requete) => $requete->whereDate('core_devis.date_acceptation', '<=', $filtres['au']))
+            ->select(['core_piste.porteur_id', 'core_devis.remise_globale'])
+            ->toBase()
+            ->get();
+
+        $sommesParPorteur = [];
+        $comptesParPorteur = [];
+
+        foreach ($lignes as $ligne) {
+            $porteurId = (int) $ligne->porteur_id;
+            $remiseE4 = $this->pourcentageEnDixMilliemes((string) $ligne->remise_globale);
+            $sommesParPorteur[$porteurId] = ($sommesParPorteur[$porteurId] ?? 0) + $remiseE4;
+            $comptesParPorteur[$porteurId] = ($comptesParPorteur[$porteurId] ?? 0) + 1;
+        }
+
+        $resultats = [];
+
+        foreach ($sommesParPorteur as $porteurId => $sommeE4) {
+            $resultats[$porteurId] = $this->indicateurTauxDepuisSommeE4($sommeE4, $comptesParPorteur[$porteurId]);
+        }
+
+        return $resultats;
     }
 
     /**

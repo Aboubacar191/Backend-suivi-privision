@@ -17,7 +17,7 @@ use Modules\Core\Services\DemandeNotification;
  * ecritures_de_suivi_dans_une_table_core et
  * ecritures_de_pilotage_dans_une_table_core (meme mecanisme qu'ADR-L6-08
  * pour Modules\Core\Contracts\ResolveurParametreFiliale et
- * core.parametre_filiale).
+ * core_parametre_filiale).
  */
 interface EmetteurNotification
 {

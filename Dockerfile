@@ -40,9 +40,9 @@ FROM php:8.5.10-fpm-alpine3.24@sha256:ce1dcc234879feab0f309100e55e89e7cf21b9085e
 # (libpq, libzip) HORS du groupe virtuel, comme des paquets ordinaires -- apk
 # ne les retire alors jamais lors du "apk del .build-deps", exactement comme
 # pour l'image finale (etape 2, section suivante).
-RUN apk add --no-cache libpq libzip \
- && apk add --no-cache --virtual .build-deps $PHPIZE_DEPS postgresql16-dev libzip-dev \
- && docker-php-ext-install -j"$(nproc)" pdo_pgsql zip \
+RUN apk add --no-cache libzip \
+ && apk add --no-cache --virtual .build-deps $PHPIZE_DEPS libzip-dev \
+ && docker-php-ext-install -j"$(nproc)" pdo_mysql zip \
  && apk del .build-deps
 COPY --from=composer:2.8.12 /usr/bin/composer /usr/bin/composer
 WORKDIR /app
@@ -98,9 +98,9 @@ FROM php:8.5.10-fpm-alpine3.24@sha256:ce1dcc234879feab0f309100e55e89e7cf21b9085e
 # pcov ABSENTE : outil de couverture de tests, jamais necessaire pour
 # executer l'application -- ce serait une dependance de developpement dans
 # une image de production, exactement ce que la regle interdit.
-RUN apk add --no-cache libpq libzip \
- && apk add --no-cache --virtual .build-deps $PHPIZE_DEPS postgresql16-dev libzip-dev \
- && docker-php-ext-install -j"$(nproc)" pdo_pgsql zip \
+RUN apk add --no-cache libzip \
+ && apk add --no-cache --virtual .build-deps $PHPIZE_DEPS libzip-dev \
+ && docker-php-ext-install -j"$(nproc)" pdo_mysql zip \
  && apk del .build-deps
 
 # OPcache : sans validate_timestamps=0 en production, PHP verifie la date de

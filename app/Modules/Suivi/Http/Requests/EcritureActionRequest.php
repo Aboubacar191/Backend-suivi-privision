@@ -77,7 +77,7 @@ class EcritureActionRequest extends FormRequest
                 return;
             }
 
-            $existe = DB::table('core.utilisateur')
+            $existe = DB::table('core_utilisateur')
                 ->where('id', $value)
                 ->where('actif', true)
                 ->where('filiale_id', $filialeId)

@@ -9,8 +9,8 @@ use Modules\Suivi\Models\TexteType;
 
 /**
  * ARCHI-L4 § ADR-L4-08 — UNE Policy pour DEUX modeles qui partagent nature,
- * roles et cycle de vie : suivi.modele_devis (entete/pied/mentions
- * legales/logo du PDF) et suivi.texte_type (textes reutilisables). Nature
+ * roles et cycle de vie : suivi_modele_devis (entete/pied/mentions
+ * legales/logo du PDF) et suivi_texte_type (textes reutilisables). Nature
  * STRUCTURE (ni prix, ni client, ni montant, contrairement au catalogue) :
  * l'admin groupe ADMINISTRE ce parametrage d'edition, a la difference des
  * trois Policies commerciales de L4 (AMB-L4-05, decision d'architecte

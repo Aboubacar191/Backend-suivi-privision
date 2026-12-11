@@ -13,42 +13,26 @@ Index systématique sur `filiale_id` et sur toute FK.
 > est acquise pour les 8, sans réserve. Un lot qui a besoin de l'un de ces objets peut le
 > migrer directement, sans redemander de validation.
 
-## Création des schémas PostgreSQL
+## Organisation des tables sous MySQL 8.4 (`ADR-MYSQL-01`)
 
-`search_path` = `core,suivi,pilotage,public` (`RGL0-02`). PostgreSQL ignore
-silencieusement un schéma absent du `search_path` : une installation « Pilocom seul »
-se connecte sans erreur bien que le schéma `suivi` n'existe pas.
+Suite à la migration de PostgreSQL 16 vers **MySQL 8.4** (`InnoDB`, `utf8mb4_unicode_ci`),
+les trois schémas PostgreSQL (`core.*`, `suivi.*`, `pilotage.*`) sont traduits dans une
+**base MySQL unique** par préfixage systématique des noms de tables :
+- `core_<table_metier>` (ex. `core_filiale`, `core_tiers`, `core_piste`, `core_devis`)
+- `suivi_<table_metier>` (ex. `suivi_ligne_devis`, `suivi_spectre_decision`)
+- `pilotage_<table_metier>` (ex. `pilotage_entree_pipeline`, `pilotage_jeu_hypotheses`)
+- Tables d'infrastructure Laravel/Spatie non préfixées (`migrations`, `jobs`, `roles`, etc.).
 
-**Décision `ADR-L0-08` : chaque schéma est créé par la première migration de son
-propre module**, jamais par un script d'initialisation Docker.
+Les migrations historiques de création de schéma (`000001`, `000200`, `000400`) et
+d'extension (`000415`) sont conservées comme no-ops pour préserver l'historique et les
+plages de numérotation (`000001`–`000199`, `000200`–`000399`, `000400`–`000599`).
+Les index uniques partiels PostgreSQL (`WHERE ...`) sont portés sous forme d'index
+fonctionnels MySQL 8 (`UNIQUE INDEX ... ((CASE WHEN <cond> THEN <col> END))`), et les
+triggers PL/pgSQL ainsi que la contrainte d'exclusion GiST sont portés en triggers
+MySQL 8 (`SIGNAL SQLSTATE '23000'` / `'45000'`).
 
-```php
-// database/migrations/core/2026_09_14_000001_create_schema_core.php
-public function up(): void   { DB::statement('CREATE SCHEMA IF NOT EXISTS core'); }
-public function down(): void { DB::statement('DROP SCHEMA IF EXISTS core CASCADE'); }
-```
-
-| Module | Migration de création du schéma | Plage de numérotation réservée |
-|---|---|---|
-| `core` | `2026_09_14_000001_create_schema_core.php` | `000001` – `000199` |
-| `suivi` | `2026_09_14_000200_create_schema_suivi.php` | `000200` – `000399` |
-| `pilotage` | `2026_09_14_000400_create_schema_pilotage.php` | `000400` – `000599` |
-
-Laravel trie les migrations par **nom de fichier**, toutes sources `loadMigrationsFrom`
-confondues (`RGL0-03`). Ces plages sont ce qui garantit l'ordre `core` → `suivi` →
-`pilotage`, donc la résolution des clés étrangères vers `core`. Une migration placée
-hors de sa plage casse cet ordre : c'est une erreur de revue, pas un détail.
-
-Cette forme préserve la propriété posée par `docs/architecture.md` — « installer un
-produit revient à exécuter les migrations de `core` plus celles de son module, les
-schémas absents n'existent pas en base ». Un script Docker créerait les trois schémas
-sur tout environnement, y compris là où le module n'est pas vendu.
-
-**À câbler par `ingenieur-devops`** : qualifier la table de suivi des migrations,
-`'migrations' => ['table' => 'public.migrations']` dans `config/database.php`. Sans
-qualification, Laravel la crée **avant** l'existence du schéma `core` et elle atterrit
-dans `public` par effet de bord du `search_path` : on préfère un emplacement décidé à
-un emplacement subi. À vérifier par une migration à blanc sur base vierge.
+> Note : dans le reste de ce document de spécification historique, la notation
+> `<module>.<table>` désigne la table physique `<module>_<table>` en base MySQL.
 
 ## Schéma `core`
 
@@ -56,13 +40,18 @@ un emplacement subi. À vérifier par une migration à blanc sur base vierge.
 `raison_sociale varchar(150)`, `devise_consolidation char(3) default 'XOF'`, `logo_path`, `actif bool`
 
 ### filiale
-`groupe_id FK`, `code varchar(10) UNIQUE`, `raison_sociale`, `pays char(2)`, `devise char(3)`,
+`groupe_id FK`, `code varchar(10) UNIQUE`, `raison_sociale`, `pays char(2)`, `ville varchar(100) NULL`, `devise char(3)`,
 `rccm varchar(50)`, `compte_contribuable varchar(50)`, `adresse`, `telephone varchar(40)`, `email`, `logo_path`, `actif bool`
 > `code` immuable dès qu'un devis est numéroté (`RG-32`).
 > `telephone varchar(40)` (élargi depuis `varchar(30)`) : `API-L1.json`
 > (`components.schemas.Filiale.properties.telephone.maxLength = 40`) fait foi sur un
 > contrat gelé — `ARB-L1-01`, migration
 > `2026_09_16_000031_elargir_longueurs_conformes_a_api_l1` (`BUG-L1-05`).
+> `ville varchar(100) NULL` ajoutée le 14/10/2026 (décision utilisateur directe,
+> `docs/decisions.md`) : ville du siège de la filiale, requise par les écrans
+> `/filiales` et `/filiales/:id` du front `CRM Groupe`. Migration additive
+> `2026_10_14_000056_ajouter_ville_a_core_filiale_table`, lecture **et** écriture
+> exposées par `API-L1.json` (`Filiale`, `EcritureFiliale`, `EcritureFilialePartielle`).
 
 ### taux_change  `[À MIGRER — validation MOA requise]`
 Sert `EF-2.7` (« au niveau **groupe**, les taux de conversion de référence pour la
@@ -303,9 +292,15 @@ Volume attendu : **élevé**.
 
 ### activite
 `piste_id FK NULL`, `tiers_id FK`, `type_activite_id FK`, `date_heure timestamptz`,
-`duree_minutes int NULL`, `objet`, `compte_rendu text`, `auteur_id FK`,
-`latitude` / `longitude decimal NULL`, `correctif_de_id FK NULL`
-> `date_heure` jamais dans le futur (`RG-10`). Modification libre 48 h, puis correctif.
+`statut varchar(10)` (`planifie`/`realisee`/`annulee`, defaut `planifie`),
+`motif_annulation text NULL`, `duree_minutes int NULL`, `objet`,
+`compte_rendu text`, `auteur_id FK`, `latitude` / `longitude decimal NULL`,
+`correctif_de_id FK NULL`
+> `date_heure` accepte le passe comme le futur (contrainte « jamais dans le
+> futur » revoquee le 2026-12-02). Modification libre 48 h, puis correctif.
+> `statut`/`motif_annulation` ajoutes le 2026-12-02 : une activite PLANIFIEE
+> (date future, pas encore realisee) peut etre annulee ; aucune suppression
+> physique (`RG-22`).
 
 ### participant_activite
 `activite_id FK`, `contact_id FK NULL`, `utilisateur_id FK NULL` (l'un des deux)
@@ -526,9 +521,56 @@ Volume attendu : **moyen**.
 
 ### modele_devis / texte_type
 `filiale_id`, `entete`, `pied`, `mentions_legales`, `logo_path` · `filiale_id`, `cle`, `contenu`
+> SPEC-DEVIS-2026-0001 (2026-10-09) — `modele_devis` étendu (additif, aucune colonne retirée) :
+> `cachet_path` (même régime que `logo_path`), `couleur_principale varchar(7) NULL` (hex RGB),
+> `intitule_document varchar(60) NULL`, `cles_conditions_commerciales jsonb NULL` (tableau ordonné
+> de clés `texte_type.cle`), `libelles_colonnes jsonb NULL` (objet à six clés fermées :
+> `designation`, `quantite`, `prix_unitaire`, `remise`, `tva`, `total_ht`), `afficher_sous_totaux_sections
+> bool default true`, `afficher_montant_lettres bool default true`, `afficher_signature_commercial
+> bool default true`. Les défauts (`true` ou repli du moteur de rendu quand un champ nullable vaut
+> `null`) reproduisent exactement le rendu du gabarit d'avant cette extension.
 
 ### commentaire_supervision
 `piste_id FK`, `auteur_id FK`, `texte`, `date`
+
+### document_piste (`suivi_document_piste`)
+Sert `DEC-COUNCIL-D1` (Gestion documentaire GED Piste & Tiers). Migration `2026_11_16_000370_create_suivi_document_piste_table`.
+
+| Colonne | Type | Contraintes |
+|---|---|---|
+| `id` | `bigint unsigned` | PK auto-incrémentée |
+| `filiale_id` | `bigint unsigned` | `NOT NULL` · FK → `core_filiale` |
+| `piste_id` | `bigint unsigned` | `NOT NULL` · FK → `core_piste` |
+| `nom_original` | `varchar(255)` | `NOT NULL` |
+| `chemin` | `varchar(255)` | `NOT NULL` (stockage disque privé 'local' `documents-piste/{filiale_id}/{piste_id}/{uuid}.{ext}`) |
+| `mime_type` | `varchar(100)` | `NOT NULL` (PDF, JPEG, PNG, GIF, WEBP) |
+| `taille_octets` | `bigint unsigned` | `NOT NULL` · `CHECK (taille_octets > 0)` (max 20 Mo) |
+| `archive` | `tinyint(1)` | `NOT NULL DEFAULT 0` (archivage logique sans suppression physique, `RG-22`) |
+| `created_by` / `updated_by` | `bigint unsigned NULL` | FK → `core_utilisateur` |
+| `created_at` / `updated_at` | `timestamp` | |
+
+Index : `filiale_id`, `piste_id`, `(piste_id, archive)`, `created_by`, `updated_by`.
+
+### qualification_tiers (`suivi_qualification_tiers`)
+Sert `DEC-COUNCIL-D3` (KYC / Qualification Grands Comptes tiers, satellite 1:1 de `core_tiers`). Migration `2026_11_16_000380_create_suivi_qualification_tiers_table`.
+
+| Colonne | Type | Contraintes |
+|---|---|---|
+| `id` | `bigint unsigned` | PK auto-incrémentée |
+| `filiale_id` | `bigint unsigned` | `NOT NULL` · FK → `core_filiale` |
+| `tiers_id` | `bigint unsigned` | `NOT NULL UNIQUE` · FK → `core_tiers` |
+| `groupe_appartenance` | `varchar(150) NULL` | |
+| `forme_juridique` | `varchar(80) NULL` | |
+| `capital_social` | `bigint NULL` | `CHECK (capital_social IS NULL OR capital_social >= 0)` (FCFA entier) |
+| `part_actionnariat_prive` | `decimal(5,2) NULL` | `CHECK (part_actionnariat_prive IS NULL OR (part_actionnariat_prive >= 0 AND part_actionnariat_prive <= 100))` |
+| `part_actionnariat_public`| `decimal(5,2) NULL` | `CHECK (part_actionnariat_public IS NULL OR (part_actionnariat_public >= 0 AND part_actionnariat_public <= 100))` |
+| `nombre_filiales` | `int NULL` | `CHECK (nombre_filiales IS NULL OR nombre_filiales >= 0)` |
+| `nombre_agences` | `int NULL` | `CHECK (nombre_agences IS NULL OR nombre_agences >= 0)` |
+| `date_creation_entreprise` | `date NULL` | |
+| `created_by` / `updated_by` | `bigint unsigned NULL` | FK → `core_utilisateur` |
+| `created_at` / `updated_at` | `timestamp` | |
+
+Index : `filiale_id`, `created_by`, `updated_by`. Unicité : `tiers_id`.
 
 ## Schéma `pilotage`
 
@@ -579,6 +621,9 @@ Volume attendu : **moyen**.
 `taux_closing decimal(5,4)`, `taux_piste_offre decimal(5,4)`, `rdv_moyens_par_offre decimal(4,1)`,
 `scenario enum(prudent, median, offensif) default 'median'`,
 `statut enum(brouillon, en_validation, actif, archive)`, `valide_par FK NULL`, `valide_at`,
+`commentaire text NULL` (ajoutée le 25/10/2026, AMB-L6-02 résolue : commentaire du directeur
+général sur sa décision — facultatif si approuvé, obligatoire si rejeté, imposé par la
+FormRequest, pas par une contrainte en base),
 `revision_de_id FK NULL`
 > Un seul `actif` par filiale et période, sans chevauchement (`RG-P14`).
 

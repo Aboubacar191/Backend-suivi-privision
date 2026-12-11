@@ -19,7 +19,7 @@ use Tests\TestCase;
  *
  * PerimetreSupervisionPolicy a ete SUPPRIMEE (classe morte, jamais atteinte
  * par aucune route — storage/app/qa-l1/C5-SONDE-POLICY.txt) : l'autorisation
- * reelle de core.perimetre_supervision est portee, seule, par
+ * reelle de core_perimetre_supervision est portee, seule, par
  * UtilisateurPolicy::voirPerimetre/gererPerimetre (voir PoliciesMatriceTest
  * et PerimetreHttpTest pour cette couverture).
  */
@@ -51,7 +51,7 @@ class PerimetreSupervisionSansPolicyTest extends TestCase
 
             $this->assertFalse(
                 Gate::forUser($utilisateur)->allows('view', $ligne),
-                "core.perimetre_supervision doit refuser par defaut (aucune Policy) pour le role {$role}."
+                "core_perimetre_supervision doit refuser par defaut (aucune Policy) pour le role {$role}."
             );
         }
     }

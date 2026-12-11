@@ -7,8 +7,8 @@ use Modules\Core\Policies\Concerns\RolesCumules;
 use Modules\Suivi\Contracts\SpectreAccessible;
 
 /**
- * ARCHI-L3 § ADR-L3-06 — GOUVERNE DEUX MODELES : suivi.spectre_decision
- * (porte par un TIERS) et suivi.spectre_piste (porte par une PISTE), via
+ * ARCHI-L3 § ADR-L3-06 — GOUVERNE DEUX MODELES : suivi_spectre_decision
+ * (porte par un TIERS) et suivi_spectre_piste (porte par une PISTE), via
  * l'interface Modules\Suivi\Contracts\SpectreAccessible. « Le droit sur un
  * spectre derive de la piste (ou du tiers) qui le porte » : lire cette
  * Policy ne suffit pas, il faut connaitre celui du parent — documente ici,

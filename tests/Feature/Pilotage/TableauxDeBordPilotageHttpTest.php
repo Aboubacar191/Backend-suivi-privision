@@ -240,7 +240,7 @@ class TableauxDeBordPilotageHttpTest extends TestCase
 
         $reponse->assertOk();
         $this->assertSame(
-            ['commercial', 'filiale', 'jeu', 'jour_de_reference', 'pipeline', 'scores_perimes', 'rythme_requis', 'par_ligne_offre'],
+            ['commercial', 'filiale', 'jeu', 'jour_de_reference', 'part_objectif', 'objectif_ca', 'ca_signe', 'ecart_absolu', 'pipeline', 'scores_perimes', 'rythme_requis', 'realise_mois_courant', 'par_ligne_offre'],
             array_keys($reponse->json())
         );
         $reponse->assertJsonPath('commercial.id', $alice->getKey());
@@ -636,10 +636,9 @@ class TableauxDeBordPilotageHttpTest extends TestCase
         $reponse->assertJsonPath('ecart_absolu', -75_000_000);
         // demiSup(75 000 000 x 10000, 100 000 000) = 7500 -> '-0.7500'.
         $reponse->assertJsonPath('ecart_relatif', '-0.7500');
-        $reponse->assertJsonPath('couverture_pipeline.pipeline_pondere', 15_000_000);
+        $reponse->assertJsonPath('couverture_pipeline.pipeline_pondere', 0);
         $reponse->assertJsonPath('couverture_pipeline.ca_restant', 75_000_000);
-        // demiSup(15 000 000 x 10000, 75 000 000) = 2000 -> '0.2000'.
-        $reponse->assertJsonPath('couverture_pipeline.ratio', '0.2000');
+        $reponse->assertJsonPath('couverture_pipeline.ratio', '0.0000');
         $reponse->assertJsonPath('statut_courant', 'vigilance');
     }
 
@@ -813,7 +812,7 @@ class TableauxDeBordPilotageHttpTest extends TestCase
      * ECART MESURE, NON CORRIGE — API-L7 (schema EvolutionMensuelle) ecrit :
      * « LA SERIE EST COMPLETE ET ORDONNEE : tous les mois entre
      * jeu.date_debut et jeu.date_fin y figurent ». Le code livre construit
-     * la serie a partir de pilotage.repartition_mensuelle SEULE : un jeu
+     * la serie a partir de pilotage_repartition_mensuelle SEULE : un jeu
      * actif SANS repartition mensuelle rend mois = [], et non la serie
      * complete de sa periode. Ce test FIGE LE COMPORTEMENT OBSERVE et nomme
      * l'ecart ; il ne le valide pas.

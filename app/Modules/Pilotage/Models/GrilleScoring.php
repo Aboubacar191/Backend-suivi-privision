@@ -12,9 +12,9 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L5 § modele_donnees « pilotage.grille_scoring » —
+ * ARCHI-L5 § modele_donnees « pilotage_grille_scoring » —
  * docs/schema-donnees.md lignes 548-550. EF-P4.1, EF-P4.2, EF-P4.3, RG-P06.
- * En-tete de VERSION, meme patron que pilotage.bareme_entree (ADR-L5-03).
+ * En-tete de VERSION, meme patron que pilotage_bareme_entree (ADR-L5-03).
  *
  * score_min est une valeur CALCULEE par Pilotage\Services\ActivationGrille
  * a l'activation (ADR-L5-04, mission separee), jamais saisie ici.
@@ -37,7 +37,7 @@ class GrilleScoring extends Model
 {
     use AppartientAFiliale;
 
-    protected $table = 'pilotage.grille_scoring';
+    protected $table = 'pilotage_grille_scoring';
 
     protected $fillable = [
         'filiale_id',

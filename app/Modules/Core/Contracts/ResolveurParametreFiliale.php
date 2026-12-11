@@ -4,12 +4,12 @@ namespace Modules\Core\Contracts;
 
 /**
  * RG-10 (delai_modification_activite_heures) et EF-4.3/RG-25
- * (validation_conversion_active) lisent core.parametre_filiale
+ * (validation_conversion_active) lisent core_parametre_filiale
  * (docs/schema-donnees.md lignes 123-178). Cette table fait partie des huit
  * objets « [A MIGRER — validation MOA requise] » VALIDES par la MOA le
  * 14/09/2026 (docs/decisions.md).
  *
- * ADR-L6-08, BUG-L6-01 (clot BUG-L5-03) : core.parametre_filiale est MIGREE
+ * ADR-L6-08, BUG-L6-01 (clot BUG-L5-03) : core_parametre_filiale est MIGREE
  * depuis L4 et son implementation REELLE, Modules\Core\Services\
  * ParametresFilialeEnBase, est desormais liee dans CoreServiceProvider —
  * elle LIT la table et retombe sur Modules\Core\Services\Repli\
@@ -43,7 +43,7 @@ interface ResolveurParametreFiliale
 
     /**
      * ARB-L3-03, RG-28, EF-5.8 — delai, en jours, au-dela duquel une
-     * affectation de compte ACTIVE sans aucune core.activite enregistree sur
+     * affectation de compte ACTIVE sans aucune core_activite enregistree sur
      * son tiers est comptee 'compte_non_travaille' par
      * Modules\Suivi\Services\ChargePortefeuille. LU DANS LE PARAMETRE DE LA
      * FILIALE, jamais code en dur (docs/schema-donnees.md ligne 157).
@@ -107,4 +107,42 @@ interface ResolveurParametreFiliale
      * mission.
      */
     public function delaiRelanceAvantEcheanceJours(int $filialeId): int;
+
+    /**
+     * Mission dev-backend (ecrans 95/96/97 « Parametrage » du frontend
+     * commercial) — docs/schema-donnees.md ligne 155 : delai_client_ancien_mois,
+     * defaut 24 (RG-26, EF-4.6, module 'core').
+     */
+    public function delaiClientAncienMois(int $filialeId): int;
+
+    /**
+     * docs/schema-donnees.md ligne 160 : lignes_libres_autorisees, defaut 1
+     * (EF-11.2, module 'suivi'). DEJA LU par
+     * Modules\Suivi\Services\ParametreFiliale::lignesLibresAutorisees()
+     * (mission BACKEND-L4b) : cette methode EXPOSE LA MEME CLE sur le
+     * contrat GENERIQUE, elle ne remplace ni ne duplique la lecture deja
+     * consommee par Modules\Suivi\Services\LigneDevis — les deux lisent la
+     * meme ligne de core_parametre_filiale, chacune pour son propre appelant.
+     */
+    public function lignesLibresAutorisees(int $filialeId): bool;
+
+    /**
+     * docs/schema-donnees.md lignes 158, 174-176 : seuil_validation_devis_niveau_1,
+     * module 'suivi', RG-31/EF-11.7. AUCUN DEFAUT DOCUMENTE : rend NULL si
+     * la ligne est absente pour cette filiale, JAMAIS une valeur supposee
+     * (« saisis a l'ouverture de la filiale : en leur absence,
+     * Suivi\Services\ControleRemise leve une exception metier, il ne
+     * suppose pas un seuil »). Montant ENTIER FCFA (regle 6 de CLAUDE.md).
+     *
+     * Modules\Core\Services\Repli\ParametresFilialeParDefaut N'IMPLEMENTE
+     * PAS cette methode avec une valeur plausible : voir son docblock pour
+     * le choix retenu (LogicException si jamais appelee).
+     */
+    public function seuilValidationDevisNiveau1(int $filialeId): ?int;
+
+    /**
+     * docs/schema-donnees.md lignes 159, 174-176 : seuil_validation_devis_niveau_2,
+     * MEME REGLE « aucun defaut » que seuilValidationDevisNiveau1().
+     */
+    public function seuilValidationDevisNiveau2(int $filialeId): ?int;
 }

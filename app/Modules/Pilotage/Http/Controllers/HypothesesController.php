@@ -8,6 +8,8 @@ use Modules\Core\Contracts\ResolveurParametreFiliale;
 use Modules\Core\Http\Controllers\ControllerAbstrait;
 use Modules\Pilotage\Http\Controllers\Concerns\ResoutJeuHypotheses;
 use Modules\Pilotage\Http\Requests\CreerJeuHypothesesRequest;
+use Modules\Pilotage\Http\Requests\ModifierJeuHypothesesRequest;
+use Modules\Pilotage\Http\Requests\ReviserJeuHypothesesRequest;
 use Modules\Pilotage\Http\Requests\SoumettreJeuHypothesesRequest;
 use Modules\Pilotage\Http\Requests\ValiderJeuHypothesesRequest;
 use Modules\Pilotage\Http\Resources\JeuHypothesesResource;
@@ -17,11 +19,14 @@ use Modules\Pilotage\Models\SuiviPeriode;
 use Modules\Pilotage\Services\AgregatJeuHypotheses;
 use Modules\Pilotage\Services\CalculCascade;
 use Modules\Pilotage\Services\CycleVieJeuHypotheses;
+use Modules\Pilotage\Services\RevisionJeuHypotheses;
 use Modules\Pilotage\Services\ValeursObservees;
 
 /**
  * API-L6 tag « Hypotheses » — GET/POST /pilotage/hypotheses,
+ * PATCH /pilotage/hypotheses/{id} (ECART-L6-01 ferme le 25/10/2026),
  * POST /pilotage/hypotheses/{id}/soumettre, POST /pilotage/hypotheses/{id}/valider,
+ * POST /pilotage/hypotheses/{id}/reviser (ECART-L6-02 ferme le 26/10/2026),
  * GET /pilotage/hypotheses/{id}/observe (EF-P6.1 a EF-P6.9, RG-P14, RG-P19,
  * RG-P20, ADR-L6-04, ADR-L6-05, ADR-L6-09).
  *
@@ -44,6 +49,7 @@ class HypothesesController extends ControllerAbstrait
     public function __construct(
         private readonly AgregatJeuHypotheses $agregat,
         private readonly CycleVieJeuHypotheses $cycleVie,
+        private readonly RevisionJeuHypotheses $revision,
         private readonly ValeursObservees $valeursObservees,
         private readonly ResolveurParametreFiliale $parametres,
     ) {}
@@ -92,9 +98,9 @@ class HypothesesController extends ControllerAbstrait
         if (! $utilisateur->hasAnyRole(['responsable_commercial', 'dg_filiale', 'dirigeant_groupe']) && $utilisateur->hasRole('commercial')) {
             $requete->whereExists(function ($sous) use ($utilisateur): void {
                 $sous->selectRaw('1')
-                    ->from('pilotage.repartition_commercial')
-                    ->whereColumn('pilotage.repartition_commercial.jeu_id', 'pilotage.jeu_hypotheses.id')
-                    ->where('pilotage.repartition_commercial.utilisateur_id', $utilisateur->getKey());
+                    ->from('pilotage_repartition_commercial')
+                    ->whereColumn('pilotage_repartition_commercial.jeu_id', 'pilotage_jeu_hypotheses.id')
+                    ->where('pilotage_repartition_commercial.utilisateur_id', $utilisateur->getKey());
             });
         }
 
@@ -178,7 +184,8 @@ class HypothesesController extends ControllerAbstrait
      * docs/api.md ligne 135 — POST /pilotage/hypotheses/{id}/valider,
      * DG uniquement (RG-P14). decision = 'approuve' -> 'actif' ;
      * decision = 'rejete' -> 'brouillon', SUCCES en 200. L'en-tete SEUL est
-     * rendu.
+     * rendu. 'commentaire' (AMB-L6-02 resolue le 25/10/2026) est transmis
+     * tel quel au service, qui seul decide ou l'ecrire.
      */
     public function valider(ValiderJeuHypothesesRequest $request, int $id): JsonResponse
     {
@@ -187,10 +194,76 @@ class HypothesesController extends ControllerAbstrait
         $this->authorize('valider', $jeu);
 
         $decision = $request->validated('decision');
+        $commentaire = $request->validated('commentaire');
 
-        $jeu = $this->cycleVie->valider($jeu, $this->utilisateurCourant($request), $decision);
+        $jeu = $this->cycleVie->valider($jeu, $this->utilisateurCourant($request), $decision, $commentaire);
 
         return (new JeuHypothesesResource($jeu))->response();
+    }
+
+    /**
+     * PATCH /pilotage/hypotheses/{id} — ferme ECART-L6-01 (decision
+     * utilisateur du 25/10/2026) : modifie un jeu en 'brouillon' D'UN SEUL
+     * BLOC, meme agregat complet que store(). Reservee a
+     * 'responsable_commercial' sur SA filiale (JeuHypothesesPolicy::update(),
+     * deja ecrite, jamais atteinte avant cette route). Delegue a
+     * Pilotage\Services\AgregatJeuHypotheses::modifier(), deja ecrit lui
+     * aussi (ADR-L6-04) : cette route ne fait que le relier au monde HTTP.
+     */
+    public function modifier(ModifierJeuHypothesesRequest $request, int $id): JsonResponse
+    {
+        $jeu = $this->resoudreJeuAvecId($id);
+
+        $this->authorize('update', $jeu);
+
+        $donnees = $request->validated();
+
+        $entete = [
+            'libelle' => $donnees['libelle'],
+            'date_debut' => $donnees['date_debut'],
+            'date_fin' => $donnees['date_fin'],
+            'objectif_ca' => $donnees['objectif_ca'],
+            'taux_closing' => $donnees['taux_closing'],
+            'taux_piste_offre' => $donnees['taux_piste_offre'],
+            'rdv_moyens_par_offre' => $donnees['rdv_moyens_par_offre'],
+            'updated_by' => $this->utilisateurCourant($request)->getKey(),
+        ];
+
+        if (isset($donnees['scenario'])) {
+            $entete['scenario'] = $donnees['scenario'];
+        }
+
+        $jeu = $this->agregat->modifier($jeu, $entete, $donnees['lignes'], $donnees['mensuel'], $donnees['commerciaux'] ?? []);
+
+        $jeu = $jeu->fresh(['lignes.ligneOffre', 'repartitionMensuelle', 'repartitionCommercial.utilisateur', 'valideur']);
+
+        return (new JeuHypothesesResource($jeu, avecDetail: true))->response();
+    }
+
+    /**
+     * POST /pilotage/hypotheses/{id}/reviser — ferme ECART-L6-02 (decision
+     * utilisateur du 26/10/2026) : Pilotage\Services\RevisionJeuHypotheses::
+     * reviser() (EF-P6.6) existait deja, teste, mais jamais relie a une
+     * route HTTP. Reservee a 'responsable_commercial' : 'create' est
+     * reutilisee EN FORME CLASSE (meme geste que simulerCascade, ARB-L6-07/
+     * AMB-L6-07), une revision etant la creation d'un NOUVEAU jeu — ADR-L6-09
+     * interdit une sixieme methode de Policy, et 'view' sur le jeu SOURCE
+     * (deja verifiee par resoudreJeuAvecId() sous Global Scope) couvre le
+     * perimetre de filiale. Le service refuse un jeu source non 'actif' en
+     * 409 'jeu_non_actif'. La reponse rend l'AGREGAT COMPLET du nouveau
+     * brouillon, meme convention que store()/modifier().
+     */
+    public function reviser(ReviserJeuHypothesesRequest $request, int $id): JsonResponse
+    {
+        $jeuSource = $this->resoudreJeuAvecId($id);
+
+        $this->authorize('create', JeuHypotheses::class);
+
+        $revision = $this->revision->reviser($jeuSource, $request->validated('libelle'));
+
+        $revision = $revision->fresh(['lignes.ligneOffre', 'repartitionMensuelle', 'repartitionCommercial.utilisateur', 'valideur']);
+
+        return (new JeuHypothesesResource($revision, avecDetail: true))->response()->setStatusCode(201);
     }
 
     /**

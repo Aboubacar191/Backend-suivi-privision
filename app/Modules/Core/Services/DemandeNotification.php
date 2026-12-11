@@ -8,7 +8,7 @@ namespace Modules\Core\Services;
  * Objet READONLY, sur le patron de Modules\Core\Services\Resultats\ConnexionReussie :
  * evite de faire transiter un tableau non type hors du service.
  *
- * $destinataires est une liste DEJA RESOLUE de core.utilisateur.id -- la
+ * $destinataires est une liste DEJA RESOLUE de core_utilisateur.id -- la
  * traduction d'un role en comptes (« le porteur de la piste », « les
  * responsables commerciaux de la filiale »...) est la responsabilite de
  * Core\Services\ResolutionDestinataires (ADR-L7-02), pas de ce DTO ni de
@@ -28,7 +28,7 @@ namespace Modules\Core\Services;
 final readonly class DemandeNotification
 {
     /**
-     * @param  list<int>  $destinataires  Identifiants deja resolus de core.utilisateur.
+     * @param  list<int>  $destinataires  Identifiants deja resolus de core_utilisateur.
      */
     public function __construct(
         public string $type,

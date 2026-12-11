@@ -10,6 +10,7 @@ use Modules\Core\Http\Requests\EmissionDevisRequest;
 use Modules\Core\Http\Requests\ReponseDevisRequest;
 use Modules\Core\Http\Resources\DevisResource;
 use Modules\Core\Models\Devis;
+use Modules\Core\Models\Piste;
 use Modules\Core\Services\ReponseDevis;
 use Modules\Core\Services\ServiceDevis;
 use Modules\Core\Services\StockageBonAccord;
@@ -19,7 +20,7 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
  * API-L2 tag Devis — GET/POST /devis, GET /devis/{id},
  * POST /devis/{id}/emettre, POST /devis/{id}/reponse. RG-13, RG-16, RG-22,
  * CA-35, ADR-L2-05. EN-TETE SEUL : aucune lecture ni ecriture de
- * suivi.ligne_devis (CLAUDE.md § 1).
+ * suivi_ligne_devis (CLAUDE.md § 1).
  */
 class DevisController extends ControllerAbstrait
 {
@@ -36,11 +37,28 @@ class DevisController extends ControllerAbstrait
         $request->validate([
             'statut' => ['sometimes', 'string', 'in:brouillon,en_validation,valide,emis,accepte,refuse,expire,remplace'],
             'piste_id' => ['sometimes', 'integer', 'min:1'],
+            'tiers_id' => ['sometimes', 'integer', 'min:1'],
+            'porteur_id' => ['sometimes', 'integer', 'min:1'],
             'du' => ['sometimes', 'date'],
             'au' => ['sometimes', 'date', 'after_or_equal:du'],
         ]);
 
-        $query = Devis::query()->with('contactDestinataire');
+        // AJOUT DU 08/10/2026 (ecran Devis, liste globale, ecran 80) —
+        // piste.tiers et piste.porteur sont eager-charges en GROUPE sur la
+        // page entiere, jamais une requete par ligne : DevisResource lit
+        // ensuite Devis.piste et Devis.commercial sur des relations deja en
+        // memoire (anti-N+1, ARCHI-L3 ADR-L3-03).
+        //
+        // BUG DE SECURITE CORRIGE (meme classe que celui deja corrige sur
+        // GET /activites) — Devis::query() seul ne filtrait QUE par
+        // filiale_id (Global Scope FiltragePerimetreFiliale) : un commercial
+        // recevait TOUS les devis de sa filiale, y compris ceux de pistes ou
+        // il n'est ni porteur ni co-commercial. Devis::visiblesPar() ferme
+        // cette fuite ; les filtres ci-dessous (statut, piste_id, tiers_id,
+        // du, au) restent des RESTRICTIONS SUPPLEMENTAIRES (ET logique) sur
+        // cet ensemble desormais borne, jamais un remplacement.
+        $query = Devis::visiblesPar($this->utilisateurCourant($request))
+            ->with(['contactDestinataire', 'piste.tiers', 'piste.porteur']);
 
         if (($statut = $request->query('statut')) !== null) {
             $query->where('statut', $statut);
@@ -48,6 +66,26 @@ class DevisController extends ControllerAbstrait
 
         if (($pisteId = $request->integer('piste_id')) > 0) {
             $query->where('piste_id', $pisteId);
+        }
+
+        // API-L2 (ajout du 07/10/2026, ecran 22 « Synthese » de la fiche
+        // tiers) — UNION des devis de TOUTES les pistes du tiers,
+        // INDEPENDANTE de piste_id (les deux sont combinables). Sous-requete
+        // sur core_piste.tiers_id, jamais une requete par piste (anti-N+1) :
+        // un tiers peut porter plusieurs pistes, donc plusieurs lots de
+        // devis.
+        if (($tiersId = $request->integer('tiers_id')) > 0) {
+            $query->whereIn('piste_id', Piste::query()->where('tiers_id', $tiersId)->select('id'));
+        }
+
+        // Audit du 2026-12-03 (bascule Mode Commercial/Manager, ecran
+        // Offres) — RESTRICTION SUPPLEMENTAIRE (ET logique) sur l'ensemble
+        // deja borne par visiblesPar() : un responsable_commercial voit par
+        // defaut TOUTE son equipe, ce filtre lui permet de ne voir QUE ses
+        // propres devis (porteur de la piste), symetrique a
+        // PisteController::index()::porteur_id.
+        if (($porteurId = $request->integer('porteur_id')) > 0) {
+            $query->whereIn('piste_id', Piste::query()->where('porteur_id', $porteurId)->select('id'));
         }
 
         if ($request->filled('du')) {
@@ -73,14 +111,14 @@ class DevisController extends ControllerAbstrait
             $this->utilisateurCourant($request),
         );
 
-        $devis->loadMissing('contactDestinataire');
+        $devis->loadMissing(['contactDestinataire', 'piste.tiers', 'piste.porteur']);
 
         return (new DevisResource($devis))->response()->setStatusCode(201);
     }
 
     public function show(Request $request, int $id): JsonResponse
     {
-        $devis = Devis::query()->with('contactDestinataire')->findOrFail($id);
+        $devis = Devis::query()->with(['contactDestinataire', 'piste.tiers', 'piste.porteur'])->findOrFail($id);
 
         $this->authorize('view', $devis);
 
@@ -99,7 +137,7 @@ class DevisController extends ControllerAbstrait
             $request->input('date_emission'),
             $this->utilisateurCourant($request),
         );
-        $devis->loadMissing('contactDestinataire');
+        $devis->loadMissing(['contactDestinataire', 'piste.tiers', 'piste.porteur']);
 
         return (new DevisResource($devis))->response();
     }
@@ -118,7 +156,7 @@ class DevisController extends ControllerAbstrait
             $request->file('bon_accord'),
         );
 
-        $devis->loadMissing('contactDestinataire');
+        $devis->loadMissing(['contactDestinataire', 'piste.tiers', 'piste.porteur']);
 
         return (new DevisResource($devis))->response();
     }

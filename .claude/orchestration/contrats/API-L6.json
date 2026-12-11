@@ -224,6 +224,89 @@
         }
       }
     },
+    "/pilotage/hypotheses/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/IdJeuChemin"
+        },
+        {
+          "$ref": "#/components/parameters/FilialeContextePilotage"
+        }
+      ],
+      "patch": {
+        "tags": [
+          "Hypotheses"
+        ],
+        "operationId": "modifierJeuHypotheses",
+        "summary": "Remplace integralement un jeu 'brouillon' (EF-P6.1 a EF-P6.4)",
+        "description": "ECART-L6-01 FERME le 25/10/2026 (decision utilisateur) : docs/api.md ne publiait NI GET NI PATCH /pilotage/hypotheses/{id} (voir le parametre 'detail' de GET /pilotage/hypotheses, ARB-L6-01). PATCH est desormais publie ; GET /{id} reste absent — le parametre 'detail=complet' deja publie suffit a la lecture, une seconde route de lecture serait une route inventee.\n\nMEME AGREGAT COMPLET QUE POST /pilotage/hypotheses, MEME SCHEMA DE CORPS (EcritureJeuHypotheses), MEMES TROIS SOMMES A 100 % ET MEMES QUATRE CONTROLES DE COMPLETUDE — rendus ici par Pilotage\\\\Services\\\\AgregatJeuHypotheses::modifier(), deja ecrit et deja teste (AgregatJeuHypothesesTest) au moment ou L6 a ete livre, mais jamais relie a une route avant cette date : seul le dernier maillon manquait.\n\nREMPLACEMENT INTEGRAL des trois tables filles (lignes, mensuel, commerciaux) : DELETE puis INSERT, jamais un PATCH partiel ligne par ligne — memes regles qu'a la creation, y compris pour un tableau commerciaux[] omis (vide, EF-P6.4 Should).\n\nRESERVEE AU STATUT 'brouillon'. Toute tentative sur un jeu 'en_validation', 'actif' ou 'archive' est un 409 'jeu_fige' (Modules\\\\Core\\\\Exceptions\\\\ConflitDonnees, controle APPLICATIF dans AgregatJeuHypotheses::modifier(), DOUBLE en base par les triggers trg_jeu_hypotheses_gel (famille 1) et trg_hypothese_ligne_gel / trg_repartition_mensuelle_gel / trg_repartition_commercial_gel (famille 2), ADR-L6-05).\n\nAUTORISATION : Modules\\\\Pilotage\\\\Policies\\\\JeuHypothesesPolicy::update(), 'responsable_commercial' SEUL, sur SA filiale — deja ecrite au moment ou L6 a ete livre, jamais atteinte avant cette route.\n\nAMENDEMENT CONNEXE A ARB-L6-06 : AgregatJeuHypotheses::modifier() appelle desormais EnregistrementCascade::enregistrer(), EXACTEMENT comme creer() — sans cela, un brouillon modifie (nouveau ticket_moyen, nouvelle part) laisserait GET /pilotage/cascade rendre une cascade perimee jusqu'a l'activation. TROIS appelants de EnregistrementCascade au lieu de deux, les deux nouveaux (creer, modifier) operant tous deux sur un jeu encore en 'brouillon' ; CycleVieJeuHypotheses::valider() sur approbation reste le seul moment qui FIGE la cascade.",
+        "security": [
+          {
+            "bearerAuth": [
+              "responsable_commercial"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EcritureJeuHypotheses"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Jeu modifie, rendu COMPLET : en-tete, lignes[], mensuel[] et commerciaux[] sont TOUJOURS presents, meme si commerciaux[] est vide — memes regles que la reponse 201 de la creation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JeuHypotheses"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "Le jeu EXISTE dans le perimetre commercial de l'appelant, mais son role ne lui permet pas de le modifier. UN SEUL ROLE LE PEUT : responsable_commercial, sur sa filiale (JeuHypothesesPolicy::update(), aucune autre branche). Recoivent 403, car le Global Scope laisse resoudre le jeu avant que la Policy ne l'arrete : un commercial de la MEME filiale, un dg_filiale de la MEME filiale, un dirigeant_groupe supervisant cette filiale (X-Filiale-Id fourni). MESURE ET CORRIGEE le 25/10/2026 (test_modification_refusee_a_un_responsable_dune_autre_filiale) : un responsable_commercial d'une AUTRE filiale et un admin_groupe recoivent tous deux 404, PAS 403 — leur perimetre commercial exclut la ligne AVANT que la Policy ne soit atteinte (invariant 2 de l'entete), exactement comme sur soumettre/valider/observer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "409": {
+            "description": "UN SEUL CODE, 'jeu_fige', jete par Pilotage\\\\Services\\\\AgregatJeuHypotheses::modifier(). CAUSE UNIQUE : le statut courant n'est pas 'brouillon' — il vaut 'en_validation', 'actif' ou 'archive'. Le message nomme le statut courant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "MEMES DEUX FAMILLES QUE POST /pilotage/hypotheses, pour les MEMES raisons (voir cette operation) : (A) 422 DE FORME sans 'code', rendu par Modules\\\\Pilotage\\\\Http\\\\Requests\\\\ModifierJeuHypothesesRequest ; (B) 422 METIER avec 'code', jete par AgregatJeuHypotheses::modifier() — les MEMES SEPT codes que la creation, 'periode_trop_longue' INCLUS : un PATCH peut deplacer date_debut/date_fin au meme titre qu'un POST, et subit donc le meme controle ANTICIPE (ARB-L6-04), ajoute a modifier() le 25/10/2026 en meme temps que la route.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/pilotage/hypotheses/{id}/soumettre": {
       "parameters": [
         {
@@ -369,6 +452,98 @@
           },
           "422": {
             "description": "DEUX FAMILLES.\n\n(A) 422 DE FORME, SANS code, rendu par Modules\\\\Pilotage\\\\Http\\\\Requests\\\\ValiderJeuHypothesesRequest : 'decision' absente, hors de l'enumeration { approuve, rejete }, ou tout autre champ present — en particulier un 'commentaire' ou un 'motif', explicitement PROHIBES.\n\n(B) 422 METIER, AVEC code, UN SEUL : 'periode_chevauchante' (RG-P14), et il n'est atteignable QUE sur decision = 'approuve'. DEUX PRODUCTEURS, COMPTES ET NOMMES, qui rendent le MEME code et le MEME statut HTTP : (1) le controle anticipe de Pilotage\\\\Services\\\\CycleVieJeuHypotheses::valider(), qui cherche un autre jeu 'actif' de la filiale dont [date_debut, date_fin] chevauche celui-ci et dont l'archivage prealable ne suffit pas a liberer la periode, et qui NOMME LES DATES DU JEU EN CONFLIT DANS LE MESSAGE ; (2) l'INTERCEPTION du SQLSTATE 23P01 leve par la contrainte d'exclusion ex_jeu_hypotheses_periode_active, qui est le filet et ne doit JAMAIS remonter en 500. LE NOM DE LA CONTRAINTE EST PRESCRIT PAR ARCHI-L6 modele_donnees, PAS LU DANS UNE MIGRATION APPLIQUEE — elle n'existe pas encore : dev-backend doit confronter ce nom a la migration qu'il ecrit AVANT de filtrer dessus. Un nom errone dans le filtre rendrait un 500 la ou ce contrat publie un 422 (defaut deja mesure en L4 sur uq_article_filiale_reference). CE QUI N'EST PAS UN CHEVAUCHEMENT, et qui doit donc PASSER : deux jeux 'brouillon' sur la meme periode (EF-P6.9, trois scenarios) ; la meme periode sur DEUX filiales differentes ; deux periodes ADJACENTES non chevauchantes sur la meme filiale — le semestre en cours et le suivant, prepare a l'avance, sont LEGITIMES, et c'est exactement ce qu'un index unique partiel « un seul actif par filiale » casserait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pilotage/hypotheses/{id}/reviser": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/IdJeuChemin"
+        },
+        {
+          "$ref": "#/components/parameters/FilialeContextePilotage"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Hypotheses"
+        ],
+        "operationId": "reviserJeuHypotheses",
+        "summary": "Cree une revision d'un jeu 'actif' : copie integrale en nouveau brouillon, revision_de_id renseigne (EF-P6.6)",
+        "description": "ECART-L6-02 FERME PARTIELLEMENT le 26/10/2026 (decision utilisateur, EF-P6.6 seulement — voir x-ecarts-constates) : docs/api.md ne publiait aucun chemin pour EF-P6.6, alors que Pilotage\\\\Services\\\\RevisionJeuHypotheses::reviser() existait deja, teste (RevisionJeuHypothesesTest), jamais relie a une route.\n\nUN JEU ACTIF NE REDEVIENT JAMAIS 'brouillon' (EF-P6.6) : reviser() ne modifie PAS le jeu source, qui reste 'actif' et pleinement consultable avec sa cascade — seul CycleVieJeuHypotheses::valider() l'archivera, le jour ou CETTE revision sera a son tour activee (ADR-L6-02).\n\nCOPIE INTEGRALE, SANS PARAMETRE DE CONTENU : l'en-tete (objectif_ca, les trois taux, scenario), les lignes, la repartition mensuelle (reportee sur LES MEMES dates que le jeu source) et la repartition commerciale sont tous recopies tels quels dans le nouveau brouillon. SEUL 'libelle' peut etre explicitement renomme a la creation ; tout le reste se corrige APRES coup, sur ce nouveau brouillon, via PATCH /pilotage/hypotheses/{nouvel_id} (ECART-L6-01) — jamais en un seul appel : reviser() n'accepte ni lignes, ni mensuel, ni commerciaux en entree, exactement comme a l'ecriture, DEUX operations independantes plutot qu'une troisieme forme de corps de creation.\n\nRESERVEE A UN JEU SOURCE 'actif' : brouillon (se modifie directement, PATCH), en_validation (pas encore tranche) et archive (deja remplace par sa propre revision) sont refuses en 409 'jeu_non_actif' — garde ajoutee a RevisionJeuHypotheses::reviser() le meme jour que cette route.",
+        "security": [
+          {
+            "bearerAuth": [
+              "responsable_commercial"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Corps { libelle? } et RIEN D'AUTRE. 'libelle' absent ou null reprend le libelle du jeu source tel quel (RevisionJeuHypotheses::copier()).",
+                "properties": {
+                  "libelle": {
+                    "type": "string",
+                    "maxLength": 120,
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Nouveau jeu cree en statut 'brouillon', rendu COMPLET : en-tete, lignes[], mensuel[] et commerciaux[] sont TOUJOURS presents — meme convention que la reponse 201 de POST /pilotage/hypotheses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JeuHypotheses"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "Le jeu source EXISTE dans le perimetre commercial de l'appelant, mais son role ne lui permet pas de reviser. UN SEUL ROLE LE PEUT : responsable_commercial — JeuHypothesesPolicy::create() reutilisee EN FORME CLASSE (meme geste qu'ARB-L6-07/AMB-L6-07 sur simulerCascade : une revision est la creation d'un NOUVEAU jeu, ADR-L6-09 interdisant une sixieme methode de Policy). Recoivent donc 403 : un commercial, un dg_filiale, un dirigeant_groupe. Un admin_groupe recoit 404, pas 403 (perimetre commercial vide par construction, Policy jamais atteinte).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "409": {
+            "description": "UN SEUL CODE, 'jeu_non_actif', jete par Pilotage\\\\Services\\\\RevisionJeuHypotheses::reviser(). CAUSE UNIQUE : le statut du jeu source n'est pas 'actif' — il vaut 'brouillon', 'en_validation' ou 'archive'. Le message nomme le statut courant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "422 DE FORME, SANS code, rendu par Modules\\\\Pilotage\\\\Http\\\\Requests\\\\ReviserJeuHypothesesRequest : 'libelle' present mais vide apres btrim, plus long que 120 caracteres, ou tout autre champ present (en particulier 'date_debut', 'date_fin', 'objectif_ca' ou toute donnee de contenu : reviser() ne les accepte pas, ils viennent tous du jeu source).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1176,6 +1351,7 @@
           "statut",
           "valide_par",
           "valide_at",
+          "commentaire",
           "revision_de_id",
           "created_at",
           "updated_at"
@@ -1250,6 +1426,14 @@
             ],
             "format": "date-time",
             "description": "MOMENT SYSTEME : timestamptz, stockage UTC, ISO 8601 avec fuseau explicite (ARCHI-L6 standards.format_date). Null en meme temps que valide_par."
+          },
+          "commentaire": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000,
+            "description": "AMB-L6-02 RESOLUE le 25/10/2026. Commentaire du directeur general sur sa derniere decision (POST .../valider), ecrit SEULEMENT a ce moment-la. Null tant qu'aucune decision n'a ete rendue, ou si le directeur general a approuve sans commentaire (facultatif sur 'approuve'). Non null des qu'un rejet a eu lieu (obligatoire sur 'rejete') — et le reste meme apres que le jeu, corrige puis resoumis, soit a nouveau 'en_validation' : seule une NOUVELLE decision l'ecrase."
           },
           "revision_de_id": {
             "type": [
@@ -2220,7 +2404,7 @@
       },
       "DecisionValidationJeu": {
         "type": "object",
-        "description": "Corps de la decision du directeur general (ADR-L6-04), sur le patron deja livre par POST /suivi/devis/{id}/validation en L4.\n\nIL NE PORTE PAS DE COMMENTAIRE, ET C'EST UN CHOIX EXPLICITE, PAS UN OUBLI : aucune colonne du dictionnaire ne saurait recevoir le motif d'un refus, et ce contrat n'en invente pas (CLAUDE.md, « ne jamais inventer une colonne absente de docs/schema-donnees.md »). Un champ 'commentaire' ou 'motif' present dans le corps est un 422 DE FORME. La question est portee a la MOA : AMB-L6-02.",
+        "description": "Corps de la decision du directeur general (ADR-L6-04), sur le patron deja livre par POST /suivi/devis/{id}/validation en L4.\n\nAMB-L6-02 RESOLUE le 25/10/2026 (decision utilisateur) : 'commentaire' est desormais accepte. FACULTATIF si decision = 'approuve', OBLIGATOIRE si decision = 'rejete' (required_if, Pilotage\\Http\\Requests\\ValiderJeuHypothesesRequest). Tout AUTRE champ reste un 422 DE FORME (additionalProperties: false).",
         "required": [
           "decision"
         ],
@@ -2233,6 +2417,12 @@
               "rejete"
             ],
             "description": "'approuve' -> le jeu passe en 'actif' (RG-P14 : l'activation suppose la validation du directeur general), apres archivage du jeu actif sortant et recalcul de la cascade, le tout dans UNE transaction. 'rejete' -> le jeu revient en 'brouillon', ce qui le degele et rend le responsable capable de corriger et de resoumettre. LES DEUX SONT DES SUCCES EN 200 : un refus n'est pas une erreur et ne porte aucun code."
+          },
+          "commentaire": {
+            "type": "string",
+            "maxLength": 2000,
+            "nullable": true,
+            "description": "Commentaire du directeur general sur sa decision (AMB-L6-02 resolue). FACULTATIF sur 'approuve'. OBLIGATOIRE sur 'rejete' : un rejet sans commentaire est un 422 DE FORME sur le champ 'commentaire' (required_if). Persiste dans pilotage.jeu_hypotheses.commentaire, relisible sur toute reponse portant l'en-tete du jeu (JeuHypotheses.commentaire)."
           }
         }
       }
@@ -2262,7 +2452,8 @@
       "constat": "docs/api.md ne publie NI GET /pilotage/hypotheses/{id}, NI PATCH /pilotage/hypotheses/{id}. Aucune route ne permet donc de RELIRE l'agregat d'un jeu : lignes, repartition mensuelle et repartition par commercial ne sortent du serveur qu'une seule fois, dans la reponse 201 de la creation. Or EF-P6.5 (Must) demande au DIRECTEUR GENERAL de valider ce jeu, et RG-P14 reserve l'activation a sa decision.",
       "decision": "Un parametre de requete 'detail' est ajoute au chemin DEJA PUBLIE GET /pilotage/hypotheses. 'complet' joint lignes[], mensuel[] et commerciaux[] par anticipation, en TROIS requetes supplementaires quelle que soit la taille de la page.",
       "justification": "Ce n'est pas un chemin invente mais un filtre ajoute a un chemin publie — le meme geste que 'tri' et 'sens' sur /pilotage/pipeline en L5. Il est porte par une exigence nommee : sans lui, le directeur general devrait approuver un agregat qu'aucune route ne lui permet de lire, et un brouillon serait perdu des le rechargement de l'ecran. Le trou de chemin lui-meme n'est PAS referme par cet arbitrage : il reste signale en ECART-L6-01.",
-      "a_corriger_dans": "docs/api.md ligne 131, par le redacteur du document, si le parametre est retenu."
+      "a_corriger_dans": "docs/api.md ligne 131, par le redacteur du document, si le parametre est retenu.",
+      "ecart_l6_01_ferme_le": "2026-10-25, decision utilisateur. PATCH /pilotage/hypotheses/{id} est ajoute (docs/api.md), reservee a responsable_commercial sur SA filiale et au statut 'brouillon' (409 'jeu_fige' sinon). Delegue a Pilotage\\Services\\AgregatJeuHypotheses::modifier(), deja ecrit et deja teste (AgregatJeuHypothesesTest) mais jamais relie a une route avant cette date. AMENDEMENT CONNEXE A ARB-L6-06 : modifier() appelle desormais EnregistrementCascade::enregistrer() comme creer(), pour qu'un brouillon modifie n'expose jamais une cascade perimee sur GET /pilotage/cascade — TROIS moments de recalcul au lieu de deux, les deux nouveaux (creer/modifier) portant tous deux sur un jeu encore en 'brouillon'. GET /pilotage/hypotheses/{id} reste NON publie : le parametre ?detail=complet de cet arbitrage suffit a la lecture, ajouter une route de plus serait une route inventee (x-couverture-docs-api.aucun_chemin_invente)."
     },
     {
       "id": "ARB-L6-02",
@@ -2355,7 +2546,8 @@
       "constat_mesure": "ARCHI-L6 impose Pilotage\\\\Services\\\\RevisionJeuHypotheses, « UNE SEULE implementation pour deux besoins : copie integrale de l'agregat dans un nouveau jeu en brouillon, avec revision_de_id renseigne (revision) ou nul et dates decalees (duplication) ». La colonne pilotage.jeu_hypotheses.revision_de_id existe au dictionnaire (docs/schema-donnees.md ligne 582) et ARCHI-L6 lui pose un CHECK et un index. AUCUNE ligne de docs/api.md n'expose de chemin pour declencher l'un ou l'autre.",
       "consequences_mesurables": "TROIS. (1) EF-P6.6 est inatteignable : « modifier un jeu active » n'a aucun geste possible, alors que le gel par trigger le rend par ailleurs impossible directement — l'exigence est donc bloquee des deux cotes. (2) revision_de_id vaudra null sur 100 % des lignes creees par L6, et l'index pose dessus ne servira rien. (3) RevisionJeuHypotheses, service impose par ARCHI-L6, n'aurait AUCUN appelant.",
       "ce_que_ce_contrat_a_fait": "Il REFUSE revision_de_id dans le corps de creation, en 422 DE FORME : l'accepter laisserait un client fabriquer une filiation que rien ne verifie, sur un jeu qui n'est pas une copie. Il PUBLIE revision_de_id en lecture, parce que la colonne existe et sera renseignee des qu'un chemin sera ouvert — un client qui ne saurait pas le lire afficherait une revision comme un jeu sans histoire.",
-      "a_trancher_par": "Chef de projet et MOA. Issue attendue : docs/api.md publie POST /pilotage/hypotheses/{id}/reviser et POST /pilotage/hypotheses/{id}/dupliquer, ou l'un des deux avec un corps discriminant. Tant que ce n'est pas fait, EF-P6.6 et EF-P6.7 doivent etre declares NON LIVRES par L6, et non presumes livres."
+      "a_trancher_par": "Chef de projet et MOA. Issue attendue : docs/api.md publie POST /pilotage/hypotheses/{id}/reviser et POST /pilotage/hypotheses/{id}/dupliquer, ou l'un des deux avec un corps discriminant. Tant que ce n'est pas fait, EF-P6.6 et EF-P6.7 doivent etre declares NON LIVRES par L6, et non presumes livres.",
+      "resolu_partiellement_le": "2026-10-26, decision utilisateur (agissant comme MOA), POUR EF-P6.6 SEULEMENT. POST /pilotage/hypotheses/{id}/reviser est ajoute : corps { libelle? }, reserve au jeu source 'actif' (409 'jeu_non_actif' sinon, garde ajoutee a RevisionJeuHypotheses::reviser() le meme jour), autorise par JeuHypothesesPolicy::create() en FORME CLASSE (meme geste qu'ARB-L6-07/AMB-L6-07 pour simulerCascade — une revision est la creation d'un nouveau jeu, pas une sixieme methode de Policy, ADR-L6-09). EF-P6.7 (POST .../dupliquer) RESTE NON PUBLIE : la duplication sur la periode suivante continue de passer par le mecanisme deja existant cote client (pre-remplissage du formulaire de creation standard depuis hypotheses-detail.ts/hypotheses-revisions.ts::dupliquer(), aucune route dediee) — Pilotage\\Services\\RevisionJeuHypotheses::dupliquerSurLaPeriodeSuivante() reste donc, lui, SANS appelant HTTP, point laisse ouvert."
     },
     {
       "id": "ECART-L6-03",
@@ -2398,8 +2590,9 @@
       "id": "AMB-L6-02",
       "objet": "Le motif du refus d'un jeu par le directeur general n'est conserve nulle part",
       "constat": "EF-P6.5 demande la validation du directeur general et ne dit rien du refus. Aucune colonne du dictionnaire ne porte un motif. ADR-L6-04 refuse d'inventer 'motif_rejet' et le porte a la MOA.",
-      "effet_sur_ce_contrat": "Le corps de POST /{id}/valider est { decision } et RIEN D'AUTRE ; un champ 'commentaire' ou 'motif' y est un 422 DE FORME. Le responsable saura que c'est refuse, PAS POURQUOI — et il devra le demander de vive voix. QUI a refuse et QUAND existe, dans core.journal_audit.",
-      "a_trancher_par": "MOA. Question exacte : le directeur general doit-il motiver son refus, et ce motif doit-il etre conserve et relisible ? Si oui, il faut une colonne au dictionnaire AVANT la premiere migration de L6 — apres, c'est une migration de plus sur une table gelee par trigger."
+      "effet_sur_ce_contrat": "RESOLUE le 25/10/2026 (decision utilisateur, agissant comme MOA) : OUI, le directeur general motive son refus, et le motif EST conserve et relisible. Migration 2026_10_25_000001 ajoute pilotage.jeu_hypotheses.commentaire (text, NULL). Le corps de POST /{id}/valider devient { decision, commentaire? } : commentaire facultatif si decision = 'approuve', OBLIGATOIRE si 'rejete' (Pilotage\\Http\\Requests\\ValiderJeuHypothesesRequest, required_if). Tout AUTRE champ reste un 422 DE FORME.",
+      "a_trancher_par": "MOA. Question exacte : le directeur general doit-il motiver son refus, et ce motif doit-il etre conserve et relisible ? Si oui, il faut une colonne au dictionnaire AVANT la premiere migration de L6 — apres, c'est une migration de plus sur une table gelee par trigger.",
+      "resolu_le": "2026-10-25, par decision utilisateur explicite (option \"Etendre le contrat API-L6\") faisant office de tranchage MOA."
     },
     {
       "id": "AMB-L6-03",

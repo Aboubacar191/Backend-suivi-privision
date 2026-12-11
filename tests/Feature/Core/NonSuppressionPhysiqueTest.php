@@ -162,7 +162,7 @@ class NonSuppressionPhysiqueTest extends TestCase
 
     /**
      * GARDE (4) — aucune FK ON DELETE CASCADE ni SET NULL pointant vers
-     * core.piste, core.activite, core.devis, core.tiers. Lu dans
+     * core_piste, core_activite, core_devis, core_tiers. Lu dans
      * information_schema, contre PostgreSQL REEL (le chemin de suppression
      * qu'aucune des trois autres gardes ne voit).
      */
@@ -170,22 +170,18 @@ class NonSuppressionPhysiqueTest extends TestCase
     {
         $lignes = DB::select(<<<'SQL'
             SELECT
-                tc.table_schema AS schema_source,
-                tc.table_name AS table_source,
-                ccu.table_schema AS schema_cible,
-                ccu.table_name AS table_cible,
-                rc.delete_rule
-            FROM information_schema.table_constraints tc
-            JOIN information_schema.referential_constraints rc
-                ON rc.constraint_name = tc.constraint_name
-                AND rc.constraint_schema = tc.table_schema
-            JOIN information_schema.constraint_column_usage ccu
-                ON ccu.constraint_name = tc.constraint_name
-                AND ccu.constraint_schema = tc.table_schema
-            WHERE tc.constraint_type = 'FOREIGN KEY'
-                AND ccu.table_schema = 'core'
-                AND ccu.table_name IN ('piste', 'activite', 'devis', 'tiers')
-                AND rc.delete_rule IN ('CASCADE', 'SET NULL')
+                kcu.TABLE_SCHEMA AS schema_source,
+                kcu.TABLE_NAME AS table_source,
+                kcu.REFERENCED_TABLE_SCHEMA AS schema_cible,
+                kcu.REFERENCED_TABLE_NAME AS table_cible,
+                rc.DELETE_RULE AS delete_rule
+            FROM information_schema.KEY_COLUMN_USAGE kcu
+            JOIN information_schema.REFERENTIAL_CONSTRAINTS rc
+                ON rc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME
+                AND rc.CONSTRAINT_SCHEMA = kcu.TABLE_SCHEMA
+            WHERE kcu.TABLE_SCHEMA = DATABASE()
+                AND kcu.REFERENCED_TABLE_NAME IN ('core_piste', 'core_activite', 'core_devis', 'core_tiers')
+                AND rc.DELETE_RULE IN ('CASCADE', 'SET NULL')
         SQL);
 
         $violations = array_map(

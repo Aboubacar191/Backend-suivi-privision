@@ -19,7 +19,7 @@ use Tests\TestCase;
  * trg_hypothese_ligne_gel, trg_repartition_mensuelle_gel et
  * trg_repartition_commercial_gel refusent TOUTE operation
  * (INSERT/UPDATE/DELETE) sur les trois tables filles de
- * pilotage.jeu_hypotheses des que le jeu parent n'est plus 'brouillon'.
+ * pilotage_jeu_hypotheses des que le jeu parent n'est plus 'brouillon'.
  * C'est ce qui rend vraie l'unique derogation de suppression
  * d'AgregatJeuHypotheses SANS avoir a faire confiance au service.
  */
@@ -56,7 +56,7 @@ class GelLignesFillesJeuHypothesesTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_jeu_fige');
 
-        DB::statement('UPDATE pilotage.hypothese_ligne SET ticket_moyen = ? WHERE id = ?', [20_000_000, $ligne->id]);
+        DB::statement('UPDATE pilotage_hypothese_ligne SET ticket_moyen = ? WHERE id = ?', [20_000_000, $ligne->id]);
     }
 
     public function test_le_trigger_refuse_le_delete_sur_hypothese_ligne_dun_jeu_actif(): void
@@ -68,7 +68,7 @@ class GelLignesFillesJeuHypothesesTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_jeu_fige');
 
-        DB::statement('DELETE FROM pilotage.hypothese_ligne WHERE id = ?', [$ligne->id]);
+        DB::statement('DELETE FROM pilotage_hypothese_ligne WHERE id = ?', [$ligne->id]);
     }
 
     public function test_le_trigger_refuse_linsert_sur_repartition_mensuelle_dun_jeu_actif(): void
@@ -90,7 +90,7 @@ class GelLignesFillesJeuHypothesesTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_jeu_fige');
 
-        DB::statement('UPDATE pilotage.repartition_mensuelle SET poids = ? WHERE id = ?', ['0.1000', $poids->id]);
+        DB::statement('UPDATE pilotage_repartition_mensuelle SET poids = ? WHERE id = ?', ['0.1000', $poids->id]);
     }
 
     public function test_le_trigger_refuse_le_delete_sur_repartition_mensuelle_dun_jeu_actif(): void
@@ -102,7 +102,7 @@ class GelLignesFillesJeuHypothesesTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_jeu_fige');
 
-        DB::statement('DELETE FROM pilotage.repartition_mensuelle WHERE id = ?', [$poids->id]);
+        DB::statement('DELETE FROM pilotage_repartition_mensuelle WHERE id = ?', [$poids->id]);
     }
 
     public function test_le_trigger_refuse_linsert_sur_repartition_commercial_dun_jeu_actif(): void
@@ -124,7 +124,7 @@ class GelLignesFillesJeuHypothesesTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_jeu_fige');
 
-        DB::statement('UPDATE pilotage.repartition_commercial SET part = ? WHERE id = ?', ['0.3000', $part->id]);
+        DB::statement('UPDATE pilotage_repartition_commercial SET part = ? WHERE id = ?', ['0.3000', $part->id]);
     }
 
     public function test_le_trigger_refuse_le_delete_sur_repartition_commercial_dun_jeu_actif(): void
@@ -136,7 +136,7 @@ class GelLignesFillesJeuHypothesesTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_jeu_fige');
 
-        DB::statement('DELETE FROM pilotage.repartition_commercial WHERE id = ?', [$part->id]);
+        DB::statement('DELETE FROM pilotage_repartition_commercial WHERE id = ?', [$part->id]);
     }
 
     public function test_le_trigger_accepte_linsert_sur_les_trois_tables_dun_jeu_brouillon(): void
@@ -167,7 +167,7 @@ class GelLignesFillesJeuHypothesesTest extends TestCase
         $valideur = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
 
         DB::statement(
-            'UPDATE pilotage.jeu_hypotheses SET statut = ?, valide_par = ?, valide_at = ? WHERE id = ?',
+            'UPDATE pilotage_jeu_hypotheses SET statut = ?, valide_par = ?, valide_at = ? WHERE id = ?',
             ['actif', $valideur->id, now(), $jeu->id]
         );
     }

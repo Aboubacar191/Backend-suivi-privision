@@ -13,6 +13,7 @@ use Modules\Core\Services\PublicationEvenement;
 use Modules\Core\Services\ServiceDevis;
 use Modules\Core\Services\TransitionStatutDevis;
 use Modules\Core\Services\TransitionStatutPiste;
+use Modules\Core\Services\TransitionStatutTiers;
 use Modules\Suivi\Models\LigneDevis as LigneDevisModele;
 
 /**
@@ -25,17 +26,17 @@ use Modules\Suivi\Models\LigneDevis as LigneDevisModele;
  *
  * ARCHI-L4-ADDENDUM § adr[0] ADR-L4-09 — L'EN-TETE DU DEVIS EST DESORMAIS
  * ECRIT PAR core (Modules\Core\Services\ServiceDevis::creerVersion(),
- * injecte par constructeur) : ce service N'INSERE PLUS de ligne core.devis
+ * injecte par constructeur) : ce service N'INSERE PLUS de ligne core_devis
  * ni ne bascule lui-meme la source en 'remplace' (seuils_qualite.
  * points_d_insertion_de_core_devis = 1). Ce qui reste ICI : la garde
  * garantirVersionnable(), l'ouverture de LA transaction, et la COPIE DES
- * LIGNES (suivi.ligne_devis est une table de suivi, elle reste ecrite par
+ * LIGNES (suivi_ligne_devis est une table de suivi, elle reste ecrite par
  * suivi).
  *
  * RG-30 — LA COPIE EST UNE COPIE DE VALEURS : les lignes de la nouvelle
  * version portent les designations, prix unitaires et taux de TVA DE LA
  * SOURCE, jamais ceux du catalogue d'aujourd'hui. Ce service NE LIT JAMAIS
- * suivi.article.
+ * suivi_article.
  *
  * RG-32 — AUCUNE ALLOCATION DE NUMERO ICI : une version n'est pas un nouveau
  * devis au regard de la sequence (ADR-L4-02 etape 2). numero reste NULL
@@ -59,7 +60,7 @@ class VersionDevis
             new ActivationModule(new JournalAudit),
             new EmissionDevis(
                 new TransitionStatutDevis,
-                new TransitionStatutPiste(new PublicationEvenement),
+                new TransitionStatutPiste(new PublicationEvenement, new TransitionStatutTiers),
                 new PublicationEvenement,
             ),
         ),

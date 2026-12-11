@@ -207,8 +207,8 @@ class PdfDevisHttpTest extends TestCase
     }
 
     /**
-     * ARCHI-L4 modele_donnees : suivi.article, suivi.ligne_devis et
-     * suivi.validation_devis sont de nature COMMERCIALE — leur Global Scope
+     * ARCHI-L4 modele_donnees : suivi_article, suivi_ligne_devis et
+     * suivi_validation_devis sont de nature COMMERCIALE — leur Global Scope
      * lit perimetreCommercial(), qui rend un ensemble VIDE pour
      * admin_groupe (Utilisateur::perimetreCommercial(), « admin_groupe :
      * ABSENCE D'OCTROI volontaire »). Le devis n'est donc meme pas trouve

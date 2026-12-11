@@ -5,6 +5,7 @@ namespace Tests\Feature\Core\Http;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Modules\Core\Models\Contact;
+use Modules\Core\Models\Equipe;
 use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Groupe;
 use Modules\Core\Models\Tiers;
@@ -123,6 +124,52 @@ class TiersHttpTest extends TestCase
         $this->assertSame('client', $client->fresh()->statut);
     }
 
+    /**
+     * CA-19, RG-06 — un commercial NON TITULAIRE consulte la fiche (GET
+     * /tiers/{id}) d'un tiers de SA PROPRE filiale : 200, pour eviter les
+     * doublons (texte de l'ecran Tiers). Seule la MODIFICATION reste
+     * reservee au titulaire (voir test_modification_reste_reservee_au_titulaire
+     * ci-dessous) : TiersPolicy::view() et ::update() divergent desormais
+     * volontairement pour le role 'commercial'.
+     */
+    public function test_consultation_dun_tiers_de_sa_filiale_reussit_meme_sans_en_etre_titulaire(): void
+    {
+        $autreCommercial = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        $autreCommercial->assignRole('commercial');
+
+        $tiers = Tiers::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'titulaire_id' => $autreCommercial->getKey(),
+        ]);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->getJson('/api/v1/tiers/'.$tiers->getKey());
+
+        $reponse->assertOk();
+        $reponse->assertJsonPath('id', $tiers->getKey());
+    }
+
+    /**
+     * CA-19, RG-06 — en revanche, la MODIFICATION (PATCH) d'un tiers de sa
+     * propre filiale dont il n'est pas titulaire reste refusee (403) : seule
+     * la LECTURE a ete ouverte, pas l'ECRITURE.
+     */
+    public function test_modification_reste_reservee_au_titulaire(): void
+    {
+        $autreCommercial = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        $autreCommercial->assignRole('commercial');
+
+        $tiers = Tiers::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'titulaire_id' => $autreCommercial->getKey(),
+        ]);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->patchJson('/api/v1/tiers/'.$tiers->getKey(), ['ville' => 'Bouake']);
+
+        $reponse->assertStatus(403);
+    }
+
     public function test_modification_dun_champ_ordinaire_reussit(): void
     {
         $tiers = Tiers::factory()->create(['filiale_id' => $this->filiale->getKey(), 'titulaire_id' => $this->commercial->getKey()]);
@@ -181,7 +228,7 @@ class TiersHttpTest extends TestCase
         $reponse->assertJsonPath('tiers.statut', 'prospect');
         $reponse->assertJsonPath('tiers.code_client', null);
 
-        $this->assertDatabaseHas('core.historique_statut_tiers', [
+        $this->assertDatabaseHas('core_historique_statut_tiers', [
             'tiers_id' => $tiers->getKey(),
             'nouveau_statut' => 'client',
             'valide_par' => null,
@@ -253,5 +300,248 @@ class TiersHttpTest extends TestCase
 
         $this->assertContains($reponse->status(), [404, 405]);
         $this->assertNotNull(Tiers::query()->find($tiers->getKey()), 'Aucune suppression physique.');
+    }
+
+    /**
+     * Filtre Secteur (activite), egalite exacte — ne remonte que les tiers
+     * dont l'activite correspond EXACTEMENT, jamais une correspondance
+     * partielle (q reste le seul canal de recherche libre).
+     */
+    public function test_filtre_activite_est_une_egalite_exacte(): void
+    {
+        Tiers::factory()->create(['filiale_id' => $this->filiale->getKey(), 'activite' => 'Banque']);
+        Tiers::factory()->create(['filiale_id' => $this->filiale->getKey(), 'activite' => 'Banque assurance']);
+        Tiers::factory()->create(['filiale_id' => $this->filiale->getKey(), 'activite' => 'Transport']);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->getJson('/api/v1/tiers?activite=Banque');
+
+        $reponse->assertOk();
+        $this->assertCount(1, $reponse->json('data'));
+        $reponse->assertJsonPath('data.0.activite', 'Banque');
+    }
+
+    /**
+     * Filtre Ville, egalite exacte, meme logique que activite.
+     */
+    public function test_filtre_ville_est_une_egalite_exacte(): void
+    {
+        Tiers::factory()->create(['filiale_id' => $this->filiale->getKey(), 'ville' => 'Abidjan']);
+        Tiers::factory()->create(['filiale_id' => $this->filiale->getKey(), 'ville' => 'Bouake']);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->getJson('/api/v1/tiers?ville=Bouake');
+
+        $reponse->assertOk();
+        $this->assertCount(1, $reponse->json('data'));
+        $reponse->assertJsonPath('data.0.ville', 'Bouake');
+    }
+
+    /**
+     * Une valeur hors perimetre (donc absente de la base pour CETTE
+     * filiale) rend une page vide, jamais une erreur : meme comportement
+     * documente que titulaire_id.
+     */
+    public function test_filtre_activite_inconnue_rend_une_page_vide(): void
+    {
+        Tiers::factory()->create(['filiale_id' => $this->filiale->getKey(), 'activite' => 'Banque']);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->getJson('/api/v1/tiers?activite=Hotellerie');
+
+        $reponse->assertOk();
+        $this->assertSame([], $reponse->json('data'));
+    }
+
+    /**
+     * GET /tiers/valeurs-filtres — peuple les trois menus (villes,
+     * activites, titulaires) a partir du SEUL perimetre visible de
+     * l'appelant. Preuve anti-fuite : un tiers et son titulaire d'une AUTRE
+     * filiale n'apparaissent JAMAIS, ni par ville, ni par activite, ni par
+     * titulaire — alors meme que UtilisateurPolicy::viewAny exclurait ce
+     * commercial de GET /utilisateurs (il n'emprunte pas cette route).
+     */
+    public function test_valeurs_filtres_est_borne_au_perimetre_de_lappelant(): void
+    {
+        $autreTitulaire = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        $autreTitulaire->assignRole('commercial');
+
+        Tiers::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'ville' => 'Abidjan',
+            'activite' => 'Banque',
+            'titulaire_id' => $this->commercial->getKey(),
+        ]);
+        Tiers::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'ville' => 'Bouake',
+            'activite' => 'Transport',
+            'titulaire_id' => $autreTitulaire->getKey(),
+        ]);
+
+        // Tiers ARCHIVE de la MEME filiale : exclu, comme le comportement
+        // par defaut de GET /tiers.
+        Tiers::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'ville' => 'Man',
+            'activite' => 'Agriculture',
+            'statut' => 'archive',
+        ]);
+
+        $groupe = Groupe::factory()->create();
+        $filialeB = Filiale::factory()->for($groupe)->create();
+        $titulaireFilialeB = Utilisateur::factory()->create(['filiale_id' => $filialeB->getKey()]);
+        $titulaireFilialeB->assignRole('commercial');
+
+        Tiers::factory()->create([
+            'filiale_id' => $filialeB->getKey(),
+            'ville' => 'San-Pedro',
+            'activite' => 'Mines',
+            'titulaire_id' => $titulaireFilialeB->getKey(),
+        ]);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->getJson('/api/v1/tiers/valeurs-filtres');
+
+        $reponse->assertOk();
+
+        $villes = $reponse->json('villes');
+        $activites = $reponse->json('activites');
+        $titulaireIds = array_column($reponse->json('titulaires'), 'id');
+
+        // Perimetre de la FILIALE de l'appelant : present.
+        $this->assertContains('Abidjan', $villes);
+        $this->assertContains('Bouake', $villes);
+        $this->assertContains('Banque', $activites);
+        $this->assertContains('Transport', $activites);
+        $this->assertContains($this->commercial->getKey(), $titulaireIds);
+        $this->assertContains($autreTitulaire->getKey(), $titulaireIds);
+
+        // Tiers archive de SA PROPRE filiale : absent (coherent avec le
+        // comportement par defaut de GET /tiers).
+        $this->assertNotContains('Man', $villes);
+        $this->assertNotContains('Agriculture', $activites);
+
+        // AUTRE filiale : aucune fuite, ni ville, ni activite, ni titulaire.
+        $this->assertNotContains('San-Pedro', $villes);
+        $this->assertNotContains('Mines', $activites);
+        $this->assertNotContains($titulaireFilialeB->getKey(), $titulaireIds);
+
+        // Liste blanche : un titulaire n'expose que id/nom/prenom, jamais
+        // de role ni de perimetre (CLAUDE.md § 4).
+        $this->assertEqualsCanonicalizing(
+            ['id', 'nom', 'prenom'],
+            array_keys($reponse->json('titulaires.0'))
+        );
+    }
+
+    /**
+     * Audit du 2026-12-03 — GET /tiers n'appliquait AUCUN filtre d'equipe
+     * pour responsable_commercial, alors que TiersPolicy::view() le
+     * restreint a Tiers::releveDeLequipe() (titulaire de SA SEULE equipe) :
+     * la liste montrait des tiers d'autres equipes de la meme filiale, dont
+     * le clic rendait un 403 masque en message generique cote front.
+     */
+    public function test_un_responsable_commercial_ne_voit_que_les_tiers_de_son_equipe(): void
+    {
+        $equipeA = Equipe::factory()->for($this->filiale, 'filiale')->create();
+        $equipeB = Equipe::factory()->for($this->filiale, 'filiale')->create();
+
+        $responsable = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey(), 'equipe_id' => $equipeA->getKey()]);
+        $responsable->assignRole('responsable_commercial');
+
+        $membreEquipeA = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey(), 'equipe_id' => $equipeA->getKey()]);
+        $membreEquipeB = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey(), 'equipe_id' => $equipeB->getKey()]);
+
+        $tiersEquipeA = Tiers::factory()->create(['filiale_id' => $this->filiale->getKey(), 'titulaire_id' => $membreEquipeA->getKey()]);
+        $tiersEquipeB = Tiers::factory()->create(['filiale_id' => $this->filiale->getKey(), 'titulaire_id' => $membreEquipeB->getKey()]);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($responsable))
+            ->getJson('/api/v1/tiers');
+
+        $reponse->assertOk();
+        $ids = array_column($reponse->json('data'), 'id');
+
+        $this->assertContains($tiersEquipeA->getKey(), $ids);
+        $this->assertNotContains($tiersEquipeB->getKey(), $ids);
+    }
+
+    /**
+     * Audit du 2026-12-03 (écran /filiale/comptes/assignation, décision
+     * utilisateur explicite) — ?perimetre=filiale lève la restriction
+     * d'équipe en LECTURE SEULE : le responsable voit le total et
+     * l'affectation de toute sa filiale, pour équilibrer entre équipes.
+     */
+    public function test_le_parametre_perimetre_filiale_leve_la_restriction_dequipe(): void
+    {
+        $equipeA = Equipe::factory()->for($this->filiale, 'filiale')->create();
+        $equipeB = Equipe::factory()->for($this->filiale, 'filiale')->create();
+
+        $responsable = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey(), 'equipe_id' => $equipeA->getKey()]);
+        $responsable->assignRole('responsable_commercial');
+
+        $membreEquipeA = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey(), 'equipe_id' => $equipeA->getKey()]);
+        $membreEquipeB = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey(), 'equipe_id' => $equipeB->getKey()]);
+
+        $tiersEquipeA = Tiers::factory()->create(['filiale_id' => $this->filiale->getKey(), 'titulaire_id' => $membreEquipeA->getKey()]);
+        $tiersEquipeB = Tiers::factory()->create(['filiale_id' => $this->filiale->getKey(), 'titulaire_id' => $membreEquipeB->getKey()]);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($responsable))
+            ->getJson('/api/v1/tiers?perimetre=filiale');
+
+        $reponse->assertOk();
+        $ids = array_column($reponse->json('data'), 'id');
+
+        $this->assertContains($tiersEquipeA->getKey(), $ids);
+        $this->assertContains($tiersEquipeB->getKey(), $ids);
+    }
+
+    /**
+     * Cas limite confirme par le test equivalent sur les devis : un
+     * responsable_commercial dont equipe_id est NULL (DIRIGE une equipe
+     * via core_equipe.responsable_id sans en etre MEMBRE) ne voit aucun
+     * tiers — jamais une erreur, jamais une fuite (Tiers::releveDeLequipe(null)
+     * vaut toujours false, reproduit fidelement ici).
+     */
+    public function test_un_responsable_commercial_sans_equipe_id_ne_voit_aucun_tiers(): void
+    {
+        $responsable = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey(), 'equipe_id' => null]);
+        $responsable->assignRole('responsable_commercial');
+
+        Tiers::factory()->create(['filiale_id' => $this->filiale->getKey(), 'titulaire_id' => $this->commercial->getKey()]);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($responsable))
+            ->getJson('/api/v1/tiers');
+
+        $reponse->assertOk();
+        $this->assertSame(0, $reponse->json('meta.total'));
+    }
+
+    /**
+     * dg_filiale n'est PAS restreint par ce filtre d'equipe (RolesCumules :
+     * un octroi plus large ailleurs l'emporte).
+     */
+    public function test_un_dg_filiale_voit_les_tiers_de_toutes_les_equipes_de_sa_filiale(): void
+    {
+        $equipeA = Equipe::factory()->for($this->filiale, 'filiale')->create();
+        $equipeB = Equipe::factory()->for($this->filiale, 'filiale')->create();
+
+        $dg = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey(), 'equipe_id' => null]);
+        $dg->assignRole('dg_filiale');
+
+        $membreEquipeA = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey(), 'equipe_id' => $equipeA->getKey()]);
+        $membreEquipeB = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey(), 'equipe_id' => $equipeB->getKey()]);
+
+        $tiersEquipeA = Tiers::factory()->create(['filiale_id' => $this->filiale->getKey(), 'titulaire_id' => $membreEquipeA->getKey()]);
+        $tiersEquipeB = Tiers::factory()->create(['filiale_id' => $this->filiale->getKey(), 'titulaire_id' => $membreEquipeB->getKey()]);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($dg))
+            ->getJson('/api/v1/tiers');
+
+        $reponse->assertOk();
+        $ids = array_column($reponse->json('data'), 'id');
+
+        $this->assertContains($tiersEquipeA->getKey(), $ids);
+        $this->assertContains($tiersEquipeB->getKey(), $ids);
     }
 }

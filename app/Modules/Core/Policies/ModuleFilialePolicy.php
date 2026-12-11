@@ -41,7 +41,7 @@ class ModuleFilialePolicy
             // TEMOIN non persistee (ModuleFilialeController::index()),
             // getKey() vaut donc NULL alors que objet_type ne l'est pas —
             // violation garantie de
-            // core.journal_audit.chk_journal_audit_objet CHECK
+            // core_journal_audit.chk_journal_audit_objet CHECK
             // ((objet_type IS NULL) = (objet_id IS NULL)). L'objet
             // REELLEMENT refuse ici est la filiale visee (son identifiant
             // est toujours connu, persiste ou non), pas la ligne

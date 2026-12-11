@@ -64,7 +64,7 @@ class PistesHttpTest extends TestCase
         $reponse->assertJsonPath('porteur.id', $this->commercial->getKey());
         $reponse->assertJsonPath('concurrence', 'inconnu');
 
-        $this->assertDatabaseHas('core.affectation_piste', [
+        $this->assertDatabaseHas('core_affectation_piste', [
             'piste_id' => $reponse->json('id'),
             'utilisateur_id' => $this->commercial->getKey(),
             'role' => 'porteur',
@@ -170,6 +170,35 @@ class PistesHttpTest extends TestCase
 
         $reponse->assertOk();
         $reponse->assertJsonPath('statut', 'gagnee');
+        $this->assertNotNull($reponse->json('gagnee_le'));
+    }
+
+    /**
+     * Audit du 2026-12-02 (pipeline commercial, KPI « Gagné ce mois ») —
+     * gagnee_le reste la date de la TRANSITION, meme si la piste est
+     * modifiee plus tard (updated_at avance, gagnee_le non).
+     */
+    public function test_gagnee_le_ne_bouge_pas_quand_la_piste_est_modifiee_plus_tard(): void
+    {
+        $piste = Piste::factory()->create(['filiale_id' => $this->filiale->getKey(), 'tiers_id' => $this->tiers->getKey(), 'porteur_id' => $this->commercial->getKey(), 'statut' => 'negociation']);
+        Devis::factory()->create(['filiale_id' => $this->filiale->getKey(), 'piste_id' => $piste->getKey(), 'statut' => 'accepte']);
+
+        $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->postJson('/api/v1/pistes/'.$piste->getKey().'/statut', ['statut' => 'gagnee'])
+            ->assertOk();
+
+        $gagneeLeInitial = $piste->fresh()->derniereTransitionGagnee->date->toJSON();
+
+        $this->travel(10)->days();
+        $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->patchJson('/api/v1/pistes/'.$piste->getKey(), ['intitule' => 'Intitule mis a jour plus tard']);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->getJson('/api/v1/pistes/'.$piste->getKey());
+
+        $reponse->assertOk();
+        $reponse->assertJsonPath('gagnee_le', $gagneeLeInitial);
+        $this->assertNotSame($gagneeLeInitial, $reponse->json('updated_at'), 'updated_at a bien avance, gagnee_le non : la preuve du correctif.');
     }
 
     public function test_offre_emise_nest_pas_atteignable_directement(): void
@@ -260,13 +289,13 @@ class PistesHttpTest extends TestCase
             ->patchJson('/api/v1/pistes/'.$piste->getKey(), ['categories_solution_ids' => [$categorieA->getKey(), $categorieB->getKey()]]);
         $premier->assertOk();
 
-        $this->assertDatabaseCount('core.piste_categorie_solution', 2);
+        $this->assertDatabaseCount('core_piste_categorie_solution', 2);
 
         $second = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
             ->patchJson('/api/v1/pistes/'.$piste->getKey(), ['categories_solution_ids' => []]);
         $second->assertOk();
 
-        $this->assertDatabaseCount('core.piste_categorie_solution', 0);
+        $this->assertDatabaseCount('core_piste_categorie_solution', 0);
     }
 
     /**
@@ -285,7 +314,7 @@ class PistesHttpTest extends TestCase
             ->patchJson('/api/v1/pistes/'.$piste->getKey(), ['co_commerciaux_ids' => [$coA->getKey()]]);
         $premier->assertOk();
 
-        $this->assertDatabaseHas('core.affectation_piste', ['piste_id' => $piste->getKey(), 'utilisateur_id' => $coA->getKey(), 'role' => 'co_commercial', 'date_fin' => null]);
+        $this->assertDatabaseHas('core_affectation_piste', ['piste_id' => $piste->getKey(), 'utilisateur_id' => $coA->getKey(), 'role' => 'co_commercial', 'date_fin' => null]);
 
         $second = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
             ->patchJson('/api/v1/pistes/'.$piste->getKey(), ['co_commerciaux_ids' => [$coB->getKey()]]);
@@ -295,7 +324,7 @@ class PistesHttpTest extends TestCase
         $this->assertNotNull($ligneA, 'RG-22 : aucune suppression physique.');
         $this->assertNotNull($ligneA->date_fin, 'Co-commercial retire : affectation cloturee.');
 
-        $this->assertDatabaseHas('core.affectation_piste', ['piste_id' => $piste->getKey(), 'utilisateur_id' => $coB->getKey(), 'role' => 'co_commercial', 'date_fin' => null]);
+        $this->assertDatabaseHas('core_affectation_piste', ['piste_id' => $piste->getKey(), 'utilisateur_id' => $coB->getKey(), 'role' => 'co_commercial', 'date_fin' => null]);
     }
 
     /**

@@ -11,7 +11,7 @@ use Modules\Suivi\Services\CalculDevis;
  * API-L4 components.schemas.TotauxDevis — assemble le tableau de totaux
  * rendu a la fois par GET/PUT /suivi/devis/{id}/lignes (EnsembleLignesDevis)
  * et par POST /suivi/devis/{id}/version (DevisResume.totaux) : LES CINQ
- * COLONNES SONT CELLES STOCKEES SUR core.devis (jamais recalculees par une
+ * COLONNES SONT CELLES STOCKEES SUR core_devis (jamais recalculees par une
  * lecture, ADR-L2-05), ventilation_tva est DERIVEE des lignes COURANTES
  * (aucune colonne ne la porte).
  *

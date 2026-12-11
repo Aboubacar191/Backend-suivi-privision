@@ -55,7 +55,7 @@ try {
         }
 
         return $numero;
-    });
+    }, 5);
 
     fwrite(STDOUT, $sortie);
 } catch (Throwable $exception) {

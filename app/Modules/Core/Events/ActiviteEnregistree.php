@@ -10,10 +10,10 @@ use Illuminate\Contracts\Events\ShouldDispatchAfterCommit;
  * CORRECTIF (le correctif est une activite : il vaut enregistrement).
  * Ecouteur pilotage EvaluerRdvQualifie (RG-P12, L5).
  *
- * pisteId est NULLABLE (core.activite.piste_id nullable : prospection amont
+ * pisteId est NULLABLE (core_activite.piste_id nullable : prospection amont
  * sans piste, EF-5.7) — l'ecouteur DOIT traiter le cas null en ne faisant
  * rien, sans lever. core NE RESOUT PAS compte_rdv : il transporte
- * typeActiviteId, c'est pilotage qui lit core.type_activite.compte_rdv
+ * typeActiviteId, c'est pilotage qui lit core_type_activite.compte_rdv
  * (RG-P12). Si core resolvait la regle, il porterait une regle de pilotage.
  */
 final class ActiviteEnregistree implements ShouldDispatchAfterCommit

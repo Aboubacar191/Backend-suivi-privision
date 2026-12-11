@@ -43,6 +43,7 @@ class JeuHypothesesResource extends JsonResource
             'statut' => $this->statut,
             'valide_par' => $this->valideur !== null ? new UtilisateurResumeResource($this->valideur) : null,
             'valide_at' => $this->valide_at?->toJSON(),
+            'commentaire' => $this->commentaire,
             'revision_de_id' => $this->revision_de_id,
             'created_at' => $this->created_at->toJSON(),
             'updated_at' => $this->updated_at->toJSON(),

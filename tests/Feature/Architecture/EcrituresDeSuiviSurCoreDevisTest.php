@@ -80,7 +80,7 @@ class EcrituresDeSuiviSurCoreDevisTest extends TestCase
 
     /**
      * PREUVE QUE LA GARDE MESURE REELLEMENT CE QU'ELLE VISE. La sonde ecrit
-     * sur core.devis piste_id, externe, date_emission et bon_accord_path :
+     * sur core_devis piste_id, externe, date_emission et bon_accord_path :
      * quatre colonnes que ARCHI-L4 conventions.ce_que_suivi_n_a_pas_le_droit
      * _d_ecrire point (3) enumere nommement comme appartenant aux services de
      * core et « jamais touchee[s] par suivi ». Elle ecrit AUSSI updated_by,
@@ -93,7 +93,7 @@ class EcrituresDeSuiviSurCoreDevisTest extends TestCase
      * TROIS PROPRIETES VERIFIEES, PAS UNE : la garde echoue ; son message
      * NOMME le service fautif et CHACUNE des colonnes fautives (sans quoi le
      * prochain lecteur devra rouvrir le debat depuis zero) ; et l'ecriture
-     * n'a PAS atteint la base — la ligne core.devis est inchangee.
+     * n'a PAS atteint la base — la ligne core_devis est inchangee.
      */
     public function test_la_garde_mord_sur_une_ecriture_hors_liste_de_suivi(): void
     {
@@ -132,7 +132,7 @@ class EcrituresDeSuiviSurCoreDevisTest extends TestCase
                 'la garde enregistree dans tests/TestCase.php::setUp() est absente, desactivee, '.
                 "ou n'attribue plus cette ecriture a l'espace de noms Modules\\Suivi\\. ".
                 'Les quatre colonnes ecrites (piste_id, externe, date_emission, bon_accord_path) '.
-                'ont donc atteint core.devis sans etre signalees.'
+                'ont donc atteint core_devis sans etre signalees.'
             );
         }
 
@@ -168,7 +168,7 @@ class EcrituresDeSuiviSurCoreDevisTest extends TestCase
     /**
      * ABSENCE DE FAUX POSITIF : le recalcul des totaux par
      * Modules\Suivi\Services\LigneDevis::remplacer() (RG-34) est une
-     * ecriture LEGITIME de suivi sur core.devis — elle ne touche que
+     * ecriture LEGITIME de suivi sur core_devis — elle ne touche que
      * total_ht, total_tva, total_ttc, total_recurrent_mensuel_ht,
      * remise_globale et updated_by. La garde ne doit rien signaler.
      */
@@ -213,7 +213,7 @@ use Modules\Core\Models\Utilisateur;
  * app/Modules/Suivi/ (elle est declaree dans le fichier de test qui l'utilise,
  * et nulle part ailleurs), aucune route, aucun controleur, aucun service ne
  * l'appelle, et le controle statique CTRL-L4-A — qui ne parcourt que app/ —
- * ne la voit pas. Elle n'insere aucune ligne de core.devis : elle MET A JOUR
+ * ne la voit pas. Elle n'insere aucune ligne de core_devis : elle MET A JOUR
  * une ligne existante, donc le seuil points_d_insertion_de_core_devis = 1
  * reste vrai.
  *

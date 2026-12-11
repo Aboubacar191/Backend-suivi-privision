@@ -36,7 +36,7 @@ use RuntimeException;
  *
  * 3. Arborescence par filiale puis par devis : bon-accord/{filiale_id}/
  *    {devis_id}/{uuid}.{extension}. Le chemin RELATIF retourne est ecrit
- *    dans core.devis.bon_accord_path et ne sort JAMAIS de l'API (voir
+ *    dans core_devis.bon_accord_path et ne sort JAMAIS de l'API (voir
  *    Modules\Core\Http\Resources\DevisResource).
  */
 class StockageBonAccord
@@ -54,7 +54,7 @@ class StockageBonAccord
 
     /**
      * Ecrit le fichier sur le disque prive et rend le chemin RELATIF a
-     * persister dans core.devis.bon_accord_path. N'ecrit rien tant que
+     * persister dans core_devis.bon_accord_path. N'ecrit rien tant que
      * l'appelant (Modules\Core\Services\ReponseDevis) n'a pas deja valide
      * la transition emis -> accepte : cette classe ne verifie ni ne connait
      * cette regle, elle ne fait qu'ecrire quand on le lui demande.

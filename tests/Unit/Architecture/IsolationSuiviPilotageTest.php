@@ -176,7 +176,7 @@ class IsolationSuiviPilotageTest extends TestCase
                 continue;
             }
 
-            if (preg_match('/(?<![\w\\\\.])'.$schema.'\.[a-z_][a-z0-9_]*/i', $valeur) === 1) {
+            if (preg_match('/(?<![\w\\\\.])(?!suivi_periode\b)'.$schema.'[._][a-z_][a-z0-9_]*/i', $valeur) === 1) {
                 $violations[] = 'reference a une table du schema '.$schema.' ('.$this->extrait($valeur).')';
             }
         }

@@ -14,7 +14,7 @@ use Modules\Core\Services\DemandeNotification;
  * tests/Feature/Core/Services/EmissionNotificationTest.php). PROUVER LE
  * CABLAGE D'UN APPELANT (« au bon moment, avec le bon destinataire, sur le
  * bon type ») exige donc de substituer l'IMPLEMENTATION de l'interface,
- * jamais la table core.notification elle-meme.
+ * jamais la table core_notification elle-meme.
  *
  * CE DOUBLE CAPTURE LES DemandeNotification RECUES, SANS RIEN PERSISTER : il
  * prouve que l'appelant (Suivi\Services\CircuitValidationDevis,

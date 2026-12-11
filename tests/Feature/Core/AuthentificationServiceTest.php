@@ -40,7 +40,7 @@ class AuthentificationServiceTest extends TestCase
 
         $this->assertSame($utilisateur->getKey(), $resultat->utilisateur->getKey());
         $this->assertNotEmpty($resultat->jeton->plainTextToken);
-        $this->assertDatabaseHas('core.journal_audit', [
+        $this->assertDatabaseHas('core_journal_audit', [
             'utilisateur_id' => $utilisateur->getKey(),
             'action' => 'connexion',
         ]);
@@ -131,10 +131,51 @@ class AuthentificationServiceTest extends TestCase
             // attendu
         }
 
-        $this->assertDatabaseHas('core.journal_audit', [
+        $this->assertDatabaseHas('core_journal_audit', [
             'action' => 'echec_connexion',
             'utilisateur_id' => null,
         ]);
+    }
+
+    // Mission dev-backend (ecrans admin_groupe, 15/10/2026, docs/decisions.md)
+    // — estVerrouille() LIT le MEME limiteur que connecter(), SANS consommer
+    // de tentative : cinq echecs via connecter() verrouillent, puis
+    // estVerrouille() seul le CONSTATE sans faire basculer un compte encore
+    // sous le seuil.
+    public function test_est_verrouille_rend_vrai_apres_cinq_echecs(): void
+    {
+        $email = 'verrou-estverrouille-'.uniqid().'@x.ci';
+
+        $this->assertFalse(app(Authentification::class)->estVerrouille($email));
+
+        for ($i = 0; $i < 5; $i++) {
+            try {
+                app(Authentification::class)->connecter($email, 'faux', '127.0.0.1');
+            } catch (EchecAuthentification) {
+                // attendu
+            }
+        }
+
+        $this->assertTrue(app(Authentification::class)->estVerrouille($email));
+    }
+
+    public function test_est_verrouille_rend_faux_sous_le_seuil_et_ne_consomme_aucune_tentative(): void
+    {
+        $email = 'verrou-sousseuil-'.uniqid().'@x.ci';
+
+        for ($i = 0; $i < 3; $i++) {
+            try {
+                app(Authentification::class)->connecter($email, 'faux', '127.0.0.1');
+            } catch (EchecAuthentification) {
+                // attendu
+            }
+        }
+
+        // Appelee plusieurs fois : une simple LECTURE ne doit jamais faire
+        // basculer le compte en verrouille (elle n'incremente rien).
+        $this->assertFalse(app(Authentification::class)->estVerrouille($email));
+        $this->assertFalse(app(Authentification::class)->estVerrouille($email));
+        $this->assertFalse(app(Authentification::class)->estVerrouille($email));
     }
 
     public function test_deconnexion_supprime_le_jeton_courant_et_journalise(): void
@@ -151,7 +192,7 @@ class AuthentificationServiceTest extends TestCase
         app(Authentification::class)->deconnecter($utilisateur, '127.0.0.1');
 
         $this->assertSame(0, $utilisateur->tokens()->count());
-        $this->assertDatabaseHas('core.journal_audit', [
+        $this->assertDatabaseHas('core_journal_audit', [
             'utilisateur_id' => $utilisateur->getKey(),
             'action' => 'deconnexion',
         ]);

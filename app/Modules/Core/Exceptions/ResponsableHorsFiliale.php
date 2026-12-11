@@ -7,7 +7,7 @@ use Illuminate\Http\Request;
 use RuntimeException;
 
 /**
- * ARCHI-L1 § modele_donnees « core.equipe » — « [responsable_id] doit
+ * ARCHI-L1 § modele_donnees « core_equipe » — « [responsable_id] doit
  * designer un utilisateur de la meme filiale, sinon 422 ». Levee par
  * Modules\Core\Services\ServiceEquipe (couche HTTP, mission S4c) quand le
  * responsable fourni n'appartient pas a la filiale de l'equipe.

@@ -11,7 +11,7 @@ use Modules\Core\Models\Piste;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L2 § modele_donnees « core.affectation_piste » — RG-02, EF-7.2,
+ * ARCHI-L2 § modele_donnees « core_affectation_piste » — RG-02, EF-7.2,
  * EF-7.6. « Une piste a exactement un porteur actif et zero a n
  * co-commerciaux, tous de la filiale de la piste. » AUCUNE ligne n'est
  * supprimee (RG-22) : une reaffectation renseigne date_fin et cree une
@@ -120,7 +120,9 @@ class AffectationPiste
 
     private function estViolationIndex(QueryException $exception, string $contrainte): bool
     {
-        return $exception->getCode() === '23505' && str_contains($exception->getMessage(), $contrainte);
+        $code = (string) ($exception->errorInfo[0] ?? $exception->getCode());
+
+        return in_array($code, ['23505', '23000'], true) && str_contains($exception->getMessage(), $contrainte);
     }
 
     private function verifierMemeFiliale(Piste $piste, Utilisateur $utilisateur): void

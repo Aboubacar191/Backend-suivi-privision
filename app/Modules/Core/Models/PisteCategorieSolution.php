@@ -8,7 +8,7 @@ use Modules\Core\Enums\NatureCloisonnement;
 use Modules\Core\Models\Concerns\AppartientAFiliale;
 
 /**
- * ARCHI-L2 § modele_donnees « core.piste_categorie_solution » —
+ * ARCHI-L2 § modele_donnees « core_piste_categorie_solution » —
  * docs/schema-donnees.md lignes 275-303. EF-7.8.
  *
  * ELLE VIT DANS core, PAS DANS suivi : pilotage doit la lire pour proposer
@@ -26,7 +26,7 @@ class PisteCategorieSolution extends Model
 {
     use AppartientAFiliale;
 
-    protected $table = 'core.piste_categorie_solution';
+    protected $table = 'core_piste_categorie_solution';
 
     protected $fillable = [
         'filiale_id',

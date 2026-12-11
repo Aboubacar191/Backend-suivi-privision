@@ -47,7 +47,19 @@ class AucunAppelFilialesAutoriseesDansPoliciesTest extends TestCase
 
             $contenu = file_get_contents($fichier->getPathname());
 
-            if ($contenu !== false && str_contains($contenu, 'filialesAutorisees(')) {
+            if ($contenu === false) {
+                continue;
+            }
+
+            $codeSansCommentaires = '';
+            foreach (token_get_all($contenu) as $jeton) {
+                if (is_array($jeton) && in_array($jeton[0], [T_COMMENT, T_DOC_COMMENT], true)) {
+                    continue;
+                }
+                $codeSansCommentaires .= is_array($jeton) ? $jeton[1] : $jeton;
+            }
+
+            if (str_contains($codeSansCommentaires, 'filialesAutorisees(')) {
                 $violations[] = $cheminRelatif;
             }
         }

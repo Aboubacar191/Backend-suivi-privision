@@ -1,8 +1,8 @@
 <?php
 
-// ARCHI-L2 § modele_donnees « core.devis » — docs/schema-donnees.md
+// ARCHI-L2 § modele_donnees « core_devis » — docs/schema-donnees.md
 // lignes 319-329. Nature Commerciale. EN-TETE SEUL en L2 : les lignes
-// (suivi.ligne_devis) sont L4 — cette table doit exister sans elles.
+// (suivi_ligne_devis) sont L4 — cette table doit exister sans elles.
 //
 // L'enum COMPLET de statut est pose des L2 (ADR-L2-05) : 'en_validation',
 // 'valide' et 'remplace' sont INATTEIGNABLES sans le module suivi, mais ne
@@ -12,9 +12,9 @@
 // LES TOTAUX SONT STOCKES SUR L'EN-TETE ET FONT AUTORITE (ADR-L2-05). Qui
 // les ecrit depend du module installe : en L2 ils sont SAISIS (FormRequest,
 // mission separee) ; en L4 ils sont RECALCULES par Suivi\Services\CalculDevis.
-// core ne lit JAMAIS suivi.ligne_devis.
+// core ne lit JAMAIS suivi_ligne_devis.
 //
-// AUCUNE numerotation en L2 (RG-32 et core.compteur_devis sont L4,
+// AUCUNE numerotation en L2 (RG-32 et core_compteur_devis sont L4,
 // AMB-L2-05) : numero reste NULL, sauf devis externe (externe = true).
 //
 // SUPPRESSION PHYSIQUE INTERDITE (RG-22) : un devis sort par statut.
@@ -28,17 +28,17 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('core.devis', function (Blueprint $table) {
+        Schema::create('core_devis', function (Blueprint $table) {
             $table->id();
 
-            $table->foreignId('filiale_id')->constrained('core.filiale');
-            $table->foreignId('piste_id')->constrained('core.piste');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
+            $table->foreignId('piste_id')->constrained('core_piste');
 
             $table->string('numero', 30)->nullable();
             $table->smallInteger('version')->default(1);
 
-            $table->foreignId('parent_id')->nullable()->constrained('core.devis');
-            $table->foreignId('contact_destinataire_id')->nullable()->constrained('core.contact');
+            $table->foreignId('parent_id')->nullable()->constrained('core_devis');
+            $table->foreignId('contact_destinataire_id')->nullable()->constrained('core_contact');
 
             $table->date('date_emission')->nullable();
             $table->date('date_validite')->nullable();
@@ -59,8 +59,8 @@ return new class extends Migration
             $table->string('mode_remise', 20)->nullable();
             $table->boolean('externe')->default(false);
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -75,39 +75,45 @@ return new class extends Migration
             $table->index('date_emission');
         });
 
-        DB::statement("ALTER TABLE core.devis ADD CONSTRAINT chk_devis_statut
+        DB::statement("ALTER TABLE core_devis ADD CONSTRAINT chk_devis_statut
                        CHECK (statut IN ('brouillon','en_validation','valide','emis','accepte','refuse','expire','remplace'))");
 
-        DB::statement('ALTER TABLE core.devis ADD CONSTRAINT chk_devis_totaux_positifs
+        DB::statement('ALTER TABLE core_devis ADD CONSTRAINT chk_devis_totaux_positifs
                        CHECK (total_ht >= 0 AND total_tva >= 0 AND total_ttc >= 0 AND total_recurrent_mensuel_ht >= 0)');
 
-        DB::statement('ALTER TABLE core.devis ADD CONSTRAINT chk_devis_remise_globale
+        DB::statement('ALTER TABLE core_devis ADD CONSTRAINT chk_devis_remise_globale
                        CHECK (remise_globale BETWEEN 0 AND 100)');
 
-        DB::statement('ALTER TABLE core.devis ADD CONSTRAINT chk_devis_dates
+        DB::statement('ALTER TABLE core_devis ADD CONSTRAINT chk_devis_dates
                        CHECK (date_validite IS NULL OR date_emission IS NULL OR date_validite >= date_emission)');
 
-        DB::statement("ALTER TABLE core.devis ADD CONSTRAINT chk_devis_mode_remise
+        DB::statement("ALTER TABLE core_devis ADD CONSTRAINT chk_devis_mode_remise
                        CHECK (mode_remise IS NULL OR mode_remise IN ('email','main_propre'))");
 
-        DB::statement('ALTER TABLE core.devis ADD CONSTRAINT chk_devis_parent_pas_soi_meme
-                       CHECK (parent_id IS NULL OR parent_id <> id)');
+        DB::unprepared(<<<'SQL'
+            CREATE TRIGGER trg_devis_parent_pas_soi_meme BEFORE UPDATE ON core_devis
+            FOR EACH ROW
+            BEGIN
+                IF NEW.parent_id IS NOT NULL AND NEW.parent_id = NEW.id THEN
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'chk_devis_parent_pas_soi_meme: parent_id ne peut pas pointer sur soi-meme';
+                END IF;
+            END
+        SQL);
 
         // « numero varchar(30) NULL UNIQUE par filiale » (schema ligne 320).
         // Partiel : en L2 la quasi-totalite des devis ont numero NULL.
         DB::statement('CREATE UNIQUE INDEX uq_devis_numero
-                       ON core.devis (filiale_id, numero)
-                       WHERE numero IS NOT NULL');
+                       ON core_devis (filiale_id, numero)');
 
         // La fiche piste liste les devis et leurs versions.
-        DB::statement('CREATE INDEX ix_devis_piste_version ON core.devis (piste_id, version DESC)');
+        DB::statement('CREATE INDEX ix_devis_piste_version ON core_devis (piste_id, version DESC)');
 
         // GET /devis filtre par statut.
-        DB::statement('CREATE INDEX ix_devis_filiale_statut ON core.devis (filiale_id, statut)');
+        DB::statement('CREATE INDEX ix_devis_filiale_statut ON core_devis (filiale_id, statut)');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('core.devis');
+        Schema::dropIfExists('core_devis');
     }
 };

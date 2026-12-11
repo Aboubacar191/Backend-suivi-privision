@@ -1,0 +1,43 @@
+- generic [ref=e27]:
+  - generic [ref=e28]:
+    - navigation "Navigation principale" [ref=e30]:
+      - generic [ref=e31]: CGCRM Groupe
+      - generic [ref=e33]:
+        - generic [ref=e34]: Compte groupe
+        - button "Filiale consultée Filiale Demo Abidjan 2026" [ref=e35] [cursor=pointer]:
+          - generic [ref=e36]: Filiale consultée
+          - generic [ref=e37]:
+            - text: Filiale Demo Abidjan 2026
+            - generic [aria-hidden] [ref=e38]: ▾
+      - list [ref=e39]:
+        - listitem [ref=e40]:
+          - link "Vue consolidée" [ref=e41] [cursor=pointer]:
+            - /url: /vue-consolidee
+        - listitem [ref=e42]:
+          - link "Filiales" [ref=e43] [cursor=pointer]:
+            - /url: /filiales
+        - listitem [ref=e44]:
+          - link "Pistes d’affaires" [ref=e45] [cursor=pointer]:
+            - /url: /pistes
+        - listitem [ref=e46]:
+          - link "Activités" [ref=e47] [cursor=pointer]:
+            - /url: /activites
+        - listitem [ref=e48]:
+          - link "Devis" [ref=e49] [cursor=pointer]:
+            - /url: /devis
+        - listitem [ref=e50]:
+          - link "Indicateurs" [ref=e51] [cursor=pointer]:
+            - /url: /indicateurs
+      - button "Groupe Dirigeant Dirigeant groupe" [ref=e54] [cursor=pointer]:
+        - generic [aria-hidden] [ref=e55]: GD
+        - generic [ref=e56]:
+          - generic [ref=e57]: Groupe Dirigeant
+          - generic [ref=e58]: Dirigeant groupe
+    - generic [ref=e59]:
+      - banner [ref=e61]:
+        - navigation "Fil d'Ariane"
+        - generic [ref=e63]:
+          - generic [ref=e64]: Rechercher
+          - searchbox "Rechercher" [disabled] [ref=e68]
+      - main
+  - status

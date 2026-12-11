@@ -41,7 +41,7 @@ class GelSuiviPeriodeTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_periode_archivee');
 
-        DB::statement('DELETE FROM pilotage.suivi_periode WHERE id = ?', [$ligne->id]);
+        DB::statement('DELETE FROM pilotage_suivi_periode WHERE id = ?', [$ligne->id]);
     }
 
     public function test_le_trigger_refuse_tout_delete_sur_un_jeu_brouillon(): void
@@ -52,7 +52,7 @@ class GelSuiviPeriodeTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_periode_archivee');
 
-        DB::statement('DELETE FROM pilotage.suivi_periode WHERE id = ?', [$ligne->id]);
+        DB::statement('DELETE FROM pilotage_suivi_periode WHERE id = ?', [$ligne->id]);
     }
 
     public function test_le_trigger_refuse_linsert_sur_un_jeu_archive(): void
@@ -74,7 +74,7 @@ class GelSuiviPeriodeTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_periode_archivee');
 
-        DB::statement('UPDATE pilotage.suivi_periode SET ca_signe = ? WHERE id = ?', [1_000_000, $ligne->id]);
+        DB::statement('UPDATE pilotage_suivi_periode SET ca_signe = ? WHERE id = ?', [1_000_000, $ligne->id]);
     }
 
     public function test_le_trigger_accepte_lupsert_sur_un_jeu_actif(): void
@@ -83,7 +83,7 @@ class GelSuiviPeriodeTest extends TestCase
 
         $ligne = SuiviPeriode::factory()->create(['filiale_id' => $this->filiale->getKey(), 'jeu_id' => $jeu->id]);
 
-        DB::statement('UPDATE pilotage.suivi_periode SET ca_signe = ? WHERE id = ?', [2_000_000, $ligne->id]);
+        DB::statement('UPDATE pilotage_suivi_periode SET ca_signe = ? WHERE id = ?', [2_000_000, $ligne->id]);
 
         $ligne->refresh();
 
@@ -95,7 +95,7 @@ class GelSuiviPeriodeTest extends TestCase
         $valideur = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
 
         DB::statement(
-            'UPDATE pilotage.jeu_hypotheses SET statut = ?, valide_par = ?, valide_at = ? WHERE id = ?',
+            'UPDATE pilotage_jeu_hypotheses SET statut = ?, valide_par = ?, valide_at = ? WHERE id = ?',
             ['archive', $valideur->id, now(), $jeu->id]
         );
     }

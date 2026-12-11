@@ -77,9 +77,9 @@ final class ScorePerime
             ->whereIn('id', $pisteIds)
             ->whereNotExists(function ($sous) use ($seuil): void {
                 $sous->selectRaw('1')
-                    ->from('pilotage.evaluation')
-                    ->whereColumn('pilotage.evaluation.piste_id', 'core.piste.id')
-                    ->where('pilotage.evaluation.date', '>=', $seuil);
+                    ->from('pilotage_evaluation')
+                    ->whereColumn('pilotage_evaluation.piste_id', 'core_piste.id')
+                    ->where('pilotage_evaluation.date', '>=', $seuil);
             })
             ->count();
 
@@ -109,9 +109,9 @@ final class ScorePerime
             ->whereIn('id', $pisteIds)
             ->whereNotExists(function ($sous) use ($seuil): void {
                 $sous->selectRaw('1')
-                    ->from('pilotage.evaluation')
-                    ->whereColumn('pilotage.evaluation.piste_id', 'core.piste.id')
-                    ->where('pilotage.evaluation.date', '>=', $seuil);
+                    ->from('pilotage_evaluation')
+                    ->whereColumn('pilotage_evaluation.piste_id', 'core_piste.id')
+                    ->where('pilotage_evaluation.date', '>=', $seuil);
             })
             ->selectRaw('porteur_id, count(*) as nombre')
             ->groupBy('porteur_id')

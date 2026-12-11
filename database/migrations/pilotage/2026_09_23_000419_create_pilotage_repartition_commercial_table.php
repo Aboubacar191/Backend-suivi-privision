@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L6 § modele_donnees « pilotage.repartition_commercial » —
+// ARCHI-L6 § modele_donnees « pilotage_repartition_commercial » —
 // docs/schema-donnees.md ligne 591-592. EF-P6.4 (priorite Should), EF-P7.8.
 // Nature Commerciale.
 //
@@ -11,9 +11,9 @@
 // REGLE D'ECRITURE, portee par le service (mission separee) et non par une
 // FK composite : l'utilisateur vise appartient a la filiale du jeu et porte
 // le role 'commercial' ou 'responsable_commercial'. AUCUNE FK COMPOSITE
-// vers (core.utilisateur.id, filiale_id) : core.utilisateur.filiale_id est
+// vers (core_utilisateur.id, filiale_id) : core_utilisateur.filiale_id est
 // NULLABLE (comptes groupe), meme arbitrage que RG-P02 sur
-// core.affectation_piste.
+// core_affectation_piste.
 //
 // GEL (ADR-L6-05) : trigger trg_repartition_commercial_gel, pose par la
 // migration 2026_09_23_000423, en fin de plage.
@@ -27,17 +27,17 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('pilotage.repartition_commercial', function (Blueprint $table) {
+        Schema::create('pilotage_repartition_commercial', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('filiale_id')->constrained('core.filiale');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
 
-            $table->foreignId('jeu_id')->constrained('pilotage.jeu_hypotheses');
-            $table->foreignId('utilisateur_id')->constrained('core.utilisateur');
+            $table->foreignId('jeu_id')->constrained('pilotage_jeu_hypotheses');
+            $table->foreignId('utilisateur_id')->constrained('core_utilisateur');
 
             $table->decimal('part', 5, 4);
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -52,14 +52,14 @@ return new class extends Migration
             $table->index(['utilisateur_id', 'jeu_id']);
         });
 
-        DB::statement('CREATE UNIQUE INDEX uq_repartition_commercial ON pilotage.repartition_commercial (jeu_id, utilisateur_id)');
+        DB::statement('CREATE UNIQUE INDEX uq_repartition_commercial ON pilotage_repartition_commercial (jeu_id, utilisateur_id)');
 
-        DB::statement('ALTER TABLE pilotage.repartition_commercial ADD CONSTRAINT chk_repartition_commercial_part
+        DB::statement('ALTER TABLE pilotage_repartition_commercial ADD CONSTRAINT chk_repartition_commercial_part
                        CHECK (part > 0 AND part <= 1)');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('pilotage.repartition_commercial');
+        Schema::dropIfExists('pilotage_repartition_commercial');
     }
 };

@@ -7,7 +7,7 @@ use Illuminate\Http\Request;
 use RuntimeException;
 
 /**
- * ARCHI-L1 § modele_donnees « core.equipe » — « le service verifie que
+ * ARCHI-L1 § modele_donnees « core_equipe » — « le service verifie que
  * responsable_id [et, par extension, tout membre affecte via equipe_id]
  * designe un utilisateur DE LA MEME filiale ». Levee par
  * Modules\Core\Services\ServiceUtilisateur quand l'equipe fournie

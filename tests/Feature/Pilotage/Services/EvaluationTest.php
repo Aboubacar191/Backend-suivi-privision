@@ -147,6 +147,26 @@ class EvaluationTest extends TestCase
             {
                 return 3;
             }
+
+            public function delaiClientAncienMois(int $filialeId): int
+            {
+                return 24;
+            }
+
+            public function lignesLibresAutorisees(int $filialeId): bool
+            {
+                return true;
+            }
+
+            public function seuilValidationDevisNiveau1(int $filialeId): ?int
+            {
+                return null;
+            }
+
+            public function seuilValidationDevisNiveau2(int $filialeId): ?int
+            {
+                return null;
+            }
         };
     }
 
@@ -175,7 +195,7 @@ class EvaluationTest extends TestCase
         // Aucune entree au pipeline : CalculProbabilite rend null pour une
         // piste 'en_cours' sans entree -> aucune ligne d'historique n'est
         // ecrite (ADR-L5-05 : l'historique ne trace que ce qui est connu).
-        $this->assertDatabaseCount('pilotage.probabilite_historique', 0);
+        $this->assertDatabaseCount('pilotage_probabilite_historique', 0);
     }
 
     /**

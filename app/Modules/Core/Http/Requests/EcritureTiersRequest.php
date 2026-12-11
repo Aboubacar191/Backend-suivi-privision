@@ -45,7 +45,7 @@ class EcritureTiersRequest extends FormRequest
             'effectif' => ['nullable', 'integer', 'min:0'],
             'chiffre_affaires' => ['nullable', 'integer', 'min:0'],
             'actionnariat' => ['nullable', 'string'],
-            'titulaire_id' => ['nullable', 'integer', 'min:1', $this->regleExiste('core.utilisateur')],
+            'titulaire_id' => ['nullable', 'integer', 'min:1', $this->regleExiste('core_utilisateur')],
             'confirmer_doublon' => ['sometimes', 'boolean'],
 
             // API-L2 : « statut et code_client ne sont pas acceptes en

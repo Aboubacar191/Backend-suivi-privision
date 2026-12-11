@@ -74,14 +74,14 @@ final class ActivationGrille
         if ($sommeMax !== 100) {
             throw new DonneeInvalideMetier(
                 'somme_maxima_invalide',
-                "La somme des options maximales vaut {$sommeMax}, elle doit valoir exactement 100 (RG-P06)."
+                "La somme des options maximales vaut {$sommeMax}, elle doit valoir exactement 100."
             );
         }
 
         if ($sommeMin > 99) {
             throw new DonneeInvalideMetier(
                 'grille_degeneree',
-                "La somme des options minimales vaut {$sommeMin} : une grille activee doit rester sous 100 (RG-P06, ADR-L5-04)."
+                "La somme des options minimales vaut {$sommeMin} : une grille activee doit rester sous 100."
             );
         }
     }
@@ -110,7 +110,7 @@ final class ActivationGrille
         if ($criteres->isEmpty()) {
             throw new DonneeInvalideMetier(
                 'somme_maxima_invalide',
-                'Une grille de scoring doit compter au moins un critere (RG-P06).'
+                'Une grille de scoring doit compter au moins un critere.'
             );
         }
     }
@@ -159,6 +159,7 @@ final class ActivationGrille
 
     private function estViolationVersionActiveUnique(QueryException $exception): bool
     {
-        return $exception->getCode() === '23505' && str_contains($exception->getMessage(), self::CONTRAINTE_VERSION_ACTIVE_UNIQUE);
+        return in_array((string) ($exception->errorInfo[0] ?? $exception->getCode()), ['23505', '23000'], true)
+            && str_contains($exception->getMessage(), self::CONTRAINTE_VERSION_ACTIVE_UNIQUE);
     }
 }

@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L5 § modele_donnees « pilotage.option_critere » —
+// ARCHI-L5 § modele_donnees « pilotage_option_critere » —
 // docs/schema-donnees.md lignes 555-556. EF-P4.1, RG-P06. Nature
 // Commerciale.
 //
@@ -20,17 +20,17 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('pilotage.option_critere', function (Blueprint $table) {
+        Schema::create('pilotage_option_critere', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('filiale_id')->constrained('core.filiale');
-            $table->foreignId('critere_id')->constrained('pilotage.critere_scoring');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
+            $table->foreignId('critere_id')->constrained('pilotage_critere_scoring');
 
             $table->string('libelle', 120);
             $table->smallInteger('points');
             $table->smallInteger('ordre');
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -40,18 +40,18 @@ return new class extends Migration
             $table->index('updated_by');
         });
 
-        DB::statement('ALTER TABLE pilotage.option_critere ADD CONSTRAINT chk_option_critere_libelle
-                       CHECK (btrim(libelle) <> \'\')');
+        DB::statement('ALTER TABLE pilotage_option_critere ADD CONSTRAINT chk_option_critere_libelle
+                       CHECK (TRIM(libelle) <> \'\')');
 
-        DB::statement('ALTER TABLE pilotage.option_critere ADD CONSTRAINT chk_option_critere_points
+        DB::statement('ALTER TABLE pilotage_option_critere ADD CONSTRAINT chk_option_critere_points
                        CHECK (points BETWEEN 0 AND 100)');
 
         DB::statement('CREATE UNIQUE INDEX uq_option_critere_ordre
-                       ON pilotage.option_critere (critere_id, ordre)');
+                       ON pilotage_option_critere (critere_id, ordre)');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('pilotage.option_critere');
+        Schema::dropIfExists('pilotage_option_critere');
     }
 };

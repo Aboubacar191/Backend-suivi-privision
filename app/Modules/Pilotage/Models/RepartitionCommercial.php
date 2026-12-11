@@ -12,7 +12,7 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L6 § modele_donnees « pilotage.repartition_commercial » —
+ * ARCHI-L6 § modele_donnees « pilotage_repartition_commercial » —
  * docs/schema-donnees.md ligne 591-592. EF-P6.4 (priorite Should), EF-P7.8.
  *
  * SOMME DES PARTS = 1,0000 SI LA TABLE EST NON VIDE (EF-P6.4 est Should) :
@@ -40,7 +40,7 @@ class RepartitionCommercial extends Model
     /** @use HasFactory<RepartitionCommercialFactory> */
     use HasFactory;
 
-    protected $table = 'pilotage.repartition_commercial';
+    protected $table = 'pilotage_repartition_commercial';
 
     protected $fillable = [
         'filiale_id',

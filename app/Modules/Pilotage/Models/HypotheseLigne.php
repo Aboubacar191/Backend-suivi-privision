@@ -12,7 +12,7 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L6 § modele_donnees « pilotage.hypothese_ligne » —
+ * ARCHI-L6 § modele_donnees « pilotage_hypothese_ligne » —
  * docs/schema-donnees.md ligne 585-586. EF-P6.1, EF-P6.2, RG-P18, RG-P19.
  *
  * SOMME DES PARTS = 1,0000 : contrainte d'AGREGAT portee par
@@ -38,7 +38,7 @@ class HypotheseLigne extends Model
     /** @use HasFactory<HypotheseLigneFactory> */
     use HasFactory;
 
-    protected $table = 'pilotage.hypothese_ligne';
+    protected $table = 'pilotage_hypothese_ligne';
 
     protected $fillable = [
         'filiale_id',

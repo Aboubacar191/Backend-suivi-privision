@@ -1,9 +1,9 @@
 <?php
 
-// ARCHI-L1 § modele_donnees « core.groupe ». Racine du groupe multi-filiales
+// ARCHI-L1 § modele_donnees « core_groupe ». Racine du groupe multi-filiales
 // (Abidjan, zone UEMOA). Pas de filiale_id : le groupe est au-dessus de la
 // filiale. Pas de created_by/updated_by : la premiere ligne precede tout
-// utilisateur (tracabilite par core.journal_audit).
+// utilisateur (tracabilite par core_journal_audit).
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
@@ -13,7 +13,7 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('core.groupe', function (Blueprint $table) {
+        Schema::create('core_groupe', function (Blueprint $table) {
             $table->id();
 
             $table->string('raison_sociale', 150);
@@ -32,6 +32,6 @@ return new class extends Migration
 
     public function down(): void
     {
-        Schema::dropIfExists('core.groupe');
+        Schema::dropIfExists('core_groupe');
     }
 };

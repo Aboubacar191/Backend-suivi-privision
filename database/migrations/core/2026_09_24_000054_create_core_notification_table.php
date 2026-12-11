@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L7 § ADR-L7-01 — core.notification, docs/schema-donnees.md lignes
+// ARCHI-L7 § ADR-L7-01 — core_notification, docs/schema-donnees.md lignes
 // 374-426. Bloc [A MIGRER], VALIDE MOA le 14/09/2026 parmi les huit objets
 // d'ADR-L0-07 (docs/decisions.md ligne 15) : le marqueur documente un etat
 // d'avancement, pas une validation en attente. L4 avait renonce a emettre
@@ -27,8 +27,8 @@
 // (cle primaire + quatre). Le dictionnaire (lignes 398-401) documente TROIS
 // index simples/composites sur une seule ligne separee par des virgules
 // (filiale_id ; destinataire_id ; (objet_type, objet_id) -- meme
-// convention d'ecriture que core.affectation_piste ligne 257 et
-// core.demande_attribution ligne 477, ou chaque terme separe par une
+// convention d'ecriture que core_affectation_piste ligne 257 et
+// core_demande_attribution ligne 477, ou chaque terme separe par une
 // virgule est un index a part entiere) PLUS deux index partiels nommes
 // (ix_notification_non_lue, ix_notification_a_envoyer), soit CINQ index
 // non-PK, SIX relations au total avec la cle primaire. Les cinq index du
@@ -38,7 +38,7 @@
 // AUCUN created_by / updated_by (derogation ecrite du dictionnaire, note
 // sous le tableau) : une notification est produite par un mecanisme
 // systeme (Core\Services\EmissionNotification), pas par un auteur metier ;
-// l'auteur du fait declencheur reste dans core.journal_audit.
+// l'auteur du fait declencheur reste dans core_journal_audit.
 //
 // objet_type / objet_id SONT OPAQUES (ADR-L7-01, seuils
 // references_de_module_dans_core et occurrences_de_morphTo_dans_app, tous
@@ -61,11 +61,11 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('core.notification', function (Blueprint $table) {
+        Schema::create('core_notification', function (Blueprint $table) {
             $table->id();
 
-            $table->foreignId('filiale_id')->constrained('core.filiale');
-            $table->foreignId('destinataire_id')->constrained('core.utilisateur');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
+            $table->foreignId('destinataire_id')->constrained('core_utilisateur');
 
             $table->string('type', 40);
             $table->string('canal', 12);
@@ -89,7 +89,7 @@ return new class extends Migration
 
             // Les trois index simples documentes (docs/schema-donnees.md
             // ligne 399), poses separement -- meme convention que
-            // core.affectation_piste et core.demande_attribution.
+            // core_affectation_piste et core_demande_attribution.
             $table->index('filiale_id');
             $table->index('destinataire_id');
             $table->index(['objet_type', 'objet_id']);
@@ -97,7 +97,7 @@ return new class extends Migration
 
         // Colonnes CHECK, documentees en ligne dans le tableau du
         // dictionnaire (lignes 382, 383, 388).
-        DB::statement("ALTER TABLE core.notification ADD CONSTRAINT chk_notification_type
+        DB::statement("ALTER TABLE core_notification ADD CONSTRAINT chk_notification_type
                        CHECK (type IN (
                            'affectation_compte','affectation_piste','action_assignee',
                            'devis_a_valider','devis_valide','devis_rejete',
@@ -106,10 +106,10 @@ return new class extends Migration
                            'devis_validite_proche','score_perime','statut_periode_degrade'
                        ))");
 
-        DB::statement("ALTER TABLE core.notification ADD CONSTRAINT chk_notification_canal
+        DB::statement("ALTER TABLE core_notification ADD CONSTRAINT chk_notification_canal
                        CHECK (canal IN ('application','email'))");
 
-        DB::statement("ALTER TABLE core.notification ADD CONSTRAINT chk_notification_statut_envoi
+        DB::statement("ALTER TABLE core_notification ADD CONSTRAINT chk_notification_statut_envoi
                        CHECK (statut_envoi IN ('en_attente','envoyee','echouee'))");
 
         // TROIS contraintes de TABLE, exactement celles listees sous
@@ -117,28 +117,26 @@ return new class extends Migration
         // C'est ce nombre-la que seuils_qualite.types_de_notification_en_base
         // et la prose du contrat appellent « trois CHECK » -- pas le total
         // des CHECK de la table, qui en compte six avec ceux des colonnes.
-        DB::statement('ALTER TABLE core.notification ADD CONSTRAINT chk_notification_objet_coherent
+        DB::statement('ALTER TABLE core_notification ADD CONSTRAINT chk_notification_objet_coherent
                        CHECK ((objet_type IS NULL) = (objet_id IS NULL))');
 
-        DB::statement("ALTER TABLE core.notification ADD CONSTRAINT chk_notification_envoyee_a_date
+        DB::statement("ALTER TABLE core_notification ADD CONSTRAINT chk_notification_envoyee_a_date
                        CHECK (statut_envoi <> 'envoyee' OR envoye_at IS NOT NULL)");
 
-        DB::statement("ALTER TABLE core.notification ADD CONSTRAINT chk_notification_lu_application_seule
+        DB::statement("ALTER TABLE core_notification ADD CONSTRAINT chk_notification_lu_application_seule
                        CHECK (canal <> 'email' OR lu_at IS NULL)");
 
         // Compteur de non-lues, sollicite a chaque ecran (docs/schema-donnees.md ligne 400).
         DB::statement('CREATE INDEX ix_notification_non_lue
-                       ON core.notification (destinataire_id, created_at DESC)
-                       WHERE lu_at IS NULL');
+                       ON core_notification (destinataire_id, lu_at, created_at DESC)');
 
         // File d'envoi du canal email (docs/schema-donnees.md ligne 401).
-        DB::statement("CREATE INDEX ix_notification_a_envoyer
-                       ON core.notification (created_at)
-                       WHERE statut_envoi = 'en_attente'");
+        DB::statement('CREATE INDEX ix_notification_a_envoyer
+                       ON core_notification (statut_envoi, created_at)');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('core.notification');
+        Schema::dropIfExists('core_notification');
     }
 };

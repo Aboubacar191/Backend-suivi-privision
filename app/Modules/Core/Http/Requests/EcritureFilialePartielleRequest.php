@@ -11,7 +11,7 @@ use Modules\Core\Http\Requests\Concerns\ValideExistenceDeTable;
  * Tous les champs sont facultatifs, au moins un est requis.
  *
  * regleUnique() (Modules\Core\Http\Requests\Concerns\ValideExistenceDeTable) :
- * cf. EcritureFilialeRequest pour la raison (Rule::unique('core.filiale', ...)
+ * cf. EcritureFilialeRequest pour la raison (Rule::unique('core_filiale', ...)
  * echoue sur une table qualifiee par schema PostgreSQL).
  */
 class EcritureFilialePartielleRequest extends FormRequest
@@ -31,9 +31,13 @@ class EcritureFilialePartielleRequest extends FormRequest
         $id = (int) $this->route('id');
 
         return [
-            'code' => ['sometimes', 'string', 'min:2', 'max:10', $this->regleUnique('core.filiale', 'code', $id)],
+            'code' => ['sometimes', 'string', 'min:2', 'max:10', $this->regleUnique('core_filiale', 'code', $id)],
             'raison_sociale' => ['sometimes', 'string', 'min:2', 'max:150'],
             'pays' => ['sometimes', 'string', 'size:2'],
+            // ADDENDUM (mission BI dirigeant_groupe, 14/10/2026, decision
+            // utilisateur explicite, docs/decisions.md) — core_filiale.ville
+            // varchar(100) NULL.
+            'ville' => ['sometimes', 'nullable', 'string', 'max:100'],
             'devise' => ['sometimes', 'string', 'size:3'],
             'rccm' => ['sometimes', 'nullable', 'string', 'max:50'],
             'compte_contribuable' => ['sometimes', 'nullable', 'string', 'max:50'],

@@ -71,7 +71,7 @@ class NotificationCloisonnementTest extends TestCase
         $this->actingAs($destinataireA, 'sanctum');
 
         $visibles = Notification::visiblesPar($destinataireA)->count();
-        $total = DB::connection()->table('core.notification')->count();
+        $total = DB::connection()->table('core_notification')->count();
 
         $this->assertSame(1, $visibles);
         $this->assertSame(2, $total);
@@ -127,7 +127,7 @@ class NotificationCloisonnementTest extends TestCase
         $dirigeant = Utilisateur::factory()->compteGroupe()->create();
         $dirigeant->assignRole('dirigeant_groupe');
 
-        // Aucune ligne core.perimetre_supervision pour cette filiale :
+        // Aucune ligne core_perimetre_supervision pour cette filiale :
         // hors du perimetre du dirigeant des sa creation.
         $notification = Notification::factory()
             ->for($filialeHorsPerimetre, 'filiale')

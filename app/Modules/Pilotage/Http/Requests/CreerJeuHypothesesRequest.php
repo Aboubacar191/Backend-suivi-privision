@@ -68,7 +68,7 @@ class CreerJeuHypothesesRequest extends FormRequest
             'commerciaux' => ['sometimes', 'array'],
             'commerciaux.*.utilisateur_id' => [
                 'required', 'integer', 'min:1',
-                $this->regleExiste('core.utilisateur'),
+                $this->regleExiste('core_utilisateur'),
             ],
             'commerciaux.*.part' => ['required', 'string', 'regex:/^[01]\.[0-9]{4}$/', $this->reglePartStricte()],
 

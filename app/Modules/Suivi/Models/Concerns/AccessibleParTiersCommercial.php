@@ -10,7 +10,7 @@ use Modules\Suivi\Models\AffectationCompte;
  * ARCHI-L3 § ADR-L3-06 — utilise par Modules\Suivi\Models\SpectreDecision et
  * Modules\Suivi\Models\SolutionExistante (« SolutionExistantePolicy suit le
  * regime de SpectrePolicy sur le tiers ») : « la branche 'commercial'
- * s'appuie sur la detention du compte (suivi.affectation_compte active,
+ * s'appuie sur la detention du compte (suivi_affectation_compte active,
  * RG-27) OU sur le fait de porter une piste active chez ce tiers — RG-29
  * prevoit explicitement qu'on travaille une piste sans detenir le compte, et
  * refuser le spectre dans ce cas rendrait la piste inconduisible. »

@@ -52,12 +52,12 @@ class ModuleActifMiddlewareTest extends TestCase
         $reponse->assertStatus(404);
     }
 
-    // Ligne ABSENTE de core.module_filiale : vaut inactive, meme 404.
+    // Ligne ABSENTE de core_module_filiale : vaut inactive, meme 404.
     public function test_ligne_absente_vaut_inactive(): void
     {
         $groupe = Groupe::factory()->create();
         $filiale = Filiale::factory()->for($groupe)->create();
-        // Aucune ligne core.module_filiale creee pour cette filiale.
+        // Aucune ligne core_module_filiale creee pour cette filiale.
 
         $utilisateur = Utilisateur::factory()->for($filiale, 'filiale')->create();
         $utilisateur->assignRole('commercial');

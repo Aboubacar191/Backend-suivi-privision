@@ -12,7 +12,7 @@ use Modules\Core\Models\Piste;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L5 § modele_donnees « pilotage.probabilite_historique » —
+ * ARCHI-L5 § modele_donnees « pilotage_probabilite_historique » —
  * docs/schema-donnees.md lignes 572-575. EF-P5.7 (« une ligne a chaque
  * changement »), RG-P20. Table EN AJOUT SEUL, la plus volumineuse du
  * module.
@@ -43,7 +43,7 @@ class ProbabiliteHistorique extends Model
 {
     use AppartientAFiliale;
 
-    protected $table = 'pilotage.probabilite_historique';
+    protected $table = 'pilotage_probabilite_historique';
 
     protected $fillable = [
         'filiale_id',

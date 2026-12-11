@@ -640,6 +640,75 @@ class UtilisateursHttpTest extends TestCase
         $this->assertTrue($cible->fresh()->actif);
     }
 
+    // POST /utilisateurs/{id}/reactiver — audit du 2026-12-05, miroir
+    // STRICT de desactiver() (UtilisateurPolicy::reactiver() delegue
+    // litteralement a desactiver()). admin_groupe reactive n'importe qui.
+    public function test_admin_groupe_reactive_un_utilisateur_desactive(): void
+    {
+        $groupe = Groupe::factory()->create();
+        $filiale = Filiale::factory()->for($groupe)->create();
+        $cible = Utilisateur::factory()->for($filiale, 'filiale')->create(['actif' => false]);
+        $cible->assignRole('commercial');
+
+        $admin = Utilisateur::factory()->compteGroupe()->create();
+        $admin->assignRole('admin_groupe');
+        $jeton = $admin->createToken('api')->plainTextToken;
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$jeton)
+            ->postJson('/api/v1/utilisateurs/'.$cible->getKey().'/reactiver');
+
+        $reponse->assertOk();
+        $reponse->assertJsonPath('actif', true);
+        $this->assertTrue($cible->fresh()->actif);
+
+        $this->assertDatabaseHas('core_journal_audit', [
+            'utilisateur_id' => $admin->getKey(),
+            'action' => 'reactivation_utilisateur',
+        ]);
+    }
+
+    // Cas de succes symetrique : responsable_commercial reactive un
+    // commercial de SA PROPRE EQUIPE (meme garde que la desactivation).
+    public function test_responsable_commercial_reactive_un_commercial_de_son_equipe(): void
+    {
+        $groupe = Groupe::factory()->create();
+        $filiale = Filiale::factory()->for($groupe)->create();
+        $equipe = Equipe::factory()->for($filiale, 'filiale')->create();
+        $responsable = Utilisateur::factory()->for($filiale, 'filiale')->create(['equipe_id' => $equipe->getKey()]);
+        $responsable->assignRole('responsable_commercial');
+        $jeton = $responsable->createToken('api')->plainTextToken;
+
+        $cible = Utilisateur::factory()->for($filiale, 'filiale')->create(['equipe_id' => $equipe->getKey(), 'actif' => false]);
+        $cible->assignRole('commercial');
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$jeton)
+            ->postJson('/api/v1/utilisateurs/'.$cible->getKey().'/reactiver');
+
+        $reponse->assertOk();
+        $this->assertTrue($cible->fresh()->actif);
+    }
+
+    // Refus : dg_filiale n'obtient PAS cette capacite (decision utilisateur
+    // du 2026-12-05, aucune extension par rapport a desactiver()), meme
+    // dans sa propre filiale.
+    public function test_dg_filiale_ne_peut_pas_reactiver_un_utilisateur_de_sa_filiale(): void
+    {
+        $groupe = Groupe::factory()->create();
+        $filiale = Filiale::factory()->for($groupe)->create();
+        $dg = Utilisateur::factory()->for($filiale, 'filiale')->create();
+        $dg->assignRole('dg_filiale');
+        $jeton = $dg->createToken('api')->plainTextToken;
+
+        $cible = Utilisateur::factory()->for($filiale, 'filiale')->create(['actif' => false]);
+        $cible->assignRole('commercial');
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$jeton)
+            ->postJson('/api/v1/utilisateurs/'.$cible->getKey().'/reactiver');
+
+        $reponse->assertStatus(403);
+        $this->assertFalse($cible->fresh()->actif);
+    }
+
     /**
      * Mission dev-backend (ecran admin_groupe /utilisateurs, 15/10/2026,
      * docs/decisions.md) — GET /utilisateurs/indicateurs-groupe, RESERVE A

@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L5 § modele_donnees « pilotage.ligne_offre » —
+// ARCHI-L5 § modele_donnees « pilotage_ligne_offre » —
 // docs/schema-donnees.md lignes 535-536. EF-P2.1, EF-P2.4, RG-P02.
 // Referentiel de filiale, nature Commerciale (ARCHI-L5 conventions
 // .nature_de_cloisonnement_des_onze_tables_de_L5 : un barème est une regle
@@ -29,17 +29,17 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('pilotage.ligne_offre', function (Blueprint $table) {
+        Schema::create('pilotage_ligne_offre', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('filiale_id')->constrained('core.filiale');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
 
             $table->string('libelle', 120);
             $table->text('description')->nullable();
             $table->smallInteger('ordre')->default(0);
             $table->boolean('actif')->default(true);
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -48,18 +48,18 @@ return new class extends Migration
             $table->index('updated_by');
         });
 
-        DB::statement("ALTER TABLE pilotage.ligne_offre ADD CONSTRAINT chk_ligne_offre_libelle
-                       CHECK (btrim(libelle) <> '')");
+        DB::statement("ALTER TABLE pilotage_ligne_offre ADD CONSTRAINT chk_ligne_offre_libelle
+                       CHECK (TRIM(libelle) <> '')");
 
         // Deux lignes d'offre homonymes dans une filiale rendent toute
         // repartition de cascade (L6) ininterpretable. Insensible a la
         // casse et aux espaces de bord, comme les referentiels de core.
         DB::statement('CREATE UNIQUE INDEX uq_ligne_offre_libelle
-                       ON pilotage.ligne_offre (filiale_id, lower(btrim(libelle)))');
+                       ON pilotage_ligne_offre (filiale_id, (LOWER(TRIM(libelle))))');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('pilotage.ligne_offre');
+        Schema::dropIfExists('pilotage_ligne_offre');
     }
 };

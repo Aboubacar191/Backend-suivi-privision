@@ -13,7 +13,7 @@ use Modules\Pilotage\Services\HistoriqueProbabilite;
 use Tests\TestCase;
 
 /**
- * EF-P5.7, ADR-L5-05 — SEUL ECRIVAIN de pilotage.probabilite_historique.
+ * EF-P5.7, ADR-L5-05 — SEUL ECRIVAIN de pilotage_probabilite_historique.
  * seuils_qualite.ecrivains_de_probabilite_historique = 1 (seuil exact).
  */
 class HistoriqueProbabiliteTest extends TestCase
@@ -59,7 +59,7 @@ class HistoriqueProbabiliteTest extends TestCase
             auteurId: $this->utilisateur->getKey(),
         );
 
-        $this->assertDatabaseCount('pilotage.probabilite_historique', 1);
+        $this->assertDatabaseCount('pilotage_probabilite_historique', 1);
         $this->assertSame('0.5797', $ligne->probabilite);
         $this->assertSame(74, $ligne->score);
     }
@@ -96,7 +96,7 @@ class HistoriqueProbabiliteTest extends TestCase
         );
 
         // Meme cle naturelle : une ligne, pas deux.
-        $this->assertDatabaseCount('pilotage.probabilite_historique', 1);
+        $this->assertDatabaseCount('pilotage_probabilite_historique', 1);
         $ligne = ProbabiliteHistorique::query()->sole();
         $this->assertSame('0.6000', $ligne->probabilite, 'La derniere ecriture doit prevaloir.');
     }
@@ -127,7 +127,7 @@ class HistoriqueProbabiliteTest extends TestCase
             auteurId: $this->utilisateur->getKey(),
         );
 
-        $this->assertDatabaseCount('pilotage.probabilite_historique', 2);
+        $this->assertDatabaseCount('pilotage_probabilite_historique', 2);
     }
 
     /**

@@ -14,13 +14,13 @@ use Modules\Core\Models\Piste;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L2 § modele_donnees « core.piste », ADR-L2-01 — carte des
- * transitions de core.piste.statut, ecriture de l'historique, publication
+ * ARCHI-L2 § modele_donnees « core_piste », ADR-L2-01 — carte des
+ * transitions de core_piste.statut, ecriture de l'historique, publication
  * des evenements PisteQualifiee / PistePerdue / PisteAbandonnee APRES
  * COMMIT (jamais dedans, via Core\Services\PublicationEvenement).
  *
  * AMBIGUITE ARCHI-L2 SIGNALEE (voir rapport de livraison) : le bloc
- * modele_donnees de core.piste et RG-16 (SPEC-L2) exigent un motif pour
+ * modele_donnees de core_piste et RG-16 (SPEC-L2) exigent un motif pour
  * 'perdue' ET 'abandonnee' ; le texte d'ADR-L2-01 sur la charge utile de
  * PisteAbandonnee dit l'inverse (« l'abandon peut n'en porter aucun »).
  * CE SERVICE SUIT RG-16 et le CHECK documente (motif exige dans LES DEUX
@@ -42,7 +42,17 @@ class TransitionStatutPiste
         // la carte l'autorise encore) — les statuts de piste n'ont pas
         // vocation a reculer au fil d'echanges commerciaux normaux.
         'negociation' => ['gagnee', 'perdue', 'abandonnee'],
-        'offre_emise' => ['negociation', 'gagnee', 'perdue', 'abandonnee'],
+        // 'veille' AJOUTE ici (SC-08, simulation du 2026-12-08) : le cycle
+        // de vie documente (CDC § 7.3) decrit 'En veille' comme une
+        // « suspension temporaire, reactivable » sur « decision du porteur
+        // ou du responsable », sans restreindre l'etat de depart — et le
+        // scenario officiel SC-08 ouvre PRECISEMENT sur un devis DEJA emis
+        // que le client gele apres reception. Un devis emis reste WARD
+        // inchange pendant la veille (aucune transition de devis n'est
+        // declenchee ici) ; c'est son expiration naturelle (RG-15,
+        // Core\Console\Commands\ExpirerDevis) qui s'en charge le cas
+        // echeant, independamment du statut de la piste.
+        'offre_emise' => ['negociation', 'gagnee', 'veille', 'perdue', 'abandonnee'],
         'veille' => ['en_cours', 'perdue', 'abandonnee'],
         'gagnee' => [],
         'perdue' => [],
@@ -51,13 +61,16 @@ class TransitionStatutPiste
 
     /**
      * RG-16 — statuts qui exigent un motif (SPEC-L2, modele_donnees de
-     * core.piste). Voir l'ambiguite signalee sur la classe.
+     * core_piste). Voir l'ambiguite signalee sur la classe.
      *
      * @var list<string>
      */
     private const STATUTS_EXIGEANT_MOTIF = ['perdue', 'abandonnee'];
 
-    public function __construct(private readonly PublicationEvenement $publication) {}
+    public function __construct(
+        private readonly PublicationEvenement $publication,
+        private readonly TransitionStatutTiers $transitionsTiers,
+    ) {}
 
     public function estAutorisee(string $ancienStatut, string $nouveauStatut): bool
     {
@@ -80,6 +93,13 @@ class TransitionStatutPiste
 
     /**
      * RG-16 — exige un devis ACCEPTE sur cette piste.
+     *
+     * RG-26, EF-4.6, second volet — une piste gagnee REACTIVE son tiers s'il
+     * est Ancien client (Core\Services\TransitionStatutTiers::
+     * reactiverClient()), APRES le commit de cette transition (meme ordre
+     * que la publication d'evenement ci-dessous). Ne fait rien si le tiers
+     * n'est pas Ancien client (cas normal, immense majorite des pistes
+     * gagnees).
      */
     public function marquerGagnee(Piste $piste, Utilisateur $auteur): Piste
     {
@@ -95,7 +115,11 @@ class TransitionStatutPiste
             );
         }
 
-        return $this->transiter($piste, 'gagnee', $auteur);
+        $piste = $this->transiter($piste, 'gagnee', $auteur);
+
+        $this->transitionsTiers->reactiverClient($piste->tiers, $auteur);
+
+        return $piste;
     }
 
     public function marquerPerdue(Piste $piste, int $motifId, Utilisateur $auteur, ?string $commentaire = null): Piste

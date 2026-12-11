@@ -7,10 +7,12 @@ use Illuminate\Http\Request;
 use Modules\Core\Exceptions\ConflitDonnees;
 use Modules\Core\Http\Requests\EcritureUtilisateurPartielleRequest;
 use Modules\Core\Http\Requests\EcritureUtilisateurRequest;
+use Modules\Core\Http\Resources\IndicateursGroupeUtilisateursResource;
 use Modules\Core\Http\Resources\ResultatDesactivationResource;
 use Modules\Core\Http\Resources\UtilisateurResource;
 use Modules\Core\Models\Utilisateur;
 use Modules\Core\Services\DesactivationUtilisateur;
+use Modules\Core\Services\IndicateursAdministration;
 use Modules\Core\Services\ServiceCompteUtilisateur;
 use Modules\Core\Services\ServiceRechercheUtilisateur;
 use Modules\Core\Services\ServiceUtilisateur;
@@ -26,6 +28,7 @@ class UtilisateurController extends ControllerAbstrait
         private readonly ServiceRechercheUtilisateur $serviceRecherche,
         private readonly ServiceCompteUtilisateur $serviceCompte,
         private readonly DesactivationUtilisateur $serviceDesactivation,
+        private readonly IndicateursAdministration $indicateurs,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -63,6 +66,21 @@ class UtilisateurController extends ControllerAbstrait
         $utilisateur->loadMissing(['filiale', 'equipe', 'roles']);
 
         return (new UtilisateurResource($utilisateur))->response()->setStatusCode(201);
+    }
+
+    public function show(Request $request, int $id): JsonResponse
+    {
+        $cible = $this->serviceUtilisateur->trouver($this->utilisateurCourant($request), $id);
+
+        if ($cible === null) {
+            abort(404);
+        }
+
+        $this->authorize('view', $cible);
+
+        $cible->loadMissing(['filiale', 'equipe', 'roles']);
+
+        return (new UtilisateurResource($cible))->response();
     }
 
     public function update(EcritureUtilisateurPartielleRequest $request, int $id): JsonResponse
@@ -110,5 +128,45 @@ class UtilisateurController extends ControllerAbstrait
             'utilisateur' => $cible->refresh()->load(['filiale', 'equipe', 'roles']),
             'resultat' => $resultat,
         ]))->response();
+    }
+
+    /**
+     * POST /utilisateurs/{id}/reactiver — miroir de desactiver() ci-dessus,
+     * ajoute le 2026-12-05 (decision utilisateur : jusqu'ici aucune route ne
+     * permettait de reactiver un compte, pour aucun role). Memes garanties
+     * de controleur mince : aucune verification RG-23 (desactiver() ne
+     * s'applique qu'au sens aller), delegue integralement a
+     * DesactivationUtilisateur::reactiver().
+     */
+    public function reactiver(Request $request, int $id): JsonResponse
+    {
+        $cible = $this->serviceUtilisateur->trouver($this->utilisateurCourant($request), $id);
+
+        if ($cible === null) {
+            abort(404);
+        }
+
+        $this->authorize('reactiver', $cible);
+
+        $utilisateur = $this->serviceDesactivation->reactiver($cible, $this->utilisateurCourant($request), $request->ip());
+
+        $utilisateur->loadMissing(['filiale', 'equipe', 'roles']);
+
+        return (new UtilisateurResource($utilisateur))->response();
+    }
+
+    /**
+     * API-L1 tag Utilisateurs — GET /utilisateurs/indicateurs-groupe.
+     * Mission dev-backend (ecran admin_groupe /utilisateurs, 15/10/2026,
+     * docs/decisions.md). RESERVE A admin_groupe
+     * (UtilisateurPolicy::voirIndicateursGroupe) : pourcentage de double
+     * authentification parmi les roles sensibles, commerciaux sans double
+     * authentification, comptes actuellement verrouilles.
+     */
+    public function indicateursGroupe(): JsonResponse
+    {
+        $this->authorize('voirIndicateursGroupe', Utilisateur::class);
+
+        return (new IndicateursGroupeUtilisateursResource($this->indicateurs->bandeauUtilisateurs()))->response();
     }
 }

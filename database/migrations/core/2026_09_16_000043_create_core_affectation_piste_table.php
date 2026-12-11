@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L2 § modele_donnees « core.affectation_piste » —
+// ARCHI-L2 § modele_donnees « core_affectation_piste » —
 // docs/schema-donnees.md lignes 233-271. Objet [A MIGRER — validation MOA
 // requise] VALIDE MOA le 14/09/2026 (docs/decisions.md), attendu en L2 :
 // aucune validation en attente. Nature Commerciale. RG-02, EF-7.2, EF-7.6.
@@ -12,7 +12,7 @@
 //
 // RG-02 « tous rattaches a la filiale de la piste » : controle par
 // Core\Services\AffectationPiste (mission separee) et un test dedie, pas par
-// une FK composite — core.utilisateur.filiale_id est nullable (comptes
+// une FK composite — core_utilisateur.filiale_id est nullable (comptes
 // groupe), le UNIQUE (id, filiale_id) requis serait donc impossible a poser.
 
 use Illuminate\Database\Migrations\Migration;
@@ -24,23 +24,23 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('core.affectation_piste', function (Blueprint $table) {
+        Schema::create('core_affectation_piste', function (Blueprint $table) {
             $table->id();
 
-            $table->foreignId('filiale_id')->constrained('core.filiale');
-            $table->foreignId('piste_id')->constrained('core.piste');
-            $table->foreignId('utilisateur_id')->constrained('core.utilisateur');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
+            $table->foreignId('piste_id')->constrained('core_piste');
+            $table->foreignId('utilisateur_id')->constrained('core_utilisateur');
 
             $table->string('role', 15);
 
             $table->date('date_debut');
             $table->date('date_fin')->nullable(); // NULL = affectation active
 
-            $table->foreignId('attribue_par')->constrained('core.utilisateur'); // EF-7.6, tracabilite
+            $table->foreignId('attribue_par')->constrained('core_utilisateur'); // EF-7.6, tracabilite
             $table->string('motif', 255)->nullable(); // motif de la reaffectation (EF-7.6)
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -52,34 +52,32 @@ return new class extends Migration
             $table->index('updated_by');
         });
 
-        DB::statement("ALTER TABLE core.affectation_piste ADD CONSTRAINT chk_affectation_piste_role
+        DB::statement("ALTER TABLE core_affectation_piste ADD CONSTRAINT chk_affectation_piste_role
                        CHECK (role IN ('porteur','co_commercial'))");
 
-        DB::statement('ALTER TABLE core.affectation_piste ADD CONSTRAINT chk_affectation_piste_dates
+        DB::statement('ALTER TABLE core_affectation_piste ADD CONSTRAINT chk_affectation_piste_dates
                        CHECK (date_fin IS NULL OR date_fin >= date_debut)');
 
         // Un utilisateur n'a qu'un role actif par piste.
         DB::statement('CREATE UNIQUE INDEX uq_affectation_piste_active
-                       ON core.affectation_piste (piste_id, utilisateur_id)
-                       WHERE date_fin IS NULL');
+                       ON core_affectation_piste ((CASE WHEN date_fin IS NULL THEN piste_id END), (CASE WHEN date_fin IS NULL THEN utilisateur_id END))');
 
         // EXACTEMENT un porteur actif (RG-02).
         DB::statement("CREATE UNIQUE INDEX uq_affectation_piste_porteur
-                       ON core.affectation_piste (piste_id)
-                       WHERE role = 'porteur' AND date_fin IS NULL");
+                       ON core_affectation_piste ((CASE WHEN role = 'porteur' AND date_fin IS NULL THEN piste_id END))");
 
         // « mes pistes ».
         DB::statement('CREATE INDEX ix_affectation_piste_utilisateur_actif
-                       ON core.affectation_piste (utilisateur_id) WHERE date_fin IS NULL');
+                       ON core_affectation_piste (utilisateur_id, date_fin)');
 
         // Derivation de l'equipe d'une piste — index qui rend tenable
         // PistePolicy::view (docs/securite-droits.md lignes 100-103).
         DB::statement('CREATE INDEX ix_affectation_piste_piste_actif
-                       ON core.affectation_piste (piste_id) WHERE date_fin IS NULL');
+                       ON core_affectation_piste (piste_id, date_fin)');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('core.affectation_piste');
+        Schema::dropIfExists('core_affectation_piste');
     }
 };

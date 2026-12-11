@@ -21,7 +21,7 @@ class JournalAuditServiceTest extends TestCase
 {
     use RefreshDatabase;
 
-    // core.journal_audit.chk_journal_audit_objet CHECK ((objet_type IS
+    // core_journal_audit.chk_journal_audit_objet CHECK ((objet_type IS
     // NULL) = (objet_id IS NULL)) : objet_type non nul + objet_id nul viole
     // la contrainte -> QueryException attrapee, AUCUNE exception ne remonte
     // au chemin HTTP (ARCHI-L1 : non bloquant), et l'echec est journalise en
@@ -63,7 +63,7 @@ class JournalAuditServiceTest extends TestCase
             ip: '203.0.113.5',
         );
 
-        $this->assertDatabaseHas('core.journal_audit', [
+        $this->assertDatabaseHas('core_journal_audit', [
             'action' => 'test_coherent',
             'ip' => '203.0.113.5',
         ]);
@@ -79,7 +79,7 @@ class JournalAuditServiceTest extends TestCase
     private function compterLignesApresEchecPotentiel(string $action): int
     {
         try {
-            return DB::table('core.journal_audit')->where('action', $action)->count();
+            return DB::table('core_journal_audit')->where('action', $action)->count();
         } catch (\Throwable $e) {
             if (str_contains($e->getMessage(), '25P02')) {
                 return 0;

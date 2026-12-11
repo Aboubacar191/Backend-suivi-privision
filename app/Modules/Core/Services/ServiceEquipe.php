@@ -3,20 +3,36 @@
 namespace Modules\Core\Services;
 
 use Illuminate\Pagination\LengthAwarePaginator;
+use Modules\Core\Exceptions\RefusMetier;
 use Modules\Core\Exceptions\ResponsableHorsFiliale;
+use Modules\Core\Exceptions\ResponsableSansRoleAttendu;
 use Modules\Core\Models\Equipe;
 use Modules\Core\Models\Utilisateur;
+use Modules\Core\Policies\Concerns\RolesCumules;
 
 /**
  * EF-1.2, US-12 — gestion des equipes.
  *
  * NOUVEAU en mission S4c (couche HTTP), au meme titre et pour la meme raison
  * que Modules\Core\Services\ServiceFiliale : aucun service dedie a
- * core.equipe n'avait ete livre. core.equipe porte le trait
+ * core_equipe n'avait ete livre. core_equipe porte le trait
  * AppartientAFiliale (Equipe::query() est donc deja cloisonnee par le
  * Global Scope Modules\Core\Models\Scopes\FiltragePerimetreFiliale) : ce
  * service n'a donc PAS a repeter le filtrage par perimetre, seulement la
  * regle « responsable_id doit appartenir a la meme filiale ».
+ *
+ * RESTRICTION dg_filiale a la creation (decision utilisateur du 21/10/2026,
+ * docs/decisions.md) — EquipePolicy::create() autorise desormais
+ * admin_groupe OU dg_filiale, mais Policy::create() ne recoit aucune
+ * instance cible (l'equipe n'existe pas encore) ni le payload soumis : la
+ * restriction de PERIMETRE (filiale forcee, responsable obligatoire et
+ * verifie) vit donc ICI, meme raisonnement de placement que
+ * Modules\Core\Services\ServiceCompteUtilisateur::agitEnDgFilialeRestreint()
+ * (voir son docbloc de classe pour le detail des trois raisons). Discipline
+ * identique : REFUS EXPLICITE, JAMAIS DE CORRECTION SILENCIEUSE, des qu'une
+ * valeur soumise contredit le perimetre de l'auteur. Un compte qui CUMULE
+ * dg_filiale et admin_groupe garde le perimetre large d'admin_groupe,
+ * JAMAIS la restriction.
  */
 class ServiceEquipe
 {
@@ -45,6 +61,11 @@ class ServiceEquipe
      */
     public function creer(array $donnees, Utilisateur $auteur): Equipe
     {
+        if ($this->agitEnDgFilialeRestreint($auteur)) {
+            $this->verifierFilialeRestreinteALaCreation($donnees['filiale_id'], $auteur);
+            $this->verifierResponsableCommercialObligatoire($donnees['responsable_id'] ?? null);
+        }
+
         $this->verifierResponsableMemeFiliale($donnees['responsable_id'] ?? null, $donnees['filiale_id']);
 
         $donnees['created_by'] = $auteur->getKey();
@@ -106,6 +127,58 @@ class ServiceEquipe
 
         if ($responsable === null || $responsable->filiale_id !== $filialeId) {
             throw new ResponsableHorsFiliale;
+        }
+    }
+
+    /**
+     * Un compte qui CUMULE dg_filiale et admin_groupe garde les pleins
+     * pouvoirs d'admin_groupe (conventions.roles_cumules, EC-03) : cette
+     * restriction ne s'applique qu'au dg_filiale « pur ». Meme mecanique que
+     * Modules\Core\Services\ServiceCompteUtilisateur::agitEnDgFilialeRestreint().
+     */
+    private function agitEnDgFilialeRestreint(Utilisateur $auteur): bool
+    {
+        return RolesCumules::unRoleParmi($auteur, ['dg_filiale'])
+            && ! RolesCumules::unRoleParmi($auteur, ['admin_groupe']);
+    }
+
+    /**
+     * filiale_id est TOUJOURS presente (EcritureEquipeRequest : required) :
+     * pas de cas « absent » a forcer ici, contrairement a
+     * ServiceCompteUtilisateur. Refus EXPLICITE, jamais de correction
+     * silencieuse, des qu'une valeur differente de celle de l'auteur est
+     * soumise.
+     */
+    private function verifierFilialeRestreinteALaCreation(int $filialeId, Utilisateur $auteur): void
+    {
+        if ($filialeId !== $auteur->filiale_id) {
+            throw new RefusMetier(
+                'filiale_hors_perimetre_dg_filiale',
+                'Un dirigeant de filiale ne peut creer une equipe que dans sa propre filiale.',
+            );
+        }
+    }
+
+    /**
+     * Decision utilisateur du 21/10/2026 : un dg_filiale restreint doit
+     * affecter un responsable commercial valide DES LA CREATION — refus
+     * explicite si absent/null, ou si l'utilisateur designe ne porte pas le
+     * role responsable_commercial. N'affecte PAS
+     * verifierResponsableMemeFiliale() ci-dessus, qui reste la SEULE
+     * verification pour admin_groupe (lacune preexistante assumee : le role
+     * du responsable n'est toujours pas verifie pour admin_groupe, hors
+     * perimetre de cette mission).
+     */
+    private function verifierResponsableCommercialObligatoire(?int $responsableId): void
+    {
+        if ($responsableId === null) {
+            throw new ResponsableSansRoleAttendu;
+        }
+
+        $responsable = Utilisateur::query()->find($responsableId);
+
+        if ($responsable === null || ! $responsable->hasRole('responsable_commercial')) {
+            throw new ResponsableSansRoleAttendu;
         }
     }
 }

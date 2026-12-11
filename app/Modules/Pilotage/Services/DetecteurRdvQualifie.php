@@ -10,8 +10,8 @@ use Modules\Core\Models\Devis;
  * `compte_rdv` ET dont la date est POSTERIEURE a la date d'emission du
  * PREMIER devis emis de la piste. Aucun devis emis -> false.
  *
- * Fonction pure sur des donnees de core (core.activite, core.type_activite,
- * core.devis) : ne persiste rien, aucune saisie n'est demandee au
+ * Fonction pure sur des donnees de core (core_activite, core_type_activite,
+ * core_devis) : ne persiste rien, aucune saisie n'est demandee au
  * commercial, la detection est DEDUITE. Consommee par l'ecouteur
  * Pilotage\Listeners\EvaluerRdvQualifie (mission separee).
  */
@@ -27,7 +27,7 @@ final class DetecteurRdvQualifie
      */
     public function estRdvQualifie(Activite $activite): bool
     {
-        // ARCHI-L5 § modele_donnees « core.activite » : piste_id est
+        // ARCHI-L5 § modele_donnees « core_activite » : piste_id est
         // NULLABLE (prospection amont sans piste) — aucun RDV qualifiable
         // sans piste.
         if ($activite->piste_id === null) {

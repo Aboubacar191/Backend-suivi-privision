@@ -8,11 +8,11 @@ use Modules\Core\Models\Utilisateur;
 /**
  * ARCHI-L7 § ADR-L7-02, decision point (2) — QUATRE RESOLUTIONS ET PAS UNE
  * DE PLUS, toutes DERIVEES de tables existantes, AUCUNE TABLE NOUVELLE :
- *   - « le porteur »                              -> core.piste.porteur_id ;
- *   - « son responsable »                          -> core.equipe.responsable_id
+ *   - « le porteur »                              -> core_piste.porteur_id ;
+ *   - « son responsable »                          -> core_equipe.responsable_id
  *     de l'equipe du concerne ;
- *   - « les responsables commerciaux de la filiale » -> public.model_has_roles
- *     joint a core.utilisateur sur filiale_id, actif = true ;
+ *   - « les responsables commerciaux de la filiale » -> model_has_roles
+ *     joint a core_utilisateur sur filiale_id, actif = true ;
  *   - « le directeur general »                     -> idem avec le role dg_filiale.
  *
  * TROIS REGLES DE BORD (ADR-L7-02), appliquees UNIFORMEMENT par
@@ -26,12 +26,12 @@ use Modules\Core\Models\Utilisateur;
  * Rend des LISTES D'IDENTIFIANTS DEJA RESOLUS (list<int>), la forme attendue
  * par Modules\Core\Services\DemandeNotification::$destinataires. Ce service
  * NE CONNAIT NI Modules\Core\Contracts\EmetteurNotification NI
- * core.notification : il resout des destinataires, il n'emet rien.
+ * core_notification : il resout des destinataires, il n'emet rien.
  */
 final class ResolutionDestinataires
 {
     /**
-     * « le porteur » — core.piste.porteur_id.
+     * « le porteur » — core_piste.porteur_id.
      *
      * @return list<int>
      */
@@ -41,7 +41,7 @@ final class ResolutionDestinataires
     }
 
     /**
-     * « son responsable » — core.equipe.responsable_id de l'equipe du
+     * « son responsable » — core_equipe.responsable_id de l'equipe du
      * concerne. [] si le concerne n'a pas d'equipe, ou si son equipe n'a
      * pas (encore) de responsable nomme (EF-1.2, responsable_id nullable).
      *

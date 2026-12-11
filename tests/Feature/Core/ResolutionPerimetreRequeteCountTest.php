@@ -65,7 +65,7 @@ class ResolutionPerimetreRequeteCountTest extends TestCase
     }
 
     // La memoisation d'instance (ADR-L1-03) : au-dela du PREMIER appel
-    // (qui charge les roles ET lit core.perimetre_supervision), aucun appel
+    // (qui charge les roles ET lit core_perimetre_supervision), aucun appel
     // supplementaire a filialesAutorisees() sur la MEME instance n'ajoute de
     // requete — c'est precisement ce qui rend CA-15 vrai par construction.
     public function test_les_appels_suivants_najoutent_aucune_requete(): void
@@ -87,7 +87,7 @@ class ResolutionPerimetreRequeteCountTest extends TestCase
         ]);
 
         // Premier appel : charge la relation "roles" ET lit
-        // core.perimetre_supervision — deux requetes distinctes, hors du
+        // core_perimetre_supervision — deux requetes distinctes, hors du
         // perimetre de cette assertion (elle porte sur la MEMOISATION, pas
         // sur le cout du tout premier appel).
         $dirigeant->filialesAutorisees();

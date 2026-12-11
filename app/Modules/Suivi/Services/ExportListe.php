@@ -26,14 +26,14 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * controleur) ; (2) DENOMBRE APRES perimetre et filtres ; (3) refuse en 422
  * 'export_trop_volumineux' AVANT tout octet streame si le plafond est
  * depasse (Modules\Core\Services\JournalisationExport::verifierPlafond()) ;
- * (4) JOURNALISE dans core.journal_audit AVANT DE STREAMER (ET-08) ;
+ * (4) JOURNALISE dans core_journal_audit AVANT DE STREAMER (ET-08) ;
  * (5) construit le classeur via Modules\Core\Services\EcritureExportXlsx,
  * SEUL point d'ecriture XLSX du projet.
  *
  * AUCUNE SOURCE DE pilotage (ADR-L7-05) : les cinq exports n'ouvrent que des
  * tables de suivi et de core. AUCUN PRIX DE REVIENT NI MARGE
- * (suivi.article.prix_revient, EF-10.6) : aucune des cinq colonnes exportees
- * ne provient de suivi.article — la protection est donc structurelle
+ * (suivi_article.prix_revient, EF-10.6) : aucune des cinq colonnes exportees
+ * ne provient de suivi_article — la protection est donc structurelle
  * (colonne absente de tout export), pas un retrait conditionnel selon le
  * role, et elle est verifiee par
  * tests/Feature/Suivi/ExportsHttpTest.php::test_aucun_prix_de_revient_dans_aucun_export.
@@ -63,7 +63,7 @@ final class ExportListe
      * x-exports « suivi : prospects » (EF-14.2). MEMES COLONNES ET MEMES
      * FILTRES que GET /tiers?statut=prospect (Modules\Core\Http\Controllers\
      * TiersController::index) : le Global Scope de filiale est la SEULE
-     * restriction de perimetre — core.tiers n'a, comme son ecran de liste,
+     * restriction de perimetre — core_tiers n'a, comme son ecran de liste,
      * aucune restriction par titulaire au-dela de la Policy 'viewAny'
      * (Modules\Core\Policies\TiersPolicy), et l'export ne l'invente pas.
      *
@@ -117,7 +117,7 @@ final class ExportListe
     public function pistes(Utilisateur $utilisateur, Filiale $filiale, array $filtres, ?string $ip): StreamedResponse
     {
         $requete = Piste::visiblesPar($utilisateur)
-            ->where('core.piste.filiale_id', $filiale->getKey())
+            ->where('core_piste.filiale_id', $filiale->getKey())
             ->where('archive', $filtres['archive'])
             ->when($filtres['statut'] !== null, fn ($r) => $r->where('statut', $filtres['statut']))
             ->when($filtres['porteur_id'] !== null, fn ($r) => $r->where('porteur_id', $filtres['porteur_id']))
@@ -161,7 +161,7 @@ final class ExportListe
     public function activites(Utilisateur $utilisateur, Filiale $filiale, array $filtres, ?string $ip): StreamedResponse
     {
         $requete = Activite::query()
-            ->where('core.activite.filiale_id', $filiale->getKey())
+            ->where('core_activite.filiale_id', $filiale->getKey())
             ->when($filtres['piste_id'] !== null, fn ($r) => $r->where('piste_id', $filtres['piste_id']))
             ->when($filtres['tiers_id'] !== null, fn ($r) => $r->where('tiers_id', $filtres['tiers_id']))
             ->when($filtres['type_id'] !== null, fn ($r) => $r->where('type_activite_id', $filtres['type_id']))
@@ -204,7 +204,7 @@ final class ExportListe
     public function actions(Utilisateur $utilisateur, Filiale $filiale, array $filtres, ?string $ip): StreamedResponse
     {
         $requete = ActionSuivi::visiblesPar($utilisateur)
-            ->where('suivi.action_suivi.filiale_id', $filiale->getKey())
+            ->where('suivi_action_suivi.filiale_id', $filiale->getKey())
             ->when($filtres['responsable_id'] !== null, fn ($r) => $r->where('responsable_id', $filtres['responsable_id']))
             ->when($filtres['statut'] !== null, fn ($r) => $r->where('statut', $filtres['statut']))
             ->when($filtres['piste_id'] !== null, fn ($r) => $r->where('piste_id', $filtres['piste_id']))
@@ -248,7 +248,7 @@ final class ExportListe
     public function devis(Utilisateur $utilisateur, Filiale $filiale, array $filtres, ?string $ip): StreamedResponse
     {
         $requete = Devis::query()
-            ->where('core.devis.filiale_id', $filiale->getKey())
+            ->where('core_devis.filiale_id', $filiale->getKey())
             ->when($filtres['statut'] !== null, fn ($r) => $r->where('statut', $filtres['statut']))
             ->when($filtres['piste_id'] !== null, fn ($r) => $r->where('piste_id', $filtres['piste_id']))
             ->when($filtres['du'] !== null, fn ($r) => $r->whereDate('date_emission', '>=', $filtres['du']))

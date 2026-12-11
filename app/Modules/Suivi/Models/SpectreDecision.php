@@ -17,9 +17,9 @@ use Modules\Suivi\Contracts\SpectreAccessible;
 use Modules\Suivi\Models\Concerns\AccessibleParTiersCommercial;
 
 /**
- * ARCHI-L3 § modele_donnees « suivi.spectre_decision » —
+ * ARCHI-L3 § modele_donnees « suivi_spectre_decision » —
  * docs/schema-donnees.md lignes 491-492. Spectre de decision DU TIERS — le
- * modele de reference, copie vers suivi.spectre_piste sans impact reciproque
+ * modele de reference, copie vers suivi_spectre_piste sans impact reciproque
  * (RG-08).
  *
  * contact_id NULL AUTORISE : une fonction decisionnelle peut etre identifiee
@@ -44,7 +44,7 @@ class SpectreDecision extends Model implements SpectreAccessible
     /** @use HasFactory<SpectreDecisionFactory> */
     use HasFactory;
 
-    protected $table = 'suivi.spectre_decision';
+    protected $table = 'suivi_spectre_decision';
 
     protected $fillable = [
         'filiale_id',

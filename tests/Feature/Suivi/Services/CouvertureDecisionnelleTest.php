@@ -3,6 +3,7 @@
 namespace Tests\Feature\Suivi\Services;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Modules\Core\Models\Activite;
 use Modules\Core\Models\Contact;
 use Modules\Core\Models\Filiale;
@@ -180,6 +181,51 @@ class CouvertureDecisionnelleTest extends TestCase
     }
 
     /**
+     * ADDENDUM (mission BI commercial, 14/10/2026) — $dateLimiteActivite,
+     * second parametre optionnel : restreint le NUMERATEUR et decideurs_vus
+     * aux seules rencontres anterieures ou egales a la date fournie, JAMAIS
+     * le DENOMINATEUR (le spectre lui-meme n'a pas de date).
+     */
+    public function test_pourpistes_avec_date_limite_activite_exclut_les_rencontres_posterieures(): void
+    {
+        [$fonctionA, $contactA] = $this->creerDecideur(poids: 2);
+        [$fonctionB, $contactB] = $this->creerDecideur(poids: 2);
+
+        SpectrePiste::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'piste_id' => $this->piste->getKey(),
+            'fonction_decisionnelle_id' => $fonctionA->getKey(),
+            'contact_id' => $contactA->getKey(),
+            'poids' => 2,
+        ]);
+        SpectrePiste::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'piste_id' => $this->piste->getKey(),
+            'fonction_decisionnelle_id' => $fonctionB->getKey(),
+            'contact_id' => $contactB->getKey(),
+            'poids' => 2,
+        ]);
+
+        // Rencontre ANCIENNE (avant la coupure) : contactA.
+        $this->faireParticiper($contactA, '2026-01-10 10:00:00');
+        // Rencontre RECENTE (apres la coupure) : contactB, NE DOIT PAS
+        // compter avec une coupure fixee avant cette date.
+        $this->faireParticiper($contactB, '2026-01-20 10:00:00');
+
+        $coupure = Carbon::parse('2026-01-15 00:00:00');
+
+        $resultats = app(CouvertureDecisionnelle::class)->pourPistes([$this->piste->getKey()], $coupure);
+
+        // SEUL contactA (avant la coupure) compte : 2/4 = 0.5000, PAS 1.0000.
+        $this->assertSame('0.5000', $resultats[$this->piste->getKey()]);
+
+        // SANS coupure (comportement par defaut, INCHANGE) : LES DEUX
+        // rencontres comptent -> 1.0000.
+        $sansCoupure = app(CouvertureDecisionnelle::class)->pourPistes([$this->piste->getKey()]);
+        $this->assertSame('1.0000', $sansCoupure[$this->piste->getKey()]);
+    }
+
+    /**
      * ARB-L3-04 — INVARIANT OPPOSABLE : spectre vide -> poids_total = 0 ET
      * couverture = null, decideurs_vus = 0 (defaut de mesure, pas une
      * mesure a zero).
@@ -293,7 +339,7 @@ class CouvertureDecisionnelleTest extends TestCase
         return [$fonction, $contact];
     }
 
-    private function faireParticiper(Contact $contact): void
+    private function faireParticiper(Contact $contact, ?string $dateHeure = null): void
     {
         $type = TypeActivite::factory()->for($this->filiale, 'filiale')->create();
         $auteur = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
@@ -304,6 +350,7 @@ class CouvertureDecisionnelleTest extends TestCase
             'tiers_id' => $this->piste->tiers_id,
             'type_activite_id' => $type->getKey(),
             'auteur_id' => $auteur->getKey(),
+            'date_heure' => $dateHeure ?? now(),
         ]);
 
         ParticipantActivite::query()->create([

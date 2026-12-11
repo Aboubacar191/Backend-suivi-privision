@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "CRM Groupe + Pilocom — API module suivi, lot L3 (portefeuilles, spectre de decision, actions)",
-    "version": "1.1.0",
-    "description": "Contrat de la COUCHE HTTP du lot L3, module suivi. Il complete API-L1 et API-L2 (geles) et ne les remplace pas : conventions, enveloppes, pagination et en-tete de contexte y sont identiques. Ce qui ne figure pas ici ne s'implemente pas ; ce qui y figure s'implemente sans negociation entre dev-backend et dev-frontend.\n\nETAT DU LOT AU 17/09/2026 : la partie basse de L3 EST LIVREE ET VERTE (6 tables du schema suivi, 9 services, 5 Policies, l'evenement SpectreMisAJour, les deux contrats d'interface ; 352 tests verts, couverture metier 86,68 %). IL NE MANQUE QUE LA COUCHE HTTP : controleurs, FormRequests, Resources, routes. Ce contrat ne decrit QUE cela, et chaque operation nomme le SERVICE DEJA LIVRE qu'elle appelle. Un controleur qui reecrirait une regle deja portee par un service est un rejet de revue (ARCHI-L3 conventions : la logique metier vit dans les Services, jamais dans les controleurs).\n\nAUTORITES. docs/api.md section Suivi lignes 83-97 (chemins publies — AUCUN chemin de ce contrat n'en est absent), ARCHI-L3 (ADR-L3-01 a ADR-L3-07, standards, conventions, modele_donnees), ARCHI-L1 et ARCHI-L1-ADDENDUM (autorisation, Global Scope, en-tete de filiale), API-L2 (modele de conventions).\n\nCONVENTIONS REPRISES SANS CHANGEMENT :\n- Base /api/v1, Sanctum (Bearer), JSON, messages en francais, casse snake_case identique aux colonnes (ARCHI-L3 standards.casse_json).\n- Toute liste est paginee : ?page (defaut 1) et ?par_page (defaut 25, MAXIMUM 100). Une valeur superieure a 100 est RAMENEE a 100, jamais honoree, jamais rejetee. Les quatre listes de L3 sont paginees sans exception (ARCHI-L3 standards.pagination) ; les deux lectures de spectre ne le sont PAS, et c'est motive sur place.\n- meta.total est le total APRES Global Scope de filiale et scope de visibilite, jamais le total de la table (CA-19bis).\n- Enveloppe de liste : { data: [...], meta: { page, par_page, total, total_pages } }. Aucun bloc links.\n- 422 : { message, errors } (+ code SI et seulement si le refus vient d'un service metier). 401/403/404/409 : { message, code }.\n- 404 signifie inexistant, hors perimetre, OU module inactif pour la filiale : indistinctement.\n\nMIDDLEWARE module:suivi — LE POINT LE PLUS IMPORTANT DE CE CONTRAT. TOUTES les operations ci-dessous vivent dans un groupe de routes portant le middleware 'module:suivi' (Modules\\Core\\Http\\Middleware\\ModuleActif, livre en L1), place EN PREMIER, avant contexte.filiale et avant toute Policy. Module inactif pour la filiale du contexte, ou ligne core.module_filiale absente : 404, JAMAIS 403. Les deux produits sont vendus separement ; un 403 ferait de la reponse HTTP un ORACLE DE LICENCE — il revelerait qu'un module existe mais n'a pas ete achete par cette filiale (OWASP A01, RGL1-02, CA-18). Aucune operation de ce contrat ne declare 403 pour un motif de module : les 403 publies ici sont TOUS des refus de droit ou de perimetre sur un module ACTIF.\n\nCONSEQUENCE SUR X-Filiale-Id, a lire avant d'implementer : ModuleActif resout la filiale du contexte AVANT contexte.filiale. Pour un role MULTI-FILIALE (dirigeant_groupe, admin_groupe), cette resolution passe par X-Filiale-Id ; sans l'en-tete, aucune filiale unique n'est determinable et le middleware rend 404 (etat le plus sur, RGL1-02). L'en-tete est donc PRATIQUEMENT OBLIGATOIRE pour ces deux roles sur /suivi/*, alors qu'il reste ignore sans erreur pour commercial, responsable_commercial et dg_filiale. Ce n'est pas une regression : c'est le comportement livre, et il est documente ici pour qu'aucun client n'attribue ce 404 a une donnee manquante.\n\nRAPPEL, ARCHI-L3 conventions : les six tables de L3 sont de nature COMMERCIALE. Leur Global Scope lit perimetreCommercial(). Un compte admin_groupe SEUL obtient l'ensemble vide — donc zero ligne sur tous les GET de ce contrat, et 403 sur toutes les ecritures (branche 'admin_groupe' => false dans les cinq Policies). Ce n'est pas un defaut a corriger.\n\nREGLE DU CODE D'ERREUR, IMPOSEE (ARCHI-L3 conventions.regle_du_code_d_erreur, issue de trois occurrences du meme defaut : ARB-L2-03, ARB-L2-04, ARB-L3-01). Tout code publie ici est adosse SOIT a une regle de FormRequest — et c'est alors un 422 DE FORME, SANS champ 'code' — SOIT a un jet d'exception identifiable dans un service, et c'est alors 409 / 403 / 422 AVEC code. Chaque 409 et chaque 403 metier de ce contrat NOMME le fichier et la ligne qui le produisent. Un code dont on ne peut nommer le producteur n'entre pas dans le contrat : il ferait ecrire au client une branche morte dans son chemin d'erreur.\n\nCORRESPONDANCE EXCEPTION -> CODE HTTP (classes livrees en L1/L2, non modifiees) : Modules\\Core\\Exceptions\\ConflitDonnees -> 409 { message, code } ; RefusMetier -> 403 { message, code } ; DonneeInvalideMetier -> 422 { message, code } ; AccesHorsPerimetre -> 403 code RG-06. Elles rendent deja leur reponse HTTP elles-memes : le controleur ne les attrape pas pour les retraduire.\n\nNOMMAGE DES CHAMPS — REGLE D'ARBITRAGE, posee une fois pour tout ce contrat, parce que docs/api.md ecrit des CROQUIS de charge utile et non des schemas : (1) quand un service DEJA LIVRE impose une cle de tableau, c'est LA CLE DU SERVICE qui fait foi — d'ou fonction_decisionnelle_id et non le raccourci 'fonction_id' de docs/api.md ligne 91, Suivi\\Services\\SpectrePiste::remplacer attendant list<array{fonction_decisionnelle_id, contact_id, poids}> ; renommer imposerait de toucher du code vert pour un gain cosmetique ; (2) quand aucun code livre n'impose de cle, c'est docs/api.md qui fait foi — d'ou activite_id sur POST /suivi/actions/{id}/realiser (ligne 97), ecrit dans la colonne action_suivi.activite_realisation_id par le service.\n\nMONTANTS : entiers FCFA sans centimes (CLAUDE.md regle 6). COUVERTURE : ratio dans [0,1] en CHAINE DECIMALE A QUATRE DECIMALES ('0.7100'), JAMAIS un flottant JSON, JAMAIS un nombre — ARCHI-L3 standards.montants, ADR-L3-02, ADR-L3-03. POIDS : smallint 0..4. DATES : ISO 8601, stockage UTC ; echeance et date_acquisition sont des dates nues, cloture_at et decide_at des date-time.\n\nCOUVERTURE INDISPONIBLE — DISTINCTION STRUCTURANTE, verifiee par le rejet : couverture = null signifie INDEFINIE (spectre vide, ou spectre entierement de poids 0 : le denominateur de RG-09 est nul, le ratio n'existe pas). '0.0000' signifie MESUREE A ZERO (le spectre existe, aucun decideur n'a ete rencontre). LES DEUX NE SONT JAMAIS CONFONDUS, ni en base, ni dans le service (Suivi\\Services\\CouvertureDecisionnelle::pourPiste rend ?string), ni dans ce contrat, ni dans le client. Un null affiche comme « 0 % » ferait croire a un commercial qu'il n'a rencontre personne alors qu'il n'a rien a rencontrer, et ferait croire a pilotage qu'un critere RG-P06 est mesurable alors qu'il doit etre SAISI MANUELLEMENT (ADR-L3-02).\n\nAUCUNE OPERATION DELETE N'EXISTE DANS CE CONTRAT, sur aucun chemin (RG-22, ADR-L3-05). Une affectation sort par POST /cloturer ou par une reaffectation (statut 'reaffectee'), une action par statut 'annulee' ou 'realisee', une demande par 'refusee' — jamais effacee. Un spectre se REMPLACE par PUT : le delete des lignes y est interne a la transaction du service, ce n'est pas une operation HTTP.\n\nSUIVI.SOLUTION_EXISTANTE : migree en L3, AUCUNE ROUTE NE L'EXPOSE ICI. docs/api.md ne publie aucun chemin pour elle (verifie : aucune occurrence de « solution » dans le fichier). Decision de calendrier deja rendue : elle attendra le lot qui en aura l'usage. Inventer une route serait inventer un besoin.\n\nHORS PERIMETRE DE CE CONTRAT, publie par docs/api.md mais relevant de L4 : /suivi/articles, /suivi/devis/{id}/lignes, /soumettre, /validation, /pdf, /version. Tout pilotage : L5 et L6.\n\nNOTE DE CONFORMITE DTO : aucun schema de reponse n'expose de mot de passe, de hachage ni de jeton. Les entites brutes ne sont jamais rendues : chaque reponse passe par un DTO nomme.",
+    "version": "1.6.0",
+    "description": "Contrat de la COUCHE HTTP du lot L3, module suivi. Il complete API-L1 et API-L2 (geles) et ne les remplace pas : conventions, enveloppes, pagination et en-tete de contexte y sont identiques. Ce qui ne figure pas ici ne s'implemente pas ; ce qui y figure s'implemente sans negociation entre dev-backend et dev-frontend.\n\nETAT DU LOT AU 17/09/2026 : la partie basse de L3 EST LIVREE ET VERTE (6 tables du schema suivi, 9 services, 5 Policies, l'evenement SpectreMisAJour, les deux contrats d'interface ; 352 tests verts, couverture metier 86,68 %). IL NE MANQUE QUE LA COUCHE HTTP : controleurs, FormRequests, Resources, routes. Ce contrat ne decrit QUE cela, et chaque operation nomme le SERVICE DEJA LIVRE qu'elle appelle. Un controleur qui reecrirait une regle deja portee par un service est un rejet de revue (ARCHI-L3 conventions : la logique metier vit dans les Services, jamais dans les controleurs).\n\nAUTORITES. docs/api.md section Suivi lignes 83-97 (chemins publies — AUCUN chemin de ce contrat n'en est absent), ARCHI-L3 (ADR-L3-01 a ADR-L3-07, standards, conventions, modele_donnees), ARCHI-L1 et ARCHI-L1-ADDENDUM (autorisation, Global Scope, en-tete de filiale), API-L2 (modele de conventions).\n\nCONVENTIONS REPRISES SANS CHANGEMENT :\n- Base /api/v1, Sanctum (Bearer), JSON, messages en francais, casse snake_case identique aux colonnes (ARCHI-L3 standards.casse_json).\n- Toute liste est paginee : ?page (defaut 1) et ?par_page (defaut 25, MAXIMUM 100). Une valeur superieure a 100 est RAMENEE a 100, jamais honoree, jamais rejetee. Les quatre listes de L3 sont paginees sans exception (ARCHI-L3 standards.pagination) ; les deux lectures de spectre ne le sont PAS, et c'est motive sur place.\n- meta.total est le total APRES Global Scope de filiale et scope de visibilite, jamais le total de la table (CA-19bis).\n- Enveloppe de liste : { data: [...], meta: { page, par_page, total, total_pages } }. Aucun bloc links.\n- 422 : { message, errors } (+ code SI et seulement si le refus vient d'un service metier). 401/403/404/409 : { message, code }.\n- 404 signifie inexistant, hors perimetre, OU module inactif pour la filiale : indistinctement.\n\nMIDDLEWARE module:suivi — LE POINT LE PLUS IMPORTANT DE CE CONTRAT. TOUTES les operations ci-dessous vivent dans un groupe de routes portant le middleware 'module:suivi' (Modules\\Core\\Http\\Middleware\\ModuleActif, livre en L1), place EN PREMIER, avant contexte.filiale et avant toute Policy. Module inactif pour la filiale du contexte, ou ligne core.module_filiale absente : 404, JAMAIS 403. Les deux produits sont vendus separement ; un 403 ferait de la reponse HTTP un ORACLE DE LICENCE — il revelerait qu'un module existe mais n'a pas ete achete par cette filiale (OWASP A01, RGL1-02, CA-18). Aucune operation de ce contrat ne declare 403 pour un motif de module : les 403 publies ici sont TOUS des refus de droit ou de perimetre sur un module ACTIF.\n\nCONSEQUENCE SUR X-Filiale-Id, a lire avant d'implementer : ModuleActif resout la filiale du contexte AVANT contexte.filiale. Pour un role MULTI-FILIALE (dirigeant_groupe, admin_groupe), cette resolution passe par X-Filiale-Id ; sans l'en-tete, aucune filiale unique n'est determinable et le middleware rend 404 (etat le plus sur, RGL1-02). L'en-tete est donc PRATIQUEMENT OBLIGATOIRE pour ces deux roles sur /suivi/*, alors qu'il reste ignore sans erreur pour commercial, responsable_commercial et dg_filiale. Ce n'est pas une regression : c'est le comportement livre, et il est documente ici pour qu'aucun client n'attribue ce 404 a une donnee manquante.\n\nRAPPEL, ARCHI-L3 conventions : les six tables de L3 sont de nature COMMERCIALE. Leur Global Scope lit perimetreCommercial(). Un compte admin_groupe SEUL obtient l'ensemble vide — donc zero ligne sur tous les GET de ce contrat, et 403 sur toutes les ecritures (branche 'admin_groupe' => false dans les cinq Policies). Ce n'est pas un defaut a corriger.\n\nREGLE DU CODE D'ERREUR, IMPOSEE (ARCHI-L3 conventions.regle_du_code_d_erreur, issue de trois occurrences du meme defaut : ARB-L2-03, ARB-L2-04, ARB-L3-01). Tout code publie ici est adosse SOIT a une regle de FormRequest — et c'est alors un 422 DE FORME, SANS champ 'code' — SOIT a un jet d'exception identifiable dans un service, et c'est alors 409 / 403 / 422 AVEC code. Chaque 409 et chaque 403 metier de ce contrat NOMME le fichier et la ligne qui le produisent. Un code dont on ne peut nommer le producteur n'entre pas dans le contrat : il ferait ecrire au client une branche morte dans son chemin d'erreur.\n\nCORRESPONDANCE EXCEPTION -> CODE HTTP (classes livrees en L1/L2, non modifiees) : Modules\\Core\\Exceptions\\ConflitDonnees -> 409 { message, code } ; RefusMetier -> 403 { message, code } ; DonneeInvalideMetier -> 422 { message, code } ; AccesHorsPerimetre -> 403 code RG-06. Elles rendent deja leur reponse HTTP elles-memes : le controleur ne les attrape pas pour les retraduire.\n\nNOMMAGE DES CHAMPS — REGLE D'ARBITRAGE, posee une fois pour tout ce contrat, parce que docs/api.md ecrit des CROQUIS de charge utile et non des schemas : (1) quand un service DEJA LIVRE impose une cle de tableau, c'est LA CLE DU SERVICE qui fait foi — d'ou fonction_decisionnelle_id et non le raccourci 'fonction_id' de docs/api.md ligne 91, Suivi\\Services\\SpectrePiste::remplacer attendant list<array{fonction_decisionnelle_id, contact_id, poids}> ; renommer imposerait de toucher du code vert pour un gain cosmetique ; (2) quand aucun code livre n'impose de cle, c'est docs/api.md qui fait foi — d'ou activite_id sur POST /suivi/actions/{id}/realiser (ligne 97), ecrit dans la colonne action_suivi.activite_realisation_id par le service.\n\nMONTANTS : entiers FCFA sans centimes (CLAUDE.md regle 6). COUVERTURE : ratio dans [0,1] en CHAINE DECIMALE A QUATRE DECIMALES ('0.7100'), JAMAIS un flottant JSON, JAMAIS un nombre — ARCHI-L3 standards.montants, ADR-L3-02, ADR-L3-03. POIDS : smallint 0..4. DATES : ISO 8601, stockage UTC ; echeance et date_acquisition sont des dates nues, cloture_at et decide_at des date-time.\n\nCOUVERTURE INDISPONIBLE — DISTINCTION STRUCTURANTE, verifiee par le rejet : couverture = null signifie INDEFINIE (spectre vide, ou spectre entierement de poids 0 : le denominateur de RG-09 est nul, le ratio n'existe pas). '0.0000' signifie MESUREE A ZERO (le spectre existe, aucun decideur n'a ete rencontre). LES DEUX NE SONT JAMAIS CONFONDUS, ni en base, ni dans le service (Suivi\\Services\\CouvertureDecisionnelle::pourPiste rend ?string), ni dans ce contrat, ni dans le client. Un null affiche comme « 0 % » ferait croire a un commercial qu'il n'a rencontre personne alors qu'il n'a rien a rencontrer, et ferait croire a pilotage qu'un critere RG-P06 est mesurable alors qu'il doit etre SAISI MANUELLEMENT (ADR-L3-02).\n\nAUCUNE OPERATION DELETE N'EXISTE DANS CE CONTRAT, sur aucun chemin (RG-22, ADR-L3-05). Une affectation sort par POST /cloturer ou par une reaffectation (statut 'reaffectee'), une action par statut 'annulee' ou 'realisee', une demande par 'refusee' — jamais effacee. Un spectre se REMPLACE par PUT : le delete des lignes y est interne a la transaction du service, ce n'est pas une operation HTTP.\n\nSUIVI.SOLUTION_EXISTANTE : migree en L3, LECTURE ET CREATION DESORMAIS EXPOSEES (AJOUTS COMPATIBLES DES 07/10/2026, tag Environnement ci-dessous, version 1.1.0 -> 1.2.0 -> 1.3.0). Le besoin anticipe par « elle attendra le lot qui en aura l'usage » est arrive : l'ecran 22 « Synthese » de la fiche tiers (bloc « Environnement actuel », bouton « Ajouter une solution ») l'exige, demandes validees par l'utilisateur. GET et POST /suivi/tiers/{id}/environnement sont publies ; AUCUN PATCH/DELETE n'est ajoute ici — la modification et la suppression restent une mission ulterieure separee, non anticipee, exactement comme le reste de ce contrat le fait ailleurs pour des routes non encore demandees.\n\nHORS PERIMETRE DE CE CONTRAT, publie par docs/api.md mais relevant de L4 : /suivi/articles, /suivi/devis/{id}/lignes, /soumettre, /validation, /pdf, /version. Tout pilotage : L5 et L6.\n\nNOTE DE CONFORMITE DTO : aucun schema de reponse n'expose de mot de passe, de hachage ni de jeton. Les entites brutes ne sont jamais rendues : chaque reponse passe par un DTO nomme.\n\nAJOUT COMPATIBLE DU 07/10/2026 (ecran 22 « Synthese » de la fiche tiers, bloc « Environnement actuel » ; version 1.1.0 -> 1.2.0, AUCUNE rupture) : nouveau tag Environnement, nouveau chemin GET /suivi/tiers/{id}/environnement. suivi.solution_existante, son modele, sa factory et sa Policy (SolutionExistantePolicy) etaient DEJA LIVRES depuis L3 (AMB-L3-02) ; seule la couche HTTP manquait. Autorisation IDENTIQUE a GET /suivi/tiers/{id}/spectre : une instance non persistee de SolutionExistante porte tiers_id/filiale_id pour que SolutionExistantePolicy::view() (deja livree, non modifiee) juge le meme predicat que SpectrePolicy (detention du compte OU piste active chez ce tiers).\n\nSECOND AJOUT COMPATIBLE, MEME JOUR (version 1.2.0 -> 1.3.0, AUCUNE rupture) : POST /suivi/tiers/{id}/environnement, schema EcritureEnvironnement — bouton « Ajouter une solution » du frontend. tiers_id et filiale_id NE SONT PAS ACCEPTES, meme convention que POST /tiers/{id}/contacts (API-L2) : le tiers du chemin est la SEULE source. categorie_solution_id suit EXACTEMENT la meme regle de cloisonnement que categories_solution_ids.* sur EcriturePiste (API-L2) : regleExisteDansLePerimetre, perimetre de l'utilisateur authentifie, AUCUN filtre sur categorie_solution.actif (ce champ n'est filtre nulle part pour cet usage dans le code deja livre, l'ajouter ici inventerait une RG non documentee). Autorisation : DOUBLE GARDE SolutionExistantePolicy::view (tiers, meme regime que le GET voisin) + SolutionExistantePolicy::create (role : commercial, responsable_commercial, dg_filiale — deja livree, non modifiee, jamais appelee avant ce jour). Pas de regle de doublon : plusieurs lignes peuvent porter la meme categorie pour un meme tiers. PATCH/DELETE restent une mission ulterieure separee.\n\nDEUX AJOUTS COMPATIBLES DU 12/10/2026 (mission BACKEND-suivi, ecart entre la maquette et l'implementation deja livree du perimetre responsable_commercial, version 1.4.0 -> 1.5.0, AUCUNE rupture) :\n(1) Nouveau chemin GET /suivi/portefeuilles/comptes-non-travailles, tag Portefeuilles, schemas LigneCompteNonTravaille/PageCompteNonTravaille — ecran 42 « Charge des portefeuilles », second tableau « Comptes non travailles » : GET /suivi/portefeuilles/charge ne rendait qu'un COMPTEUR (comptes_non_travailles) par commercial, jamais les lignes elles-memes. Ce chemin, son controleur et ses schemas sont NOUVEAUX ; listerChargePortefeuilles, LigneChargePortefeuille et PageChargePortefeuille restent STRICTEMENT INCHANGES.\n(2) TiersResume gagne deux proprietes NULLABLES, activite et ville (core.tiers.activite/ville, deja exploitees par les filtres de GET /tiers) — ecran 45 « Demandes d'attribution », sous-ligne « Secteur . Ville » du tiers demande, absente jusqu'ici de DemandeAttribution.tiers. AUCUN champ requis ajoute, AUCUNE colonne ni migration nouvelle : Modules\\Core\\Http\\Resources\\TiersResumeResource (classe UNIQUE, partagee par les sept consommateurs de ce schema dans core/suivi/pilotage) lit deja le modele Tiers complet via une relation belongsTo non restreinte — verifie consommateur par consommateur avant cet ajout, aucun ne projette tiers par un select() partiel qui en omettrait les colonnes.\n\nAJOUT COMPATIBLE DU 13/10/2026 (mission BACKEND-suivi, Partie 2 — EF-13.1 non numerotee, docs/schema-donnees.md ligne 538, version 1.5.0 -> 1.6.0, AUCUNE rupture) : nouveau tag Supervision, nouveau chemin GET+POST /suivi/pistes/{id}/commentaires-supervision, nouveau schema CommentaireSupervision. Fonctionnalite DOCUMENTEE mais JAMAIS IMPLEMENTEE avant cette mission (verifie : aucun modele/controleur/route/migration prealable). CHOIX DE CE FICHIER DE CONTRAT, DIVERGENT DE L'INTUITION INITIALE DE LA MISSION (qui envisageait API-L2, « puisque core.piste y vit ») : la table suivi.commentaire_supervision est DU SCHEMA suivi (vendue avec le CRM Groupe, PAS toujours-vendu comme core), et le chemin REELLEMENT cable est /suivi/pistes/{id}/commentaires-supervision — EXACTEMENT LE MEME PATRON que /suivi/pistes/{id}/spectre et /suivi/pistes/{id}/couverture DEJA PUBLIES PAR CE CONTRAT (une sous-ressource d'une core.piste qui n'existe que pour le CRM Groupe vit sous module:suivi, 404 en installation Pilocom seul, jamais sous le groupe toujours-vendu de core) : API-L3 est donc le contrat qui fait foi, pas API-L2. Autorisation : DOUBLE LECTURE VIA CommentaireSupervisionPolicy, enregistree sur CommentaireSupervision::class mais dont les DEUX methodes (viewAny, create) operent sur la PISTE PARENTE (meme patron que LigneDevisPolicy/Devis, ARCHI-L4 ADR-L4-08) — viewAny : meme ensemble, branche pour branche, que PistePolicy::view (commercial porteur/co-commercial, responsable_commercial de l'equipe, dg_filiale de la filiale, dirigeant_groupe en supervision, admin_groupe JAMAIS) ; create : dirigeant_groupe SEUL ET SEULEMENT SI Utilisateur::superviseFiliale(piste.filiale_id) est vrai (meme methode que PistePolicy/DevisPolicy/TiersPolicy/ActivitePolicy pour ce role, reutilisee telle quelle). DESTINATAIRE DE LA NOTIFICATION 'commentaire_supervision' (deja un type legal de core.notification.type et deja dans la matrice de canal ['application','email'] d'EmissionNotification, les deux prealables a cette mission) : TOUJOURS, IMPLICITEMENT, le porteur de la piste (Core\\Services\\ResolutionDestinataires::porteurDePiste()) — DECISION ECRITE ICI : la maquette 56 montre un selecteur « Personnes notifiees » (chips + bouton Ajouter) que le schema documente (piste_id, auteur_id, texte, date) NE PORTE AUCUNE colonne pour representer ; ce selecteur est SCIEMMENT OMIS cote serveur et cote frontend plutot qu'invente (CLAUDE.md § a ne jamais faire). AUCUNE OPERATION DE MODIFICATION NI DE SUPPRESSION (RG-22, journal append-only) : pas de PATCH, pas de DELETE, aucun bouton d'edition dans la maquette.",
     "contact": {
       "name": "tech-lead",
       "url": "https://exemple.invalid/archi-l3"
@@ -32,6 +32,14 @@
     {
       "name": "Actions",
       "description": "EF-5.7, RG-12, RG-22 — actions de suivi : creation, report, realisation, annulation"
+    },
+    {
+      "name": "Environnement",
+      "description": "AJOUTS DU 07/10/2026 — suivi.solution_existante (solutions EN PLACE chez le tiers), LECTURE (GET) et CREATION (POST). A ne jamais confondre avec core.piste_categorie_solution (ce qui est VISE, module pilotage). Aucun PATCH/DELETE : mission ulterieure separee."
+    },
+    {
+      "name": "Supervision",
+      "description": "AJOUT DU 13/10/2026 (EF-13.1 non numerotee) — suivi.commentaire_supervision : commentaires du dirigeant_groupe sur une piste de son perimetre de supervision, journal append-only (RG-22), notifie au porteur de la piste. Aucun PATCH/DELETE."
     }
   ],
   "paths": {
@@ -447,6 +455,89 @@
           },
           "403": {
             "description": "Vue d'ENCADREMENT : reservee a responsable_commercial (son equipe), dg_filiale (sa filiale) et dirigeant_groupe (ses filiales). Un commercial n'a pas a lire la charge de ses pairs — c'est une donnee d'evaluation, pas de travail ; il lit son propre portefeuille par GET /suivi/affectations?commercial_id=lui. admin_groupe : ensemble vide par perimetreCommercial.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Err422"
+          }
+        }
+      }
+    },
+    "/suivi/portefeuilles/comptes-non-travailles": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/FilialeContexteSuivi"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Portefeuilles"
+        ],
+        "operationId": "listerComptesNonTravailles",
+        "summary": "Comptes non travailles, liste NOMMEE (ecran 42, second tableau)",
+        "description": "AJOUT COMPATIBLE DU 12/10/2026 (version 1.4.0 -> 1.5.0, AUCUNE rupture) — ecart identifie entre la maquette ecran 42 « Charge des portefeuilles » (second tableau, sous la charge par commercial) et GET /suivi/portefeuilles/charge : ce dernier ne rend QU'UN COMPTEUR (comptes_non_travailles) par commercial, jamais les lignes elles-memes. Cet endpoint REND LES LIGNES, un compte par affectation ACTIVE concernee, MEME SEUIL (RG-28, EF-5.8, delai_compte_non_travaille_jours parametre par filiale) ET MEME PERIMETRE DE VISIBILITE QUE listerChargePortefeuilles : un compte qui alimente le compteur de l'un alimente une ligne de l'autre, les deux endpoints ne peuvent pas diverger.\n\nGET /suivi/portefeuilles/charge, son schema LigneChargePortefeuille et PageChargePortefeuille restent STRICTEMENT INCHANGES : cet ajout est UN NOUVEAU CHEMIN, pas une modification de l'existant.\n\nTRIE PAR affecte_depuis_le CROISSANT (les plus anciennes affectations en tete, coherent avec la maquette qui liste les comptes delaisses depuis le plus longtemps en premier).\n\nAUCUN CHAMP DE RELANCE/NOTIFICATION : le bouton « Reaffecter » de la maquette correspond a POST /suivi/affectations/{id}/reaffecter (deja livre, inchange) a partir de affectation_id ; aucun mecanisme de relance n'existe dans ce projet pour un compte non travaille, ce point reste hors de ce contrat.",
+        "security": [
+          {
+            "bearerAuth": [
+              "responsable_commercial",
+              "dg_filiale",
+              "dirigeant_groupe"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/ParPage"
+          },
+          {
+            "name": "commercial_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Restreint a un commercial. Hors perimetre : page vide, jamais 403. MEME REGLE que listerChargePortefeuilles."
+          },
+          {
+            "name": "equipe_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Restreint a une equipe du perimetre. MEME REGLE que listerChargePortefeuilles."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page de lignes de comptes non travailles, triee par affecte_depuis_le croissant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageCompteNonTravaille"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "MEME REGIME que GET /suivi/portefeuilles/charge : reserve a responsable_commercial (son equipe), dg_filiale (sa filiale), dirigeant_groupe (ses filiales). admin_groupe : ensemble vide par perimetreCommercial, jamais un refus.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1011,6 +1102,111 @@
         }
       }
     },
+    "/suivi/pistes/{id}/commentaires-supervision": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/IdChemin"
+        },
+        {
+          "$ref": "#/components/parameters/FilialeContexteSuivi"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Supervision"
+        ],
+        "operationId": "listerCommentairesSupervisionPiste",
+        "summary": "Lister les commentaires de supervision d'une piste (EF-13.1 non numerotee)",
+        "description": "AJOUT DU 13/10/2026 (mission BACKEND-suivi, Partie 2). docs/schema-donnees.md ligne 538. Rend suivi.commentaire_supervision de la piste, TRIE PAR created_at CROISSANT (le plus ancien d'abord, lecture chronologique d'un journal). NON PAGINE : volume par piste necessairement faible (un seul role peut en publier), meme motif que GET /suivi/pistes/{id}/spectre — MEME ENVELOPPE { data: [...] } SANS bloc meta (EnsembleCommentairesSupervision, calque sur EnsembleSpectre).\n\nAutorisation : CommentaireSupervisionPolicy::viewAny(utilisateur, piste) — MEME ENSEMBLE, BRANCHE POUR BRANCHE, que Modules\\Core\\Policies\\PistePolicy::view (commercial porteur ou co-commercial, responsable_commercial de l'equipe, dg_filiale de la filiale, dirigeant_groupe EN SUPERVISION, admin_groupe JAMAIS — PistePolicy::view le lui refuse deja sur le contenu commercial).",
+        "security": [
+          {
+            "bearerAuth": [
+              "commercial",
+              "responsable_commercial",
+              "dg_filiale",
+              "dirigeant_groupe"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Commentaires de supervision de la piste, du plus ancien au plus recent. data VIDE si aucun n'a encore ete publie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnsembleCommentairesSupervision"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Err403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Supervision"
+        ],
+        "operationId": "publierCommentaireSupervisionPiste",
+        "summary": "Publier un commentaire de supervision sur une piste (EF-13.1 non numerotee)",
+        "description": "AJOUT DU 13/10/2026 (mission BACKEND-suivi, Partie 2). Appelle Modules\\Suivi\\Services\\CommentaireSupervision::publier() : cree la ligne (filiale_id DENORMALISE depuis la piste, jamais depuis l'auteur dont filiale_id est NULL) PUIS, APRES COMMIT, emet une notification de type 'commentaire_supervision' (deja legale au CHECK de core.notification et deja dans la matrice de canal ['application','email'] d'EmissionNotification, les deux prealables a cette mission) vers LE SEUL PORTEUR DE LA PISTE (Core\\Services\\ResolutionDestinataires::porteurDePiste()).\n\nDESTINATAIRES NON CONFIGURABLES, DECISION ECRITE ICI : la maquette 56 montre un selecteur « Personnes notifiees » (chips + bouton Ajouter) que le schema documente (piste_id, auteur_id, texte, date) NE PORTE AUCUNE colonne pour representer. Ce selecteur est SCIEMMENT OMIS, cote serveur et cote frontend, plutot qu'invente (CLAUDE.md § a ne jamais faire : inventer une colonne absente de docs/schema-donnees.md).\n\nAutorisation : DOUBLE CONDITION portee par UNE SEULE methode CommentaireSupervisionPolicy::create(utilisateur, piste) — dirigeant_groupe SEUL, ET SEULEMENT SI Utilisateur::superviseFiliale(piste.filiale_id) est vrai (meme methode que PistePolicy/DevisPolicy/TiersPolicy/ActivitePolicy pour ce role, reutilisee telle quelle, jamais reinventee).\n\nAUCUNE MODIFICATION NI SUPPRESSION ULTERIEURE (RG-22) : ce POST est le SEUL point d'ecriture de suivi.commentaire_supervision, aucun PATCH/DELETE n'est publie ni prevu.",
+        "security": [
+          {
+            "bearerAuth": [
+              "dirigeant_groupe"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EcritureCommentaireSupervision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Commentaire de supervision cree. La notification 'commentaire_supervision' a ete emise APRES COMMIT vers le porteur de la piste.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentaireSupervision"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "description": "CommentaireSupervisionPolicy::create sur la piste : SOIT le role n'est pas dirigeant_groupe (toute autre branche vaut false, admin_groupe compris), SOIT c'est un dirigeant_groupe qui ne supervise pas la filiale de cette piste (superviseFiliale() faux). Les deux causes rendent le MEME code, non discriminees : RG-06.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurMetier"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Err422"
+          }
+        }
+      }
+    },
     "/suivi/actions": {
       "parameters": [
         {
@@ -1083,7 +1279,7 @@
               "type": "integer",
               "minimum": 1
             },
-            "description": "Actions rattachees a une piste."
+            "description": "Actions rattachees a une piste (carte « Actions a suivre » de la fiche piste, ecran 53). Independant et combinable avec les autres filtres. RESTREINT l'ensemble deja autorise par ActionSuiviPolicy/visiblesPar, ne l'elargit jamais : hors perimetre (autre filiale, ou piste non accessible a l'appelant), page vide, jamais 403 — meme regle que responsable_id."
           },
           {
             "name": "affectation_id",
@@ -1376,6 +1572,124 @@
           }
         }
       }
+    },
+    "/suivi/tiers/{id}/environnement": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/IdChemin"
+        },
+        {
+          "$ref": "#/components/parameters/FilialeContexteSuivi"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Environnement"
+        ],
+        "operationId": "consulterEnvironnementTiers",
+        "summary": "Consulter l'environnement actuel (solutions en place) d'un tiers",
+        "description": "AJOUT DU 07/10/2026 (ecran 22 « Synthese » de la fiche tiers, bloc « Environnement actuel », demande validee par l'utilisateur). Rend suivi.solution_existante pour le tiers : les solutions DEJA EN PLACE chez ce compte (detail, date d'acquisition, fournisseur, categorie), a ne jamais confondre avec core.piste_categorie_solution qui decrit ce qui est VISE par une piste (module pilotage, aucune cle etrangere entre les deux).\n\nLECTURE : la creation est publiee par POST sur ce meme chemin (voir ci-dessous). Aucune MODIFICATION ni SUPPRESSION n'est publiee ici : mission ulterieure separee, non anticipee par ce contrat.\n\nPAGINE (ARCHI-L3 standards.pagination, regime par defaut) : a la difference des deux lectures de spectre, rien ne motive une exception a la regle par defaut 'toute liste est paginee' pour cette liste. ?page (defaut 1), ?par_page (defaut 25, MAXIMUM 100, une valeur superieure etant RAMENEE a 100, jamais rejetee).\n\nAutorisation : SolutionExistantePolicy::view, calquee au caractere pres sur SpectrePolicy::view (Modules\\Suivi\\Models\\Concerns\\AccessibleParTiersCommercial) — detention du compte (suivi.affectation_compte active) OU piste active chez ce tiers pour 'commercial' ; equipe pour 'responsable_commercial' ; filiale pour 'dg_filiale' ; filiales supervisees, en LECTURE, pour 'dirigeant_groupe' ; 'admin_groupe' : false (nature Commerciale, perimetreCommercial() lui rend l'ensemble vide de toute facon).",
+        "security": [
+          {
+            "bearerAuth": [
+              "commercial",
+              "responsable_commercial",
+              "dg_filiale",
+              "dirigeant_groupe"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/ParPage"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page de solutions en place pour ce tiers, triee par id croissant. Un tableau data VIDE est une reponse normale et signifie « aucune solution existante connue » — ce n'est ni une erreur ni un 404.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageEnvironnement"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Err403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Err422"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Environnement"
+        ],
+        "operationId": "creerEnvironnementTiers",
+        "summary": "Ajouter une solution en place chez un tiers",
+        "description": "AJOUT DU 07/10/2026, MEME MISSION QUE consulterEnvironnementTiers (bouton « Ajouter une solution » de l'ecran 22 « Synthese » de la fiche tiers, demande validee par l'utilisateur). Cree une ligne suivi.solution_existante pour CE tiers (Modules\\Suivi\\Services\\SolutionExistante::creer, NOUVEAU, patron identique a Modules\\Core\\Services\\ServiceContact::creer).\n\ntiers_id et filiale_id NE SONT PAS ACCEPTES dans le corps : le tiers du chemin est la SEULE source (meme convention que POST /tiers/{id}/contacts, API-L2), ce qui rend structurellement impossible de rattacher une solution a un tiers d'une autre filiale.\n\ncategorie_solution_id est REQUIS et suit EXACTEMENT la meme regle de cloisonnement que categories_solution_ids.* sur EcriturePiste (API-L2 operationId=creerPiste) : verifiee DANS LE PERIMETRE de l'utilisateur authentifie (Global Scope de core.categorie_solution), jamais par comparaison directe a filiale_id du tiers. AUCUN filtre sur categorie_solution.actif : ce filtre n'existe pour ce meme usage (FK simple vers une categorie) nulle part dans le code deja livre (ni EcriturePiste, ni Services\\ServicePiste) ; l'ajouter ici creerait une divergence non motivee par une RG documentee.\n\nAUCUNE REGLE DE DOUBLON : plusieurs lignes peuvent porter la meme categorie pour un meme tiers (ex. deux contrats de telephonie a des dates differentes) — demande explicite de la mission, pas une omission.\n\nAutorisation : DOUBLE GARDE. (1) SolutionExistantePolicy::view sur une instance NON PERSISTEE portant tiers_id/filiale_id — MEME regime que le GET voisin (detention du compte OU piste active chez ce tiers pour 'commercial' ; equipe pour 'responsable_commercial' ; filiale pour 'dg_filiale') : garantit que l'appelant est COMMERCIALEMENT RATTACHE a ce tiers precis, pas seulement qu'il le VOIT au sens de TiersPolicy. (2) SolutionExistantePolicy::create — role autorise a creer, independamment du tiers (deja livree depuis L3, jamais appelee avant ce jour). dirigeant_groupe echoue TOUJOURS cette seconde garde (RG-06, RG-P01 : lecture seule sur le contenu commercial), meme s'il passe la premiere. admin_groupe echoue les deux (perimetreCommercial() vide, et create() le refuse explicitement).",
+        "security": [
+          {
+            "bearerAuth": [
+              "commercial",
+              "responsable_commercial",
+              "dg_filiale"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EcritureEnvironnement"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Solution creee pour ce tiers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LigneEnvironnement"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Err403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
+          },
+          "422": {
+            "description": "Refus de FORME, SANS code metier : categorie_solution_id absent, non entier, inexistant OU hors perimetre de l'appelant (meme erreur que inexistant, CA-41) ; date_acquisition presente mais non conforme au format AAAA-MM-JJ ; fournisseur au-dela de 150 caracteres ; tiers_id ou filiale_id fournis (prohibited, deduits du chemin).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErreurValidation"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1587,7 +1901,7 @@
       },
       "TiersResume": {
         "type": "object",
-        "description": "Projection courte d'un tiers, identique a API-L2.",
+        "description": "Projection courte d'un tiers, identique a API-L2. AJOUT COMPATIBLE DU 12/10/2026 (ecran 45 « Demandes d'attribution », sous-ligne « Secteur . Ville » du tiers demande) : activite et ville, DEUX CHAMPS NULLABLES, AUCUN REQUIS AJOUTE. Memes colonnes core.tiers.activite / core.tiers.ville deja exploitees ailleurs (ecran 40, filtres Secteur/Ville sur GET /tiers) : aucune nouvelle colonne, aucune migration.",
         "required": [
           "id",
           "raison_sociale",
@@ -1616,6 +1930,22 @@
               "ancien_client",
               "archive"
             ]
+          },
+          "activite": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 255,
+            "description": "Secteur d'activite (core.tiers.activite, varchar(255)). Libre, non reference. Nullable : un tiers peut etre cree sans secteur renseigne."
+          },
+          "ville": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100,
+            "description": "core.tiers.ville. Nullable : un tiers peut etre cree sans ville renseignee."
           }
         }
       },
@@ -1652,7 +1982,7 @@
       },
       "ReferentielResume": {
         "type": "object",
-        "description": "Element de referentiel de filiale. En L3 : core.fonction_decisionnelle.",
+        "description": "Element de referentiel de filiale. En L3 : core.categorie_solution (LigneEnvironnement.categorie_solution). NE PORTE PAS de champ code : seule FonctionDecisionnelleResume (ci-dessous) en porte un, et uniquement parce que core.fonction_decisionnelle en possede une colonne reelle depuis API-L1 1.2.0 ; aucune colonne equivalente n'existe sur core.categorie_solution. Ne pas etendre ce schema partage avec un champ code generique : cela ferait apparaitre 'code' (a null) dans LigneEnvironnement.categorie_solution sans aucune demande ni colonne source.",
         "required": [
           "id",
           "libelle"
@@ -1664,6 +1994,28 @@
           "libelle": {
             "type": "string",
             "maxLength": 120
+          }
+        }
+      },
+      "FonctionDecisionnelleResume": {
+        "type": "object",
+        "description": "Demande directe (hors maquette), version 1.3.0 -> 1.4.0 : projection de core.fonction_decisionnelle POUR LE SPECTRE DE DECISION UNIQUEMENT (LigneSpectre.fonction_decisionnelle), DISTINCTE de ReferentielResume pour ne pas faire apparaitre 'code' sur LigneEnvironnement.categorie_solution, qui partage la meme forme {id, libelle} sans porter cette colonne. code reprend EXACTEMENT la semantique d'API-L1 FonctionDecisionnelle.code : nullable, aucun backfill, abreviation courte (PCA, DG, DF, DSI, DT, DCM, DAL, DRH dans la maquette d'exemple) affichee a la place du libelle complet sur l'ecran du spectre de decision d'une piste ou d'un tiers.",
+        "required": [
+          "id",
+          "libelle",
+          "code"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "libelle": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "code": {
+            "type": ["string", "null"],
+            "maxLength": 10
           }
         }
       },
@@ -2016,6 +2368,71 @@
           }
         }
       },
+      "LigneCompteNonTravaille": {
+        "type": "object",
+        "description": "AJOUT DU 12/10/2026 — ecran 42, second tableau « Comptes non travailles ». UNE AFFECTATION ACTIVE par ligne (suivi.affectation_compte, RG-27), dont le tiers n'a enregistre AUCUNE core.activite depuis delai_compte_non_travaille_jours (parametre de filiale, RG-28/EF-5.8) — MEME SEUIL, MEME DEFINITION que LigneChargePortefeuille.comptes_non_travailles : un compte compte ici si et seulement s'il compte la-bas.",
+        "required": [
+          "affectation_id",
+          "tiers",
+          "titulaire",
+          "affecte_depuis_le",
+          "jours_sans_activite"
+        ],
+        "properties": {
+          "affectation_id": {
+            "type": "integer",
+            "description": "Identifiant de suivi.affectation_compte. Source de POST /suivi/affectations/{id}/reaffecter (bouton « Reaffecter » de la maquette, cote client)."
+          },
+          "tiers": {
+            "type": "object",
+            "description": "Projection minimale, DELIBEREMENT PLUS COURTE que TiersResume (ni code_client ni statut : la maquette n'affiche que la raison sociale pour cette ligne).",
+            "required": [
+              "id",
+              "raison_sociale"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "raison_sociale": {
+                "type": "string",
+                "maxLength": 200
+              }
+            }
+          },
+          "titulaire": {
+            "$ref": "#/components/schemas/UtilisateurResume"
+          },
+          "affecte_depuis_le": {
+            "type": "string",
+            "format": "date",
+            "description": "Date (nue) de suivi.affectation_compte.created_at. Colonne reelle, le tri de la liste (ASC) porte directement dessus."
+          },
+          "jours_sans_activite": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Nombre de jours ecoules depuis la derniere core.activite enregistree pour ce tiers, ou depuis affecte_depuis_le si ce tiers n'a JAMAIS eu d'activite. Calcule au moment de la reponse (jour de reference = aujourd'hui), jamais stocke."
+          }
+        }
+      },
+      "PageCompteNonTravaille": {
+        "type": "object",
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LigneCompteNonTravaille"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        }
+      },
       "DemandeAttribution": {
         "type": "object",
         "description": "Ligne de suivi.demande_attribution. EF-5.7, RG-29. Une demande N'ATTRIBUE RIEN : elle ouvre un arbitrage. Aucun statut 'annulee' ni 'caduque' n'existe — une demande sans objet est refusee avec motif, jamais effacee (docs/schema-donnees.md lignes 485-486).",
@@ -2209,7 +2626,7 @@
             "description": "Identifiant de la ligne. Change a chaque PUT : le remplacement supprime puis recree. Le client ne doit donc pas s'en servir comme cle stable entre deux enregistrements."
           },
           "fonction_decisionnelle": {
-            "$ref": "#/components/schemas/ReferentielResume"
+            "$ref": "#/components/schemas/FonctionDecisionnelleResume"
           },
           "contact": {
             "oneOf": [
@@ -2586,8 +3003,187 @@
             "description": "core.activite attestant la realisation. FACULTATIF (aucun CHECK ne l'impose). Nom du champ conforme a docs/api.md ligne 97 ; il est ecrit dans la colonne action_suivi.activite_realisation_id. L'activite doit appartenir a la meme filiale et, si l'action porte une piste, a CETTE piste — sinon 422 de forme."
           }
         }
+      },
+      "LigneEnvironnement": {
+        "type": "object",
+        "description": "Une ligne de suivi.solution_existante : une solution DEJA EN PLACE chez le tiers (a ne jamais confondre avec core.piste_categorie_solution, ce qui est VISE par une piste, module pilotage — aucune cle etrangere entre les deux).",
+        "required": [
+          "id",
+          "categorie_solution",
+          "detail",
+          "date_acquisition",
+          "fournisseur"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "categorie_solution": {
+            "$ref": "#/components/schemas/ReferentielResume"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Texte libre decrivant la solution en place. NULL AUTORISE : une categorie peut etre cartographiee sans detail disponible."
+          },
+          "date_acquisition": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Date metier SANS HEURE (CLAUDE.md regle 6). NULL AUTORISE : la date d'acquisition n'est pas toujours connue."
+          },
+          "fournisseur": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 150,
+            "description": "NULL AUTORISE."
+          }
+        }
+      },
+      "EcritureEnvironnement": {
+        "type": "object",
+        "description": "tiers_id et filiale_id NE SONT PAS ACCEPTES : ils viennent du tiers du chemin (meme convention qu'EcritureContact, API-L2). categorie_solution_id est verifie dans le PERIMETRE de l'utilisateur authentifie (meme regle que categories_solution_ids.* d'EcriturePiste) ; AUCUN filtre sur categorie_solution.actif (non applique non plus a cet usage dans le code deja livre).",
+        "required": [
+          "categorie_solution_id"
+        ],
+        "properties": {
+          "categorie_solution_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Referentiel core.categorie_solution DANS LE PERIMETRE de l'appelant. Hors perimetre : meme 422 qu'un identifiant inexistant (CA-41)."
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Texte libre decrivant la solution en place. NULL AUTORISE."
+          },
+          "date_acquisition": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Date metier SANS HEURE (CLAUDE.md regle 6), format AAAA-MM-JJ. NULL AUTORISE. Aucune contrainte de non-futur : aucune RG ne l'exige."
+          },
+          "fournisseur": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 150,
+            "description": "NULL AUTORISE."
+          }
+        }
+      },
+      "PageEnvironnement": {
+        "type": "object",
+        "description": "Page de lignes d'environnement (suivi.solution_existante), enveloppe standard du lot.",
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LigneEnvironnement"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        }
+      },
+      "CommentaireSupervision": {
+        "type": "object",
+        "description": "AJOUT DU 13/10/2026 (EF-13.1 non numerotee). docs/schema-donnees.md ligne 538 (piste_id, auteur_id, texte, date) : 'date' Y EST LU COMME LA DATE DE PUBLICATION, PORTEE ICI PAR created_at (convention Laravel standard du projet, CLAUDE.md « Horodatage : created_at / updated_at »), PAS PAR UNE TROISIEME COLONNE DISTINCTE — A CONFIRMER, voir rapport de livraison de la mission BACKEND-suivi du 13/10/2026 si une colonne separee s'averait reellement voulue. LISTE BLANCHE (CLAUDE.md § 4) : auteur_id n'est jamais expose brut, seul un resume {id, nom, prenom} de l'auteur l'est (UtilisateurResume, deja defini, reutilise sans duplication).",
+        "required": [
+          "id",
+          "piste_id",
+          "texte",
+          "auteur",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "piste_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "texte": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "BORNE DE 2000 CARACTERES : DECISION DE CETTE MISSION PAR ANALOGIE avec les autres champs de commentaire libre du projet (ChangementStatutPiste.commentaire, EcritureDecisionValidation.commentaire, API-L2/API-L4, tous deux max 2000), PAS UNE RG CITEE — docs/schema-donnees.md documente le type 'texte' (colonne Postgres `text`, SANS BORNE). A CONFIRMER."
+          },
+          "auteur": {
+            "$ref": "#/components/schemas/UtilisateurResume"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "EnsembleCommentairesSupervision": {
+        "type": "object",
+        "description": "AJOUT DU 13/10/2026. MEME ENVELOPPE QUE EnsembleSpectre (data SEUL, AUCUN bloc meta) : un journal de commentaires par piste est borne par nature (un seul role peut en publier), pas de pagination a inventer.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommentaireSupervision"
+            }
+          }
+        }
+      },
+      "EcritureCommentaireSupervision": {
+        "type": "object",
+        "description": "AJOUT DU 13/10/2026. Corps de POST /suivi/pistes/{id}/commentaires-supervision. piste_id, auteur_id ET filiale_id NE SONT PAS ACCEPTES, meme convention que POST /tiers/{id}/contacts (API-L2) et POST /suivi/tiers/{id}/environnement (ce contrat) : la piste du chemin et l'appelant authentifie sont les SEULES sources.",
+        "required": [
+          "texte"
+        ],
+        "properties": {
+          "texte": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        }
       }
     }
   },
-  "x-ruptures-de-compatibilite": []
+  "x-ruptures-de-compatibilite": [
+    {
+      "version": "1.4.0",
+      "date": "2026-10-09",
+      "origine": "Demande directe de l'utilisateur, hors reproduction de maquette : suite a API-L1 1.2.0 (core.fonction_decisionnelle.code), le spectre de decision doit afficher ce code a la place du libelle complet.",
+      "objet": "LigneSpectre.fonction_decisionnelle passe de ReferentielResume a un nouveau schema FonctionDecisionnelleResume ({id, libelle, code}). ReferentielResume lui-meme n'est PAS modifie : LigneEnvironnement.categorie_solution continue de n'exposer que {id, libelle}, categorie_solution ne portant aucune colonne code.",
+      "nature": "ADDITIF POUR LE CLIENT DU SPECTRE (un champ 'code' supplementaire, toujours present mais nullable), SANS AUCUN IMPACT sur LigneEnvironnement ni sur aucun autre consommateur de ReferentielResume. Le renommage de schema cote contrat (ReferentielResume -> FonctionDecisionnelleResume pour ce seul usage) ne change ni la forme ni le comportement de LigneEnvironnement.",
+      "motif": "Lisibilite du spectre de decision : une liste de decideurs se lit plus vite par sigle (DG, DSI, DAF...) que par libelle complet, demande confirmee par l'utilisateur.",
+      "impact_client": "Le client qui consommait LigneSpectre.fonction_decisionnelle comme un ReferentielResume {id, libelle} continue de fonctionner : les deux champs existent toujours, a l'identique. 'code' est nullable et vaut null pour toute fonction decisionnelle non encore codee cote ecran 91."
+    },
+    {
+      "version": "1.5.0",
+      "date": "2026-10-12",
+      "origine": "Mission BACKEND-suivi — deux ecarts identifies entre la maquette ecran 40/42/45 « Portefeuilles et affectations » (role responsable_commercial) et l'implementation deja livree de ce perimetre (API-L3).",
+      "objet": "(1) Nouveau chemin GET /suivi/portefeuilles/comptes-non-travailles (schemas LigneCompteNonTravaille, PageCompteNonTravaille). (2) TiersResume gagne deux proprietes nullables, activite et ville.",
+      "nature": "ADDITIF STRICT. (1) est un CHEMIN NOUVEAU : GET /suivi/portefeuilles/charge, son controleur, sa Resource (LigneChargePortefeuilleResource) et ses schemas (LigneChargePortefeuille, PageChargePortefeuille) ne sont pas modifies. (2) ajoute deux proprietes NULLABLES a un schema existant, AUCUN champ 'required' n'est touche : un client qui ignore ces deux cles continue de fonctionner a l'identique.",
+      "motif": "Le second tableau de l'ecran 42 (comptes non travailles NOMMES, avec titulaire/affecte le/sans activite depuis) n'avait aucune route : LigneChargePortefeuille ne rend qu'un COMPTEUR. La sous-ligne « Secteur . Ville » du tiers demande, ecran 45, n'avait aucune source dans DemandeAttribution.tiers (TiersResume ne portait que id/raison_sociale/statut).",
+      "impact_client": "Aucune regression sur l'existant. Le frontend qui cablera ces deux ecrans doit : (a) appeler le nouveau chemin pagine pour le second tableau de l'ecran 42, trie par affecte_depuis_le croissant ; (b) lire tiers.activite/tiers.ville (nullables, '—' si absents) sur toute reponse exposant TiersResume, y compris DemandeAttribution deja publie."
+    }
+  ]
 }

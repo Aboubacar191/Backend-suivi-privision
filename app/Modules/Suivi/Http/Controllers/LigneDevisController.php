@@ -24,12 +24,12 @@ use Modules\Suivi\Services\LigneDevis as LigneDevisService;
  * Aucune requete d'ecriture ici, aucun calcul metier (CLAUDE.md § 2).
  *
  * ADR-L4-08 — LigneDevisPolicy OPERE SUR LE DEVIS PARENT, jamais sur une
- * instance de suivi.ligne_devis : l'appel se fait par authorize(ability,
+ * instance de suivi_ligne_devis : l'appel se fait par authorize(ability,
  * [LigneDevisModele::class, $devis]) (Gate::callPolicyMethod retire le
  * marqueur de classe et transmet $devis comme unique argument).
  *
  * GET N'EST PAS PAGINEE (ARCHI-L4 standards.pagination._non_paginee...) et
- * NE RECALCULE RIEN : les cinq totaux stockes sur core.devis font autorite
+ * NE RECALCULE RIEN : les cinq totaux stockes sur core_devis font autorite
  * (ADR-L2-05). Seule ventilation_tva, non stockee, est derivee des lignes
  * COURANTES a chaque lecture (ConstruitTotauxDevis).
  */

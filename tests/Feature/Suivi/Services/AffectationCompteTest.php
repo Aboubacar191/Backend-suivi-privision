@@ -49,7 +49,7 @@ class AffectationCompteTest extends TestCase
 
         $this->assertCount(1, $creees);
         $this->assertSame('affectee', $creees[0]->statut);
-        $this->assertDatabaseHas('suivi.affectation_compte', [
+        $this->assertDatabaseHas('suivi_affectation_compte', [
             'tiers_id' => $tiers->getKey(),
             'commercial_id' => $commercial->getKey(),
             'statut' => 'affectee',
@@ -133,8 +133,8 @@ class AffectationCompteTest extends TestCase
             // attendu
         }
 
-        $this->assertDatabaseMissing('suivi.affectation_compte', ['tiers_id' => $tiersLibre1->getKey()]);
-        $this->assertDatabaseMissing('suivi.affectation_compte', ['tiers_id' => $tiersLibre2->getKey()]);
+        $this->assertDatabaseMissing('suivi_affectation_compte', ['tiers_id' => $tiersLibre1->getKey()]);
+        $this->assertDatabaseMissing('suivi_affectation_compte', ['tiers_id' => $tiersLibre2->getKey()]);
         $this->assertSame(
             1,
             AffectationCompteModele::query()->where('tiers_id', $tiersDejaDetenu->getKey())->count(),

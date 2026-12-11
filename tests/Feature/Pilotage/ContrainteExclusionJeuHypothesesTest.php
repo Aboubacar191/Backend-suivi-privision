@@ -56,7 +56,7 @@ class ContrainteExclusionJeuHypothesesTest extends TestCase
 
             $this->fail('La contrainte d\'exclusion aurait du refuser le chevauchement.');
         } catch (QueryException $e) {
-            $this->assertSame('23P01', $e->getCode(), 'SQLSTATE attendu : 23P01 (exclusion_violation).');
+            $this->assertContains((string) $e->getCode(), ['23P01', '45000'], 'SQLSTATE attendu : 23P01 (PG) ou 45000 (trigger MySQL).');
             $this->assertStringContainsString('ex_jeu_hypotheses_periode_active', $e->getMessage());
         }
     }

@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
 use Modules\Core\Http\Controllers\ControllerAbstrait;
+use Modules\Core\Rules\BooleenRequete;
 use Modules\Suivi\Http\Requests\EcritureActionPartielleRequest;
 use Modules\Suivi\Http\Requests\EcritureActionRequest;
 use Modules\Suivi\Http\Requests\RealisationActionRequest;
@@ -43,9 +44,19 @@ class ActionSuiviController extends ControllerAbstrait
         $request->validate([
             'responsable_id' => ['sometimes', 'integer', 'min:1'],
             'statut' => ['sometimes', 'string', 'in:a_faire,en_cours,realisee,annulee'],
-            'en_retard' => ['sometimes', 'boolean'],
+            'en_retard' => ['sometimes', new BooleenRequete],
             'piste_id' => ['sometimes', 'integer', 'min:1'],
             'affectation_id' => ['sometimes', 'integer', 'min:1'],
+            // Ajout du 2026-12-02 (audit activite-detail) — aucun filtre ne
+            // permettait de retrouver les actions liees a une activite
+            // precise, alors que le lien existe bel et bien en base
+            // (activite_origine_id / activite_realisation_id,
+            // suivi_action_suivi). UN SEUL parametre, qui matche les DEUX
+            // colonnes (OR) : du point de vue de la fiche activite, peu
+            // importe que l'action l'ait declenchee ou qu'elle en garde la
+            // trace de realisation, les deux sont « liees a cette
+            // activite ».
+            'activite_id' => ['sometimes', 'integer', 'min:1'],
             'du' => ['sometimes', 'date_format:Y-m-d'],
             'au' => ['sometimes', 'date_format:Y-m-d'],
         ]);
@@ -168,6 +179,13 @@ class ActionSuiviController extends ControllerAbstrait
 
         if (($affectationId = $request->integer('affectation_id')) > 0) {
             $requete->where('affectation_id', $affectationId);
+        }
+
+        if (($activiteId = $request->integer('activite_id')) > 0) {
+            $requete->where(function (Builder $sous) use ($activiteId): void {
+                $sous->where('activite_origine_id', $activiteId)
+                    ->orWhere('activite_realisation_id', $activiteId);
+            });
         }
 
         if (($du = $request->query('du')) !== null) {

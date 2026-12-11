@@ -12,6 +12,7 @@ use Modules\Core\Http\Controllers\ControllerAbstrait;
 use Modules\Core\Models\Devis;
 use Modules\Core\Models\Piste;
 use Modules\Core\Models\Utilisateur;
+use Modules\Core\Rules\BooleenRequete;
 use Modules\Pilotage\Http\Controllers\Concerns\DetermineScorePerime;
 use Modules\Pilotage\Http\Resources\LignePipelineResource;
 use Modules\Pilotage\Http\Resources\TotauxPipelineResource;
@@ -46,14 +47,17 @@ class PipelineController extends ControllerAbstrait
     {
         $this->authorize('viewAny', EntreePipeline::class);
 
+        $utilisateur = $this->utilisateurCourant($request);
         $donnees = $this->validerFiltres($request);
-        $pistes = $this->pistesFiltrees($this->utilisateurCourant($request), $donnees);
+        $pistes = $this->pistesFiltrees($utilisateur, $donnees);
 
         $lignes = $this->composerLignes($pistes, $donnees);
 
         $this->trier($lignes, $donnees['tri'] ?? 'date_entree', $donnees['sens'] ?? 'desc');
 
-        return $this->reponse($request, $lignes);
+        $filialeId = $this->filialeDuContexte($request, $utilisateur);
+
+        return $this->reponse($request, $lignes, $filialeId);
     }
 
     /**
@@ -61,16 +65,28 @@ class PipelineController extends ControllerAbstrait
      */
     private function validerFiltres(Request $request): array
     {
-        return $request->validate([
+        $donnees = $request->validate([
             'page' => ['sometimes', 'integer', 'min:1'],
             'par_page' => ['sometimes', 'integer', 'min:1'],
             'ligne_offre_id' => ['sometimes', 'integer', 'min:1'],
             'commercial_id' => ['sometimes', 'integer', 'min:1'],
-            'score_perime' => ['sometimes', 'boolean'],
+            'score_perime' => ['sometimes', new BooleenRequete],
             'statut' => ['sometimes', 'string', 'in:en_cours,offre_emise,negociation,gagnee,perdue,abandonnee,veille'],
             'tri' => ['sometimes', 'string', 'in:'.implode(',', self::TRIS_VALIDES)],
             'sens' => ['sometimes', 'string', 'in:asc,desc'],
         ]);
+
+        // BooleenRequete valide la CHAINE de requete ('true'/'1'/...) mais ne
+        // la CONVERTIT pas : $request->validate() rend la valeur BRUTE. Sans
+        // ce cast, 'score_perime' !== $scorePerime (bool reel, ci-dessous)
+        // compare toujours une string a un bool -> toujours inegal -> TOUT
+        // est filtre, silencieusement (aucune erreur, juste 0 resultat).
+        // BUG REEL trouve le 2026-09-30 : "a faire" vide sur Mon pilotage.
+        if (array_key_exists('score_perime', $donnees)) {
+            $donnees['score_perime'] = $request->boolean('score_perime');
+        }
+
+        return $donnees;
     }
 
     /**
@@ -82,8 +98,8 @@ class PipelineController extends ControllerAbstrait
         $requete = Piste::visiblesPar($utilisateur)
             ->whereExists(function ($sous): void {
                 $sous->selectRaw('1')
-                    ->from('pilotage.entree_pipeline')
-                    ->whereColumn('pilotage.entree_pipeline.piste_id', 'core.piste.id');
+                    ->from('pilotage_entree_pipeline')
+                    ->whereColumn('pilotage_entree_pipeline.piste_id', 'core_piste.id');
             })
             ->with(['tiers', 'porteur']);
 
@@ -109,9 +125,9 @@ class PipelineController extends ControllerAbstrait
     {
         $requete->whereExists(function ($sous) use ($ligneOffreId): void {
             $sous->selectRaw('1')
-                ->from('pilotage.entree_pipeline')
-                ->whereColumn('pilotage.entree_pipeline.piste_id', 'core.piste.id')
-                ->where('pilotage.entree_pipeline.ligne_offre_id', $ligneOffreId);
+                ->from('pilotage_entree_pipeline')
+                ->whereColumn('pilotage_entree_pipeline.piste_id', 'core_piste.id')
+                ->where('pilotage_entree_pipeline.ligne_offre_id', $ligneOffreId);
         });
     }
 
@@ -206,7 +222,7 @@ class PipelineController extends ControllerAbstrait
     /**
      * @param  list<array<string, mixed>>  $lignes
      */
-    private function reponse(Request $request, array $lignes): JsonResponse
+    private function reponse(Request $request, array $lignes, int $filialeId): JsonResponse
     {
         $pipelineBrut = array_sum(array_column($lignes, 'valeur_piste'));
         $pipelinePondere = array_sum(array_column($lignes, 'ca_pondere'));
@@ -228,6 +244,10 @@ class PipelineController extends ControllerAbstrait
                 'pipeline_brut' => $pipelineBrut,
                 'pipeline_pondere' => $pipelinePondere,
                 'nb_pistes' => $total,
+                // Ecran s26 « Revue de pipeline » — parametre de la VUE, pas
+                // d'une ligne : un seul appel, jamais un par piste (meme
+                // discipline ADR-L5-08 que probabilite/ca_pondere).
+                'delai_score_perime_jours' => $this->delaiScorePerimeJours($this->parametres, $filialeId),
             ]))->toArray($request),
         ]);
     }

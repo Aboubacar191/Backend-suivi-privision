@@ -2,6 +2,7 @@
 
 namespace Modules\Suivi\Services;
 
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Modules\Suivi\Models\SpectrePiste;
 use stdClass;
@@ -37,6 +38,26 @@ class CouvertureDecisionnelle
      * (seuils_qualite.requetes_max_calcul_couverture_pour_N_pistes = 1) :
      * UNE seule requete d'agregation pour N pistes.
      *
+     * ADDENDUM (mission BI commercial, 14/10/2026, decision utilisateur
+     * explicite, documentee docs/decisions.md) — $dateLimiteActivite,
+     * PARAMETRE OPTIONNEL, PAR DEFAUT null (COMPORTEMENT STRICTEMENT
+     * INCHANGE : les deux appelants existants, Modules\Suivi\Services\
+     * TableauDeBord::couvertureMoyenne() et ::couvertureMoyenneParPorteur(),
+     * NE LE FOURNISSENT PAS et ne voient donc AUCUNE difference). FOURNI, IL
+     * RESTREINT LE NUMERATEUR ET decideurs_vus AUX SEULES core_activite dont
+     * date_heure EST ANTERIEURE OU EGALE A CETTE DATE : permet de recalculer
+     * « ou en etait la couverture » a une date de coupure passee (ecran
+     * « Fiche commerciale », comparaison de deux fenetres de 30 jours), SANS
+     * ECRIRE UN SECOND SERVICE. LE DENOMINATEUR (somme des poids du spectre)
+     * N'EST JAMAIS AFFECTE : le spectre lui-meme n'a pas de date, seule LA
+     * RENCONTRE (core_participant_activite/core.activite) en a une.
+     * VERIFIE AVANT CET AJOUT : $dateLimiteActivite ETAIT UN PARAMETRE
+     * NOUVEAU, pourPistes() n'ayant que DEUX appelants, tous deux internes a
+     * Suivi\Services\TableauDeBord — AUCUNE RECOMPOSITION DE Pilotage
+     * (Modules\Core\Contracts\FournisseurCouvertureDecisionnelle ne publie
+     * QUE pourPiste(int): ?string, SANS ce second parametre : l'interface
+     * partagee avec Core/Pilotage n'est PAS TOUCHEE).
+     *
      * @param  list<int>  $pisteIds
      * @return array<int, string> cle = piste_id, UNIQUEMENT les pistes dont
      *                            la couverture est DEFINIE (les autres sont
@@ -44,9 +65,9 @@ class CouvertureDecisionnelle
      *                            l'appelant qui traduit une cle absente en
      *                            null, jamais ce service).
      */
-    public function pourPistes(array $pisteIds): array
+    public function pourPistes(array $pisteIds, ?Carbon $dateLimiteActivite = null): array
     {
-        return $this->calculer($pisteIds);
+        return $this->calculer($pisteIds, $dateLimiteActivite);
     }
 
     /**
@@ -81,21 +102,21 @@ class CouvertureDecisionnelle
      * @param  list<int>  $pisteIds
      * @return array<int, string>
      */
-    private function calculer(array $pisteIds): array
+    private function calculer(array $pisteIds, ?Carbon $dateLimiteActivite = null): array
     {
         if ($pisteIds === []) {
             return [];
         }
 
-        return $this->versRatios($this->agregerParPiste($pisteIds));
+        return $this->versRatios($this->agregerParPiste($pisteIds, $dateLimiteActivite));
     }
 
     /**
      * DENOMINATEUR : SUM(poids) sur TOUTES les lignes du spectre de la
      * piste, y compris celles sans contact_id.
      * NUMERATEUR : SUM(poids) restreint aux lignes dont contact_id est NON
-     * NUL et qui apparaissent dans core.participant_activite pour au moins
-     * une core.activite de CETTE piste. EXISTS (correle), jamais un JOIN :
+     * NUL et qui apparaissent dans core_participant_activite pour au moins
+     * une core_activite de CETTE piste. EXISTS (correle), jamais un JOIN :
      * un decideur vu dans cinq activites compte UNE FOIS — c'est l'erreur
      * qui produirait une couverture superieure a 1.
      *
@@ -109,31 +130,43 @@ class CouvertureDecisionnelle
      * PERSONNES DISTINCTES rencontrees (docs/api.md ligne 93). Ajouter une
      * colonne ne change ni le GROUP BY, ni le nombre de requetes.
      *
+     * ADDENDUM (mission BI commercial, 14/10/2026) — $dateLimiteActivite
+     * AJOUTE UNE BORNE SUPPLEMENTAIRE (a.date_heure <= ?) DANS LA MEME
+     * CONDITION EXISTS QUI DEFINIT DEJA LE NUMERATEUR ET decideurs_vus,
+     * JAMAIS DANS LE DENOMINATEUR (SUM(poids) SANS CONDITION DE DATE,
+     * INCHANGE). null (defaut) NE POSE AUCUNE BORNE : chaine SQL et nombre
+     * de requetes STRICTEMENT IDENTIQUES AU COMPORTEMENT ANTERIEUR.
+     *
      * @param  list<int>  $pisteIds
      * @return Collection<int, stdClass>
      */
-    private function agregerParPiste(array $pisteIds): Collection
+    private function agregerParPiste(array $pisteIds, ?Carbon $dateLimiteActivite = null): Collection
     {
+        $filtreDate = $dateLimiteActivite !== null ? ' AND a.date_heure <= ?' : '';
+        $bindingsFiltreDate = $dateLimiteActivite !== null ? [$dateLimiteActivite->toIso8601String()] : [];
+
         return SpectrePiste::query()
             ->select('piste_id')
             ->selectRaw('SUM(poids) AS denominateur')
             ->selectRaw(
-                'SUM(poids) FILTER (WHERE contact_id IS NOT NULL AND EXISTS (
+                'COALESCE(SUM(CASE WHEN contact_id IS NOT NULL AND EXISTS (
                     SELECT 1
-                    FROM core.participant_activite pa
-                    INNER JOIN core.activite a ON a.id = pa.activite_id
-                    WHERE pa.contact_id = suivi.spectre_piste.contact_id
-                      AND a.piste_id = suivi.spectre_piste.piste_id
-                )) AS numerateur'
+                    FROM core_participant_activite pa
+                    INNER JOIN core_activite a ON a.id = pa.activite_id
+                    WHERE pa.contact_id = suivi_spectre_piste.contact_id
+                      AND a.piste_id = suivi_spectre_piste.piste_id'.$filtreDate.'
+                ) THEN poids ELSE 0 END), 0) AS numerateur',
+                $bindingsFiltreDate
             )
             ->selectRaw(
-                'COUNT(*) FILTER (WHERE contact_id IS NOT NULL AND EXISTS (
+                'COALESCE(SUM(CASE WHEN contact_id IS NOT NULL AND EXISTS (
                     SELECT 1
-                    FROM core.participant_activite pa
-                    INNER JOIN core.activite a ON a.id = pa.activite_id
-                    WHERE pa.contact_id = suivi.spectre_piste.contact_id
-                      AND a.piste_id = suivi.spectre_piste.piste_id
-                )) AS decideurs_vus'
+                    FROM core_participant_activite pa
+                    INNER JOIN core_activite a ON a.id = pa.activite_id
+                    WHERE pa.contact_id = suivi_spectre_piste.contact_id
+                      AND a.piste_id = suivi_spectre_piste.piste_id'.$filtreDate.'
+                ) THEN 1 ELSE 0 END), 0) AS decideurs_vus',
+                $bindingsFiltreDate
             )
             ->whereIn('piste_id', $pisteIds)
             ->groupBy('piste_id')

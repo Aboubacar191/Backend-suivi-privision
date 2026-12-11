@@ -21,6 +21,14 @@ class ModeleDevisFactory extends Factory
             'pied' => null,
             'mentions_legales' => null,
             'logo_path' => null,
+            'cachet_path' => null,
+            'couleur_principale' => null,
+            'intitule_document' => null,
+            'cles_conditions_commerciales' => null,
+            'libelles_colonnes' => null,
+            'afficher_sous_totaux_sections' => true,
+            'afficher_montant_lettres' => true,
+            'afficher_signature_commercial' => true,
         ];
     }
 }

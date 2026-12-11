@@ -1,13 +1,13 @@
 <?php
 
-// ARCHI-L5 § modele_donnees « pilotage.entree_pipeline » —
+// ARCHI-L5 § modele_donnees « pilotage_entree_pipeline » —
 // docs/schema-donnees.md lignes 558-563. RG-P03, RG-P04, RG-P05, EF-P3.4,
 // EF-P3.6, EF-P5.3. TABLE CENTRALE DU LOT : c'est elle qui porte le gel de
 // RG-P04. Nature Commerciale.
 //
 // probabilite_base et plafond sont des COPIES de l'etape choisie et de la
 // DERNIERE etape du barème, jamais des derivees (ADR-L5-02, pilier 1).
-// concurrence_a_entree est une COPIE de core.piste.concurrence au moment de
+// concurrence_a_entree est une COPIE de core_piste.concurrence au moment de
 // l'entree, dans une colonne distincte : RG-P05 peut faire varier la
 // concurrence de la piste sans jamais atteindre cette base.
 //
@@ -31,20 +31,20 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('pilotage.entree_pipeline', function (Blueprint $table) {
+        Schema::create('pilotage_entree_pipeline', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('filiale_id')->constrained('core.filiale');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
 
             // Une seule entree par piste, jamais rejouee (RG-P04) : le
             // 409 de POST /pilotage/pistes/{id}/entree est un refus de
             // BASE, jamais un simple controle applicatif.
-            $table->foreignId('piste_id')->unique()->constrained('core.piste');
-            $table->foreignId('ligne_offre_id')->constrained('pilotage.ligne_offre');
+            $table->foreignId('piste_id')->unique()->constrained('core_piste');
+            $table->foreignId('ligne_offre_id')->constrained('pilotage_ligne_offre');
             $table->date('date_entree');
 
             // Barème et etape retenus, conserves pour audit du calcul.
-            $table->foreignId('bareme_id')->constrained('pilotage.bareme_entree');
-            $table->foreignId('etape_bareme_id')->constrained('pilotage.etape_bareme');
+            $table->foreignId('bareme_id')->constrained('pilotage_bareme_entree');
+            $table->foreignId('etape_bareme_id')->constrained('pilotage_etape_bareme');
             $table->string('concurrence_a_entree', 8);
 
             // Figes a l'entree : ni le barème ni la concurrence ne les
@@ -54,18 +54,18 @@ return new class extends Migration
 
             // Auteur de l'entree au pipeline, distinct des colonnes
             // d'audit generiques created_by/updated_by.
-            $table->foreignId('auteur_id')->constrained('core.utilisateur');
+            $table->foreignId('auteur_id')->constrained('core_utilisateur');
 
             // Jamais ecrase par le montant d'un devis (docs/calculs.md § 2,
             // ADR-L5-05) : modifiable tant qu'aucune offre n'est emise
             // (EF-P5.3).
             $table->bigInteger('montant_estime');
 
-            $table->foreignId('corrige_par')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('corrige_par')->nullable()->constrained('core_utilisateur');
             $table->string('motif_correction', 255)->nullable(); // EF-P3.6
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -82,28 +82,28 @@ return new class extends Migration
             $table->index(['filiale_id', 'ligne_offre_id']);
         });
 
-        DB::statement("ALTER TABLE pilotage.entree_pipeline ADD CONSTRAINT chk_entree_pipeline_concurrence
+        DB::statement("ALTER TABLE pilotage_entree_pipeline ADD CONSTRAINT chk_entree_pipeline_concurrence
                        CHECK (concurrence_a_entree IN ('oui', 'non', 'inconnu'))");
 
         // Bornes dissymetriques ASSUMEES : plafond provient toujours d'une
         // etape (EF-P3.2, [0,01 ; 0,99]) ; base peut avoir ete corrigee a la
         // main (EF-P3.6) et n'est plus tenue par le barème.
-        DB::statement('ALTER TABLE pilotage.entree_pipeline ADD CONSTRAINT chk_entree_pipeline_probas
+        DB::statement('ALTER TABLE pilotage_entree_pipeline ADD CONSTRAINT chk_entree_pipeline_probas
                        CHECK (probabilite_base BETWEEN 0.0001 AND 1.0000
                               AND plafond BETWEEN 0.0100 AND 0.9900
                               AND probabilite_base <= plafond)');
 
-        DB::statement('ALTER TABLE pilotage.entree_pipeline ADD CONSTRAINT chk_entree_pipeline_montant
+        DB::statement('ALTER TABLE pilotage_entree_pipeline ADD CONSTRAINT chk_entree_pipeline_montant
                        CHECK (montant_estime >= 0)');
 
         // EF-P3.6 : correction reservee au responsable, motif obligatoire.
-        DB::statement("ALTER TABLE pilotage.entree_pipeline ADD CONSTRAINT chk_entree_pipeline_correction
+        DB::statement("ALTER TABLE pilotage_entree_pipeline ADD CONSTRAINT chk_entree_pipeline_correction
                        CHECK ((corrige_par IS NULL) = (motif_correction IS NULL)
-                              AND (motif_correction IS NULL OR btrim(motif_correction) <> ''))");
+                              AND (motif_correction IS NULL OR TRIM(motif_correction) <> ''))");
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('pilotage.entree_pipeline');
+        Schema::dropIfExists('pilotage_entree_pipeline');
     }
 };

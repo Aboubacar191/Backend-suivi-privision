@@ -31,7 +31,7 @@ class PisteFactory extends Factory
 
     /**
      * BUG-L4-FIX — en production, piste.porteur_id n'est jamais renseigne
-     * sans une ligne core.affectation_piste role='porteur' date_fin=null
+     * sans une ligne core_affectation_piste role='porteur' date_fin=null
      * active : Core\Services\AffectationPiste::definirPorteur() ecrit les
      * deux dans la meme transaction (CONTRAINTE_PORTEUR_UNIQUE, uq_affecta
      * tion_piste_porteur). Sans cette ligne, Piste::releveDeLequipe() et

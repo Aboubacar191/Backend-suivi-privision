@@ -13,7 +13,7 @@ use Modules\Pilotage\Models\JeuHypotheses;
 use Modules\Pilotage\Models\SuiviPeriode;
 
 /**
- * EF-P7.3, EF-P7.4, ADR-L6-03 — SEUL ECRIVAIN de pilotage.suivi_periode, par
+ * EF-P7.3, EF-P7.4, ADR-L6-03 — SEUL ECRIVAIN de pilotage_suivi_periode, par
  * UPSERT sur (jeu_id, mois) (seuils_qualite.ecrivains_de_suivi_periode = 1).
  * Calcule les SEPT grandeurs realisees a partir des SOURCES NOMMEES ET
  * FERMEES d'ADR-L6-03 — AUCUNE table de suivi, verifie par commande.
@@ -24,7 +24,7 @@ use Modules\Pilotage\Models\SuiviPeriode;
  * JAMAIS reecrit ; les mois FUTURS ne sont jamais ecrits.
  *
  * APPARTENANCE AU PIPELINE, DEFINITION UNIQUE (RG-P10, EF-P5.8) : piste
- * portant une pilotage.entree_pipeline et dont core.piste.statut n'est ni
+ * portant une pilotage_entree_pipeline et dont core_piste.statut n'est ni
  * 'gagnee', ni 'perdue', ni 'abandonnee', ni 'veille'. Reprise du filtre
  * deja utilise par Pilotage\Http\Controllers\PipelineController (L5),
  * complete de l'exclusion de statut nommee par ADR-L6-03.
@@ -270,7 +270,7 @@ final class SuiviDePeriode
 
     /**
      * RG-P03, ADR-L6-03 — SOURCE UNIQUE ET NOMMEE : nombre de lignes de
-     * core.historique_statut_piste portant nouveau_statut = 'en_cours' dans
+     * core_historique_statut_piste portant nouveau_statut = 'en_cours' dans
      * le mois. JAMAIS le nombre d'entrees au pipeline (AMB-L5-01).
      *
      * @return array<string, int>
@@ -308,8 +308,8 @@ final class SuiviDePeriode
             ->whereNotIn('statut', ['gagnee', 'perdue', 'abandonnee', 'veille'])
             ->whereExists(static function ($sous): void {
                 $sous->selectRaw('1')
-                    ->from('pilotage.entree_pipeline')
-                    ->whereColumn('pilotage.entree_pipeline.piste_id', 'core.piste.id');
+                    ->from('pilotage_entree_pipeline')
+                    ->whereColumn('pilotage_entree_pipeline.piste_id', 'core_piste.id');
             })
             ->get(['id']);
 

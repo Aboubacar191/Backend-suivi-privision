@@ -92,7 +92,7 @@ class CatalogueArticlesHttpTest extends TestCase
     public function test_get_articles_module_suivi_inactif_rend_404_jamais_403(): void
     {
         $filiale = Filiale::factory()->for($this->groupe)->create();
-        // Aucune ligne core.module_filiale pour cette filiale : vaut inactive.
+        // Aucune ligne core_module_filiale pour cette filiale : vaut inactive.
         $utilisateur = Utilisateur::factory()->create(['filiale_id' => $filiale->getKey()]);
         $utilisateur->assignRole('commercial');
 
@@ -239,7 +239,7 @@ class CatalogueArticlesHttpTest extends TestCase
         $this->assertIsString($reponse->json('taux_tva'));
         $reponse->assertJsonStructure(['prix_revient']);
 
-        $this->assertDatabaseHas('suivi.article', [
+        $this->assertDatabaseHas('suivi_article', [
             'id' => $reponse->json('id'),
             'filiale_id' => $this->filialeA->getKey(),
         ]);
@@ -364,7 +364,7 @@ class CatalogueArticlesHttpTest extends TestCase
 
         $reponse->assertOk();
         $reponse->assertJsonPath('designation', 'Nouvelle designation');
-        $this->assertDatabaseHas('suivi.article', [
+        $this->assertDatabaseHas('suivi_article', [
             'id' => $article->getKey(),
             'designation' => 'Nouvelle designation',
         ]);
@@ -381,7 +381,7 @@ class CatalogueArticlesHttpTest extends TestCase
 
         $reponse->assertOk();
         $reponse->assertJsonPath('actif', false);
-        $this->assertDatabaseHas('suivi.article', ['id' => $article->getKey(), 'actif' => false]);
+        $this->assertDatabaseHas('suivi_article', ['id' => $article->getKey(), 'actif' => false]);
     }
 
     public function test_patch_article_refuse_pour_un_commercial(): void
@@ -547,8 +547,8 @@ class CatalogueArticlesHttpTest extends TestCase
         $reponse->assertJsonPath('total_soumis', 2);
         $this->assertCount(2, $reponse->json('data'));
 
-        $this->assertDatabaseHas('suivi.article', ['reference' => 'IMP-001', 'filiale_id' => $this->filialeA->getKey()]);
-        $this->assertDatabaseHas('suivi.article', ['reference' => 'IMP-002', 'filiale_id' => $this->filialeA->getKey()]);
+        $this->assertDatabaseHas('suivi_article', ['reference' => 'IMP-001', 'filiale_id' => $this->filialeA->getKey()]);
+        $this->assertDatabaseHas('suivi_article', ['reference' => 'IMP-002', 'filiale_id' => $this->filialeA->getKey()]);
     }
 
     public function test_post_import_refuse_pour_un_commercial(): void
@@ -585,7 +585,7 @@ class CatalogueArticlesHttpTest extends TestCase
 
         $reponse->assertStatus(422);
         $reponse->assertJsonMissingPath('code');
-        $this->assertDatabaseMissing('suivi.article', ['reference' => 'IMP-DUP']);
+        $this->assertDatabaseMissing('suivi_article', ['reference' => 'IMP-DUP']);
     }
 
     public function test_post_import_reference_existante_en_mode_creation_seule_rend_422_atomique(): void
@@ -624,7 +624,7 @@ class CatalogueArticlesHttpTest extends TestCase
         $reponse->assertJsonMissingPath('code');
         // ATOMICITE : meme l'article qui precedait la ligne fautive n'a
         // pas ete cree (API-L4).
-        $this->assertDatabaseMissing('suivi.article', ['reference' => 'IMP-NEUF']);
+        $this->assertDatabaseMissing('suivi_article', ['reference' => 'IMP-NEUF']);
     }
 
     public function test_post_import_mode_creation_et_mise_a_jour_met_a_jour_sans_toucher_aux_autres_champs(): void
@@ -658,7 +658,7 @@ class CatalogueArticlesHttpTest extends TestCase
         $reponse->assertJsonPath('crees', 0);
         $reponse->assertJsonPath('mis_a_jour', 1);
 
-        $this->assertDatabaseHas('suivi.article', [
+        $this->assertDatabaseHas('suivi_article', [
             'id' => $article->getKey(),
             'prix_ht' => 99000,
         ]);
@@ -705,5 +705,36 @@ class CatalogueArticlesHttpTest extends TestCase
             ->deleteJson('/api/v1/suivi/articles/'.$article->getKey());
 
         $this->assertContains($reponse->status(), [404, 405]);
+    }
+
+    // -----------------------------------------------------------------
+    // Non-regression (mission dev-backend, ecran 91 « Code » de
+    // core_fonction_decisionnelle) : categorie_solution est projetee par
+    // Modules\Core\Http\Resources\ReferentielResumeResource, PARTAGEE avec
+    // LigneSpectre.fonction_decisionnelle (module suivi). L'ajout d'un
+    // champ 'code' pour le spectre de decision a ete fait EN LIGNE dans
+    // Modules\Suivi\Http\Resources\LigneSpectreResource, PAS dans
+    // ReferentielResumeResource : categorie_solution ne doit JAMAIS porter
+    // un champ 'code' (categorie_solution n'a aucune colonne equivalente).
+    // -----------------------------------------------------------------
+
+    public function test_categorie_solution_d_un_article_ne_porte_pas_de_champ_code(): void
+    {
+        $categorie = $this->categorie($this->filialeA);
+        Article::factory()->create([
+            'filiale_id' => $this->filialeA->getKey(),
+            'categorie_solution_id' => $categorie->getKey(),
+        ]);
+
+        $commercial = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $commercial->assignRole('commercial');
+
+        $reponse = $this->requeteAvec($commercial)->getJson('/api/v1/suivi/articles');
+
+        $reponse->assertOk();
+        $article = collect((array) $reponse->json('data'))->first();
+        $this->assertArrayHasKey('categorie_solution', $article);
+        $this->assertArrayNotHasKey('code', $article['categorie_solution']);
+        $this->assertSame(['id', 'libelle'], array_keys($article['categorie_solution']));
     }
 }

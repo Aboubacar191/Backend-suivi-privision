@@ -51,7 +51,7 @@ final class Evaluation
         if ($grille === null) {
             throw new ConflitDonnees(
                 'aucune_grille_active',
-                'Aucune grille de scoring active pour cette filiale (RG-P06).'
+                'Aucune grille de scoring active pour cette filiale.'
             );
         }
 
@@ -156,7 +156,7 @@ final class Evaluation
         if ($score < 0 || $score > 100) {
             throw new DonneeInvalideMetier(
                 'score_hors_bornes',
-                "Le score {$score} est hors des bornes 0..100 (RG-P08)."
+                "Le score {$score} est hors des bornes 0..100."
             );
         }
 

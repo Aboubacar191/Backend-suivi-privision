@@ -1,0 +1,189 @@
+- generic [active] [ref=e1]:
+  - generic [ref=e2]:
+    - generic [ref=e3]: CRM Groupe · maquette
+    - generic [ref=e4]: Commercial · Koné Aminata
+    - combobox "Changer de rôle" [ref=e5]:
+      - option "Commercial" [selected]
+      - option "Responsable commercial"
+      - option "Directeur général de filiale"
+      - option "Dirigeant groupe"
+      - option "Administrateur groupe"
+    - generic [ref=e6]: Écran 01 · Connexion
+    - button "← Retour" [disabled] [ref=e7] [cursor=pointer]
+    - button "Écrans" [ref=e8] [cursor=pointer]
+    - button "Zones cliquables" [ref=e9] [cursor=pointer]
+  - generic [ref=e11]:
+    - generic [ref=e12]:
+      - generic [ref=e13]:
+        - generic [ref=e14]: CG
+        - text: CRM Groupe
+      - generic [ref=e15]:
+        - generic [ref=e16]: "Prospecter, suivre, proposer : tout le travail commercial du groupe au même endroit."
+        - generic [ref=e17]: Comptes, pistes, activités, actions et devis de chaque filiale, supervisés au bon niveau.
+      - generic [ref=e18]: Plateforme CRM Groupe
+    - generic [ref=e20]:
+      - heading "Connexion" [level=1] [ref=e21]
+      - generic [ref=e22]: Connectez-vous avec votre adresse professionnelle.
+      - generic [ref=e23]:
+        - generic [ref=e24]: Adresse électronique
+        - generic [ref=e25]: a.kone@filiale-ci.example
+      - generic [ref=e27]:
+        - generic [ref=e28]: Mot de passe
+        - generic [ref=e29]: ••••••••••
+      - generic [ref=e31]:
+        - generic [ref=e32]: Rester connecté
+        - generic [ref=e34] [cursor=pointer]: Mot de passe oublié ?
+      - generic [ref=e35] [cursor=pointer]: Se connecter
+      - generic [ref=e36]: La session expire après une période d’inactivité. Les accès sont journalisés.
+  - generic [ref=e37]:
+    - heading "Commercial" [level=2] [ref=e38]
+    - generic [ref=e39]: Prospecte les comptes de son portefeuille, crée ses pistes, enregistre activités et actions, conçoit et émet les devis.
+    - heading "Accès" [level=3] [ref=e40]
+    - generic [ref=e41] [cursor=pointer]:
+      - emphasis [ref=e42]: "01"
+      - text: Connexion
+    - generic [ref=e43] [cursor=pointer]:
+      - emphasis [ref=e44]: "02"
+      - text: Réinitialiser le mot de passe
+    - heading "Tableaux de bord" [level=3] [ref=e45]
+    - generic [ref=e46] [cursor=pointer]:
+      - emphasis [ref=e47]: "10"
+      - text: Mon tableau de bord
+    - heading "Notifications et recherche" [level=3] [ref=e48]
+    - generic [ref=e49] [cursor=pointer]:
+      - emphasis [ref=e50]: "120"
+      - text: Notifications
+    - generic [ref=e51] [cursor=pointer]:
+      - emphasis [ref=e52]: "122"
+      - text: Préférences de notification
+    - generic [ref=e53] [cursor=pointer]:
+      - emphasis [ref=e54]: "121"
+      - text: Recherche globale
+    - heading "Tiers et conversion" [level=3] [ref=e55]
+    - generic [ref=e56] [cursor=pointer]:
+      - emphasis [ref=e57]: "20"
+      - text: Tiers
+    - generic [ref=e58] [cursor=pointer]:
+      - emphasis [ref=e59]: "21"
+      - text: Nouveau prospect
+    - generic [ref=e60] [cursor=pointer]:
+      - emphasis [ref=e61]: "22"
+      - text: Fiche tiers — synthèse
+    - generic [ref=e62] [cursor=pointer]:
+      - emphasis [ref=e63]: "23"
+      - text: Convertir en client
+    - generic [ref=e64] [cursor=pointer]:
+      - emphasis [ref=e65]: "24"
+      - text: Fiche tiers — contacts
+    - generic [ref=e66] [cursor=pointer]:
+      - emphasis [ref=e67]: "28"
+      - text: Contact du tiers
+    - generic [ref=e68] [cursor=pointer]:
+      - emphasis [ref=e69]: "25"
+      - text: Fiche tiers — environnement actuel
+    - generic [ref=e70] [cursor=pointer]:
+      - emphasis [ref=e71]: "26"
+      - text: Fiche tiers — historique
+    - generic [ref=e72] [cursor=pointer]:
+      - emphasis [ref=e73]: "27"
+      - text: Spectre de décision
+    - heading "Portefeuille et affectation" [level=3] [ref=e74]
+    - generic [ref=e75] [cursor=pointer]:
+      - emphasis [ref=e76]: "32"
+      - text: Demander l’attribution d’un tiers
+    - generic [ref=e77] [cursor=pointer]:
+      - emphasis [ref=e78]: "44"
+      - text: Mon portefeuille
+    - heading "Pistes d’affaires" [level=3] [ref=e79]
+    - generic [ref=e80] [cursor=pointer]:
+      - emphasis [ref=e81]: "50"
+      - text: Pistes d’affaires — vue Kanban
+    - generic [ref=e82] [cursor=pointer]:
+      - emphasis [ref=e83]: "51"
+      - text: Pistes d’affaires — liste
+    - generic [ref=e84] [cursor=pointer]:
+      - emphasis [ref=e85]: "52"
+      - text: Nouvelle piste
+    - generic [ref=e86] [cursor=pointer]:
+      - emphasis [ref=e87]: "53"
+      - text: Fiche piste
+    - generic [ref=e88] [cursor=pointer]:
+      - emphasis [ref=e89]: "54"
+      - text: Déclarer une piste perdue ou abandonnée
+    - generic [ref=e90] [cursor=pointer]:
+      - emphasis [ref=e91]: "57"
+      - text: Ajuster le spectre de la piste
+    - heading "Activités et actions" [level=3] [ref=e92]
+    - generic [ref=e93] [cursor=pointer]:
+      - emphasis [ref=e94]: "60"
+      - text: Journal des activités
+    - generic [ref=e95] [cursor=pointer]:
+      - emphasis [ref=e96]: "61"
+      - text: Enregistrer une activité
+    - generic [ref=e97] [cursor=pointer]:
+      - emphasis [ref=e98]: "62"
+      - text: Corriger une activité
+    - generic [ref=e99] [cursor=pointer]:
+      - emphasis [ref=e100]: "63"
+      - text: Mes actions
+    - generic [ref=e101] [cursor=pointer]:
+      - emphasis [ref=e102]: "65"
+      - text: Planifier ou assigner une action
+    - generic [ref=e103] [cursor=pointer]:
+      - emphasis [ref=e104]: "64"
+      - text: Agenda
+    - generic [ref=e105] [cursor=pointer]:
+      - emphasis [ref=e106]: "66"
+      - text: Interface mobile
+    - heading "Catalogue" [level=3] [ref=e107]
+    - generic [ref=e108] [cursor=pointer]:
+      - emphasis [ref=e109]: "70"
+      - text: Catalogue
+    - heading "Devis" [level=3] [ref=e110]
+    - generic [ref=e111] [cursor=pointer]:
+      - emphasis [ref=e112]: "80"
+      - text: Devis
+    - generic [ref=e113] [cursor=pointer]:
+      - emphasis [ref=e114]: "81"
+      - text: Devis en brouillon
+    - generic [ref=e115] [cursor=pointer]:
+      - emphasis [ref=e116]: "82"
+      - text: Aperçu PDF du devis
+    - generic [ref=e117] [cursor=pointer]:
+      - emphasis [ref=e118]: "85"
+      - text: Émettre le devis
+    - generic [ref=e119] [cursor=pointer]:
+      - emphasis [ref=e120]: "86"
+      - text: Réponse du client
+    - generic [ref=e121] [cursor=pointer]:
+      - emphasis [ref=e122]: "87"
+      - text: Versions d’un devis
+    - heading "Paramétrage de la filiale" [level=3] [ref=e123]
+    - generic [ref=e124] [cursor=pointer]:
+      - emphasis [ref=e125]: "90"
+      - text: Paramétrage — types d’activité
+    - generic [ref=e126] [cursor=pointer]:
+      - emphasis [ref=e127]: "91"
+      - text: Paramétrage — fonctions décisionnelles
+    - generic [ref=e128] [cursor=pointer]:
+      - emphasis [ref=e129]: "92"
+      - text: Paramétrage — origines de contact
+    - generic [ref=e130] [cursor=pointer]:
+      - emphasis [ref=e131]: "93"
+      - text: Paramétrage — catégories de solutions
+    - generic [ref=e132] [cursor=pointer]:
+      - emphasis [ref=e133]: "94"
+      - text: Paramétrage — motifs de perte
+    - generic [ref=e134] [cursor=pointer]:
+      - emphasis [ref=e135]: "97"
+      - text: Paramétrage — seuils et règles
+    - generic [ref=e136] [cursor=pointer]:
+      - emphasis [ref=e137]: "95"
+      - text: Paramétrage — modèle de devis
+    - generic [ref=e138] [cursor=pointer]:
+      - emphasis [ref=e139]: "96"
+      - text: Paramétrage — textes types
+    - heading "Exports" [level=3] [ref=e140]
+    - generic [ref=e141] [cursor=pointer]:
+      - emphasis [ref=e142]: "130"
+      - text: Exporter

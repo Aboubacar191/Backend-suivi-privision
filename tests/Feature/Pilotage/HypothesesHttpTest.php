@@ -308,15 +308,289 @@ class HypothesesHttpTest extends TestCase
 
         $apres = CascadeCalculee::query()->count();
 
-        fwrite(STDERR, "\n[EF-P7.9] pilotage.cascade_calculee -- avant simulation : {$avant} lignes -- apres simulation : {$apres} lignes\n");
+        fwrite(STDERR, "\n[EF-P7.9] pilotage_cascade_calculee -- avant simulation : {$avant} lignes -- apres simulation : {$apres} lignes\n");
 
-        $this->assertSame($avant, $apres, 'POST /pilotage/cascade/simuler ne doit ecrire AUCUNE ligne dans pilotage.cascade_calculee (EF-P7.9).');
+        $this->assertSame($avant, $apres, 'POST /pilotage/cascade/simuler ne doit ecrire AUCUNE ligne dans pilotage_cascade_calculee (EF-P7.9).');
         $this->assertGreaterThan(0, $avant, 'Le comptage avant/apres n\'est probant que si la table portait deja des lignes.');
     }
 
     // -----------------------------------------------------------------
-    // Refus de droit par role — DG uniquement sur valider.
+    // AMB-L6-02 resolue le 25/10/2026 : commentaire de decision,
+    // facultatif sur approbation, obligatoire sur rejet.
     // -----------------------------------------------------------------
+
+    public function test_rejet_sans_commentaire_est_refuse_en_422(): void
+    {
+        [$responsable, $jeuId] = $this->creerJeuBrouillon();
+        $this->requeteAvec($responsable)->postJson("/api/v1/pilotage/hypotheses/{$jeuId}/soumettre", [])->assertOk();
+
+        $dg = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $dg->assignRole('dg_filiale');
+
+        $reponse = $this->requeteAvec($dg)->postJson("/api/v1/pilotage/hypotheses/{$jeuId}/valider", ['decision' => 'rejete']);
+
+        $reponse->assertStatus(422);
+        $reponse->assertJsonValidationErrors('commentaire');
+    }
+
+    public function test_rejet_avec_commentaire_le_conserve_et_repasse_en_brouillon(): void
+    {
+        [$responsable, $jeuId] = $this->creerJeuBrouillon();
+        $this->requeteAvec($responsable)->postJson("/api/v1/pilotage/hypotheses/{$jeuId}/soumettre", [])->assertOk();
+
+        $dg = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $dg->assignRole('dg_filiale');
+
+        $reponse = $this->requeteAvec($dg)->postJson("/api/v1/pilotage/hypotheses/{$jeuId}/valider", [
+            'decision' => 'rejete',
+            'commentaire' => 'Le ticket moyen de la ligne Formation depasse de 26 % la valeur observee.',
+        ]);
+
+        $reponse->assertOk();
+        $reponse->assertJsonPath('statut', 'brouillon');
+        $reponse->assertJsonPath('commentaire', 'Le ticket moyen de la ligne Formation depasse de 26 % la valeur observee.');
+    }
+
+    public function test_approbation_sans_commentaire_reste_facultative(): void
+    {
+        [$responsable, $jeuId] = $this->creerJeuBrouillon();
+        $this->requeteAvec($responsable)->postJson("/api/v1/pilotage/hypotheses/{$jeuId}/soumettre", [])->assertOk();
+
+        $dg = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $dg->assignRole('dg_filiale');
+
+        $reponse = $this->requeteAvec($dg)->postJson("/api/v1/pilotage/hypotheses/{$jeuId}/valider", ['decision' => 'approuve']);
+
+        $reponse->assertOk();
+        $this->assertNull($reponse->json('commentaire'));
+    }
+
+    public function test_approbation_avec_commentaire_le_conserve(): void
+    {
+        [$responsable, $jeuId] = $this->creerJeuBrouillon();
+        $this->requeteAvec($responsable)->postJson("/api/v1/pilotage/hypotheses/{$jeuId}/soumettre", [])->assertOk();
+
+        $dg = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $dg->assignRole('dg_filiale');
+
+        $reponse = $this->requeteAvec($dg)->postJson("/api/v1/pilotage/hypotheses/{$jeuId}/valider", [
+            'decision' => 'approuve',
+            'commentaire' => 'OK pour activation. Revoir le ticket Formation en cours de periode.',
+        ]);
+
+        $reponse->assertOk();
+        $reponse->assertJsonPath('commentaire', 'OK pour activation. Revoir le ticket Formation en cours de periode.');
+    }
+
+    public function test_champ_motif_inattendu_sur_validation_reste_un_422_de_forme(): void
+    {
+        [$responsable, $jeuId] = $this->creerJeuBrouillon();
+        $this->requeteAvec($responsable)->postJson("/api/v1/pilotage/hypotheses/{$jeuId}/soumettre", [])->assertOk();
+
+        $dg = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $dg->assignRole('dg_filiale');
+
+        $reponse = $this->requeteAvec($dg)->postJson("/api/v1/pilotage/hypotheses/{$jeuId}/valider", [
+            'decision' => 'approuve',
+            'motif' => 'Un champ hors contrat.',
+        ]);
+
+        $reponse->assertStatus(422);
+    }
+
+    // -----------------------------------------------------------------
+    // ECART-L6-01 ferme le 25/10/2026 : PATCH /pilotage/hypotheses/{id}.
+    // -----------------------------------------------------------------
+
+    public function test_modification_dun_brouillon_par_son_responsable_remplace_lagregat(): void
+    {
+        [$responsable, $jeuId] = $this->creerJeuBrouillon();
+
+        $lignesOffre = LigneOffre::query()->where('filiale_id', $this->filialeA->getKey())->get()
+            ->keyBy(fn (LigneOffre $l): string => strtolower($l->libelle))
+            ->all();
+
+        $corps = $this->corpsJeuReference($lignesOffre);
+        $corps['libelle'] = 'Objectifs reference (corrige)';
+        $corps['lignes'] = [
+            ['ligne_offre_id' => $lignesOffre['etudes']->getKey(), 'part' => '1.0000', 'ticket_moyen' => 50_000_000],
+        ];
+
+        $reponse = $this->requeteAvec($responsable)->patchJson("/api/v1/pilotage/hypotheses/{$jeuId}", $corps);
+
+        $reponse->assertOk();
+        $reponse->assertJsonPath('libelle', 'Objectifs reference (corrige)');
+        $this->assertCount(1, $reponse->json('lignes'));
+    }
+
+    public function test_modification_refusee_si_le_jeu_nest_plus_brouillon(): void
+    {
+        [$responsable, $jeuId] = $this->creerJeuBrouillon();
+        $this->requeteAvec($responsable)->postJson("/api/v1/pilotage/hypotheses/{$jeuId}/soumettre", [])->assertOk();
+
+        $lignesOffre = LigneOffre::query()->where('filiale_id', $this->filialeA->getKey())->get()
+            ->keyBy(fn (LigneOffre $l): string => strtolower($l->libelle))
+            ->all();
+
+        $reponse = $this->requeteAvec($responsable)->patchJson(
+            "/api/v1/pilotage/hypotheses/{$jeuId}",
+            $this->corpsJeuReference($lignesOffre)
+        );
+
+        $reponse->assertStatus(409);
+        $reponse->assertJsonPath('code', 'jeu_fige');
+    }
+
+    /**
+     * Invariant 2 de l'entete du contrat (deja observe sur soumettre/valider/
+     * observer) : un responsable d'une AUTRE filiale ne recoit pas 403 mais
+     * 404 — le Global Scope de filiale exclut la ligne AVANT que la Policy
+     * ne soit atteinte, exactement comme pour les trois autres chemins a
+     * {id} de ce contrat.
+     */
+    public function test_modification_refusee_a_un_responsable_dune_autre_filiale(): void
+    {
+        [, $jeuId] = $this->creerJeuBrouillon();
+
+        $lignesOffreB = $this->lignesOffreDeReference($this->filialeB);
+        $responsableB = Utilisateur::factory()->create(['filiale_id' => $this->filialeB->getKey()]);
+        $responsableB->assignRole('responsable_commercial');
+
+        $reponse = $this->requeteAvec($responsableB)->patchJson(
+            "/api/v1/pilotage/hypotheses/{$jeuId}",
+            $this->corpsJeuReference($lignesOffreB)
+        );
+
+        $reponse->assertStatus(404);
+        $this->assertNotSame(403, $reponse->status());
+    }
+
+    public function test_modification_refusee_a_un_commercial(): void
+    {
+        [, $jeuId] = $this->creerJeuBrouillon();
+
+        $commercial = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $commercial->assignRole('commercial');
+
+        $lignesOffre = LigneOffre::query()->where('filiale_id', $this->filialeA->getKey())->get()
+            ->keyBy(fn (LigneOffre $l): string => strtolower($l->libelle))
+            ->all();
+
+        $reponse = $this->requeteAvec($commercial)->patchJson(
+            "/api/v1/pilotage/hypotheses/{$jeuId}",
+            $this->corpsJeuReference($lignesOffre)
+        );
+
+        $reponse->assertStatus(403);
+    }
+
+    // -----------------------------------------------------------------
+    // ECART-L6-02 ferme le 26/10/2026 : POST /pilotage/hypotheses/{id}/reviser.
+    // -----------------------------------------------------------------
+
+    /**
+     * @return array{0: Utilisateur, 1: int} responsable, id du jeu ACTIF
+     */
+    private function creerJeuActif(): array
+    {
+        [$responsable, $jeuId] = $this->creerJeuBrouillon();
+        $this->requeteAvec($responsable)->postJson("/api/v1/pilotage/hypotheses/{$jeuId}/soumettre", [])->assertOk();
+
+        $dg = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $dg->assignRole('dg_filiale');
+        $this->requeteAvec($dg)->postJson("/api/v1/pilotage/hypotheses/{$jeuId}/valider", ['decision' => 'approuve'])->assertOk();
+
+        return [$responsable, $jeuId];
+    }
+
+    public function test_revision_dun_jeu_actif_cree_un_brouillon_portant_revision_de_id(): void
+    {
+        [$responsable, $jeuId] = $this->creerJeuActif();
+
+        $reponse = $this->requeteAvec($responsable)->postJson("/api/v1/pilotage/hypotheses/{$jeuId}/reviser", []);
+
+        $reponse->assertStatus(201);
+        $reponse->assertJsonPath('statut', 'brouillon');
+        $reponse->assertJsonPath('revision_de_id', $jeuId);
+        $this->assertNotSame($jeuId, $reponse->json('id'));
+        $this->assertCount(4, $reponse->json('lignes'));
+
+        // Le jeu source reste actif et consultable (EF-P6.6).
+        $sourceJeu = $this->requeteAvec($responsable)->getJson('/api/v1/pilotage/hypotheses?detail=complet')
+            ->collect('data')
+            ->firstWhere('id', $jeuId);
+        $this->assertSame('actif', $sourceJeu['statut']);
+    }
+
+    public function test_revision_accepte_un_libelle_personnalise(): void
+    {
+        [$responsable, $jeuId] = $this->creerJeuActif();
+
+        $reponse = $this->requeteAvec($responsable)->postJson("/api/v1/pilotage/hypotheses/{$jeuId}/reviser", ['libelle' => 'Revision corrigee']);
+
+        $reponse->assertStatus(201);
+        $reponse->assertJsonPath('libelle', 'Revision corrigee');
+    }
+
+    public function test_revision_refusee_sur_un_jeu_qui_nest_pas_actif(): void
+    {
+        [$responsable, $jeuId] = $this->creerJeuBrouillon();
+
+        $reponse = $this->requeteAvec($responsable)->postJson("/api/v1/pilotage/hypotheses/{$jeuId}/reviser", []);
+
+        $reponse->assertStatus(409);
+        $reponse->assertJsonPath('code', 'jeu_non_actif');
+    }
+
+    public function test_revision_refusee_a_un_commercial(): void
+    {
+        [, $jeuId] = $this->creerJeuActif();
+
+        $commercial = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $commercial->assignRole('commercial');
+
+        $reponse = $this->requeteAvec($commercial)->postJson("/api/v1/pilotage/hypotheses/{$jeuId}/reviser", []);
+
+        $reponse->assertStatus(403);
+    }
+
+    public function test_revision_refusee_a_un_dg_filiale(): void
+    {
+        [, $jeuId] = $this->creerJeuActif();
+
+        $dg = Utilisateur::factory()->create(['filiale_id' => $this->filialeA->getKey()]);
+        $dg->assignRole('dg_filiale');
+
+        $reponse = $this->requeteAvec($dg)->postJson("/api/v1/pilotage/hypotheses/{$jeuId}/reviser", []);
+
+        $reponse->assertStatus(403);
+    }
+
+    public function test_revision_refusee_a_un_responsable_dune_autre_filiale(): void
+    {
+        [, $jeuId] = $this->creerJeuActif();
+
+        $responsableB = Utilisateur::factory()->create(['filiale_id' => $this->filialeB->getKey()]);
+        $responsableB->assignRole('responsable_commercial');
+
+        $reponse = $this->requeteAvec($responsableB)->postJson("/api/v1/pilotage/hypotheses/{$jeuId}/reviser", []);
+
+        $reponse->assertStatus(404);
+        $this->assertNotSame(403, $reponse->status());
+    }
+
+    public function test_revision_refuse_un_champ_inattendu(): void
+    {
+        [$responsable, $jeuId] = $this->creerJeuActif();
+
+        $reponse = $this->requeteAvec($responsable)->postJson("/api/v1/pilotage/hypotheses/{$jeuId}/reviser", ['objectif_ca' => 1]);
+
+        $reponse->assertStatus(422);
+    }
+
+    // -----------------------------------------------------------------
+    // Refus de droit par role — DG uniquement sur valider.
+    // -----------------------------------------------------------
 
     public function test_validation_refusee_a_un_responsable_commercial(): void
     {
@@ -502,7 +776,7 @@ class HypothesesHttpTest extends TestCase
 
     /**
      * dirigeant_groupe, X-Filiale-Id fourni. MESURE, PAS SUPPOSEE : UNE
-     * SEULE lecture de core.perimetre_supervision.
+     * SEULE lecture de core_perimetre_supervision.
      *
      * SEUIL DESORMAIS TENU SUR CE CHEMIN. seuils_qualite
      * .requetes_max_resolution_perimetre = 1 (ARCHI-L1, reconduit par
@@ -558,7 +832,7 @@ class HypothesesHttpTest extends TestCase
 
         DB::disableQueryLog();
 
-        $this->assertSame(1, $lectures, 'GARDE-FOU DE NON-REGRESSION (BUG-L1-12, clos). seuils_qualite.requetes_max_resolution_perimetre = 1 est TENU sur le chemin X-Filiale-Id : core.perimetre_supervision doit etre lue EXACTEMENT UNE FOIS par requete HTTP. Si ce test rend 2, la duplication est revenue : la branche dirigeant_groupe de Utilisateur::filialesAutorisees() relit la table au lieu de deleguer a perimetreDeSupervision() (ARCHI-L7-ADDENDUM, ADR-L7-11 decision (7)) — ContexteFiliale resout alors le perimetre deux fois, une fois pour verifier l appartenance, une fois pour retrecir. Corriger la cause, jamais l attendu.');
+        $this->assertSame(1, $lectures, 'GARDE-FOU DE NON-REGRESSION (BUG-L1-12, clos). seuils_qualite.requetes_max_resolution_perimetre = 1 est TENU sur le chemin X-Filiale-Id : core_perimetre_supervision doit etre lue EXACTEMENT UNE FOIS par requete HTTP. Si ce test rend 2, la duplication est revenue : la branche dirigeant_groupe de Utilisateur::filialesAutorisees() relit la table au lieu de deleguer a perimetreDeSupervision() (ARCHI-L7-ADDENDUM, ADR-L7-11 decision (7)) — ContexteFiliale resout alors le perimetre deux fois, une fois pour verifier l appartenance, une fois pour retrecir. Corriger la cause, jamais l attendu.');
     }
 
     /**

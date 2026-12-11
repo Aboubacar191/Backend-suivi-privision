@@ -15,7 +15,7 @@ use Modules\Core\Services\Resultats\ConnexionReussie;
  *
  * ADR-L1-05 : verrouillage sur RateLimiter Redis, deux limiteurs cumules
  * (compte sha1(email) et adresse IP), AUCUNE colonne d'echec sur
- * core.utilisateur. standards.identification_negative : un echec renvoie
+ * core_utilisateur. standards.identification_negative : un echec renvoie
  * TOUJOURS la meme exception, e-mail inconnu, mot de passe errone ou compte
  * inactif ne se distinguent jamais cote appelant.
  */
@@ -33,7 +33,7 @@ class Authentification
 
     /**
      * CA-11, CA-12 — les deux limiteurs sont verifies AVANT toute lecture de
-     * core.utilisateur : un compte verrouille ne doit pas non plus servir de
+     * core_utilisateur : un compte verrouille ne doit pas non plus servir de
      * moyen de sonder l'existence d'un e-mail.
      */
     public function connecter(string $email, string $motDePasse, ?string $ip): ConnexionReussie
@@ -73,9 +73,27 @@ class Authentification
 
     /**
      * CA-11, CA-12 — les deux limiteurs sont verifies AVANT toute lecture de
-     * core.utilisateur : un compte verrouille ne doit pas non plus servir de
+     * core_utilisateur : un compte verrouille ne doit pas non plus servir de
      * moyen de sonder l'existence d'un e-mail.
      */
+    /**
+     * Mission dev-backend (ecrans admin_groupe /filiales-groupe et
+     * /utilisateurs, 15/10/2026, decision utilisateur explicite,
+     * docs/decisions.md) — « comptes actuellement verrouilles » : LECTURE
+     * SEULE du MEME limiteur Redis que connecter() (cle et seuil identiques,
+     * AUCUNE DUPLICATION DE CONSTANTE), sans jamais y ecrire ni consommer de
+     * tentative. Verifie le SEUL limiteur de compte (connexion:compte:...) :
+     * le limiteur d'IP (connexion:ip:...) repond a une question differente
+     * (une adresse IP, pas un compte) et n'a pas de sens pour un
+     * recensement « par utilisateur ».
+     */
+    public function estVerrouille(string $email): bool
+    {
+        $cleCompte = 'connexion:compte:'.sha1(mb_strtolower(trim($email)));
+
+        return RateLimiter::tooManyAttempts($cleCompte, self::MAX_TENTATIVES_COMPTE);
+    }
+
     private function verifierLimiteurs(string $cleCompte, string $cleIp): void
     {
         if (RateLimiter::tooManyAttempts($cleCompte, self::MAX_TENTATIVES_COMPTE)) {

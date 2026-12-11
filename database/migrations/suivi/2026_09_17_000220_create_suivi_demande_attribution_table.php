@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L3 § modele_donnees « suivi.demande_attribution » —
+// ARCHI-L3 § modele_donnees « suivi_demande_attribution » —
 // docs/schema-donnees.md lignes 446-489. Objet [A MIGRER — validation MOA
 // requise], VALIDE MOA le 14/09/2026 (docs/decisions.md, le marqueur
 // documente un etat d'avancement, pas une validation en attente). Sert
@@ -24,24 +24,24 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('suivi.demande_attribution', function (Blueprint $table) {
+        Schema::create('suivi_demande_attribution', function (Blueprint $table) {
             $table->id();
 
-            $table->foreignId('filiale_id')->constrained('core.filiale');
-            $table->foreignId('tiers_id')->constrained('core.tiers');
-            $table->foreignId('demandeur_id')->constrained('core.utilisateur');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
+            $table->foreignId('tiers_id')->constrained('core_tiers');
+            $table->foreignId('demandeur_id')->constrained('core_utilisateur');
 
             $table->string('type', 20)->default('attribution_compte');
             $table->string('role_demande', 15)->nullable(); // RG-29
             $table->text('justification');
 
             $table->string('statut', 12)->default('en_attente');
-            $table->foreignId('decideur_id')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('decideur_id')->nullable()->constrained('core_utilisateur');
             $table->string('motif_decision', 255)->nullable();
             $table->timestampTz('decide_at')->nullable();
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -53,36 +53,35 @@ return new class extends Migration
             $table->index('updated_by');
         });
 
-        DB::statement("ALTER TABLE suivi.demande_attribution ADD CONSTRAINT chk_demande_attribution_type
+        DB::statement("ALTER TABLE suivi_demande_attribution ADD CONSTRAINT chk_demande_attribution_type
                        CHECK (type IN ('attribution_compte','ouverture_piste'))");
 
-        DB::statement("ALTER TABLE suivi.demande_attribution ADD CONSTRAINT chk_demande_attribution_role_demande
+        DB::statement("ALTER TABLE suivi_demande_attribution ADD CONSTRAINT chk_demande_attribution_role_demande
                        CHECK (role_demande IN ('porteur','co_commercial'))");
 
         // RG-29 exige de dire a quel titre pour une ouverture de piste.
-        DB::statement("ALTER TABLE suivi.demande_attribution ADD CONSTRAINT chk_demande_attribution_role_selon_type
+        DB::statement("ALTER TABLE suivi_demande_attribution ADD CONSTRAINT chk_demande_attribution_role_selon_type
                        CHECK ((type <> 'ouverture_piste' OR role_demande IS NOT NULL)
                           AND (type <> 'attribution_compte' OR role_demande IS NULL))");
 
-        DB::statement("ALTER TABLE suivi.demande_attribution ADD CONSTRAINT chk_demande_attribution_statut
+        DB::statement("ALTER TABLE suivi_demande_attribution ADD CONSTRAINT chk_demande_attribution_statut
                        CHECK (statut IN ('en_attente','approuvee','refusee'))");
 
         // Une decision a toujours un decideur et une date.
-        DB::statement("ALTER TABLE suivi.demande_attribution ADD CONSTRAINT chk_demande_attribution_decision
+        DB::statement("ALTER TABLE suivi_demande_attribution ADD CONSTRAINT chk_demande_attribution_decision
                        CHECK ((statut = 'en_attente') = (decideur_id IS NULL AND decide_at IS NULL))");
 
         // Une seule demande ouverte a la fois pour un meme couple.
         DB::statement("CREATE UNIQUE INDEX uq_demande_attribution_en_attente
-                       ON suivi.demande_attribution (tiers_id, demandeur_id, type)
-                       WHERE statut = 'en_attente'");
+                       ON suivi_demande_attribution ((CASE WHEN statut = 'en_attente' THEN tiers_id END), (CASE WHEN statut = 'en_attente' THEN demandeur_id END), (CASE WHEN statut = 'en_attente' THEN type END))");
 
         // File d'attente du responsable commercial.
         DB::statement('CREATE INDEX ix_demande_attribution_filiale_statut
-                       ON suivi.demande_attribution (filiale_id, statut)');
+                       ON suivi_demande_attribution (filiale_id, statut)');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('suivi.demande_attribution');
+        Schema::dropIfExists('suivi_demande_attribution');
     }
 };

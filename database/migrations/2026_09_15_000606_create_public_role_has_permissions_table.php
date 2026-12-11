@@ -12,18 +12,18 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('public.role_has_permissions', function (Blueprint $table) {
+        Schema::create('role_has_permissions', function (Blueprint $table) {
             $table->unsignedBigInteger('permission_id');
             $table->unsignedBigInteger('role_id');
 
             $table->foreign('permission_id')
                 ->references('id')
-                ->on('public.permissions')
+                ->on('permissions')
                 ->onDelete('cascade');
 
             $table->foreign('role_id')
                 ->references('id')
-                ->on('public.roles')
+                ->on('roles')
                 ->onDelete('cascade');
 
             $table->primary(['permission_id', 'role_id'], 'role_has_permissions_permission_id_role_id_primary');
@@ -32,6 +32,6 @@ return new class extends Migration
 
     public function down(): void
     {
-        Schema::dropIfExists('public.role_has_permissions');
+        Schema::dropIfExists('role_has_permissions');
     }
 };

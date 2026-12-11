@@ -11,7 +11,7 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L5 § modele_donnees « pilotage.critere_scoring » —
+ * ARCHI-L5 § modele_donnees « pilotage_critere_scoring » —
  * docs/schema-donnees.md lignes 552-553. EF-P4.1, EF-P4.7, EF-P4.8, RG-P05,
  * RG-P06.
  *
@@ -40,7 +40,7 @@ class CritereScoring extends Model
 {
     use AppartientAFiliale;
 
-    protected $table = 'pilotage.critere_scoring';
+    protected $table = 'pilotage_critere_scoring';
 
     protected $fillable = [
         'filiale_id',

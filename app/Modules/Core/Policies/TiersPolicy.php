@@ -2,6 +2,7 @@
 
 namespace Modules\Core\Policies;
 
+use Modules\Core\Contracts\FournisseurComptesDetenus;
 use Modules\Core\Models\Tiers;
 use Modules\Core\Models\Utilisateur;
 use Modules\Core\Policies\Concerns\RolesCumules;
@@ -20,9 +21,24 @@ use Modules\Core\Policies\Concerns\RolesCumules;
  * absence refuse par `default => false`, ce qui est monotone.
  *
  * AUCUNE methode delete/supprimer (RG-22, ADR-L2-06).
+ *
+ * Audit du 2026-12-08 (simulation SC-01, audit admin_groupe) — PREMIERE
+ * Policy du projet a injecter un Contract cross-module (meme patron que
+ * Modules\Core\Services\DesactivationUtilisateur, cote Service) :
+ * Tiers.titulaire_id n'est JAMAIS synchronise par une affectation reelle
+ * (seul l'import CRM legacy l'ecrit) — un commercial reellement titulaire
+ * via suivi_affectation_compte se voyait refuser update()/archiver()/
+ * convertir() sur son propre compte. FournisseurComptesDetenus::
+ * estTitulaireActuel() remplace ce champ mort, repli NULL => false (jamais
+ * d'octroi silencieux sur une capacite indisponible, meme doctrine que
+ * RG-23).
  */
 class TiersPolicy
 {
+    public function __construct(
+        private readonly FournisseurComptesDetenus $comptesDetenus,
+    ) {}
+
     public function viewAny(Utilisateur $utilisateur): bool
     {
         return RolesCumules::unAuMoins($utilisateur, fn (string $role): bool => match ($role) {
@@ -37,8 +53,8 @@ class TiersPolicy
     public function view(Utilisateur $utilisateur, Tiers $tiers): bool
     {
         return RolesCumules::unAuMoins($utilisateur, fn (string $role): bool => match ($role) {
-            'commercial' => $tiers->titulaire_id === $utilisateur->id,
-            'responsable_commercial' => $tiers->releveDeLequipe($utilisateur->equipe_id),
+            'commercial' => $utilisateur->filiale_id !== null && $utilisateur->filiale_id === $tiers->filiale_id,
+            'responsable_commercial' => $utilisateur->equipe_id !== null && $this->comptesDetenus->estDetenuParEquipe($utilisateur->equipe_id, $tiers->getKey()) === true,
             'dg_filiale' => $utilisateur->filiale_id !== null && $utilisateur->filiale_id === $tiers->filiale_id,
             'dirigeant_groupe' => $utilisateur->superviseFiliale($tiers->filiale_id),
             'admin_groupe' => false,
@@ -57,8 +73,8 @@ class TiersPolicy
     public function update(Utilisateur $utilisateur, Tiers $tiers): bool
     {
         return RolesCumules::unAuMoins($utilisateur, fn (string $role): bool => match ($role) {
-            'commercial' => $tiers->titulaire_id === $utilisateur->id,
-            'responsable_commercial' => $tiers->releveDeLequipe($utilisateur->equipe_id),
+            'commercial' => $this->comptesDetenus->estTitulaireActuel($utilisateur->getKey(), $tiers->getKey()) === true,
+            'responsable_commercial' => $utilisateur->equipe_id !== null && $this->comptesDetenus->estDetenuParEquipe($utilisateur->equipe_id, $tiers->getKey()) === true,
             'dg_filiale' => $utilisateur->filiale_id !== null && $utilisateur->filiale_id === $tiers->filiale_id,
             'admin_groupe' => false,
             default => false,
@@ -72,8 +88,8 @@ class TiersPolicy
     public function archiver(Utilisateur $utilisateur, Tiers $tiers): bool
     {
         return RolesCumules::unAuMoins($utilisateur, fn (string $role): bool => match ($role) {
-            'commercial' => $tiers->titulaire_id === $utilisateur->id,
-            'responsable_commercial' => $tiers->releveDeLequipe($utilisateur->equipe_id),
+            'commercial' => $this->comptesDetenus->estTitulaireActuel($utilisateur->getKey(), $tiers->getKey()) === true,
+            'responsable_commercial' => $utilisateur->equipe_id !== null && $this->comptesDetenus->estDetenuParEquipe($utilisateur->equipe_id, $tiers->getKey()) === true,
             'dg_filiale' => $utilisateur->filiale_id !== null && $utilisateur->filiale_id === $tiers->filiale_id,
             'admin_groupe' => false,
             default => false,
@@ -87,8 +103,8 @@ class TiersPolicy
     public function convertir(Utilisateur $utilisateur, Tiers $tiers): bool
     {
         return RolesCumules::unAuMoins($utilisateur, fn (string $role): bool => match ($role) {
-            'commercial' => $tiers->titulaire_id === $utilisateur->id,
-            'responsable_commercial' => $tiers->releveDeLequipe($utilisateur->equipe_id),
+            'commercial' => $this->comptesDetenus->estTitulaireActuel($utilisateur->getKey(), $tiers->getKey()) === true,
+            'responsable_commercial' => $utilisateur->equipe_id !== null && $this->comptesDetenus->estDetenuParEquipe($utilisateur->equipe_id, $tiers->getKey()) === true,
             'dg_filiale' => $utilisateur->filiale_id !== null && $utilisateur->filiale_id === $tiers->filiale_id,
             'admin_groupe' => false,
             default => false,
@@ -104,7 +120,7 @@ class TiersPolicy
     public function validerConversion(Utilisateur $utilisateur, Tiers $tiers): bool
     {
         return RolesCumules::unAuMoins($utilisateur, fn (string $role): bool => match ($role) {
-            'responsable_commercial' => $tiers->releveDeLequipe($utilisateur->equipe_id),
+            'responsable_commercial' => $utilisateur->equipe_id !== null && $this->comptesDetenus->estDetenuParEquipe($utilisateur->equipe_id, $tiers->getKey()) === true,
             'dg_filiale' => $utilisateur->filiale_id !== null && $utilisateur->filiale_id === $tiers->filiale_id,
             'admin_groupe' => false,
             default => false,

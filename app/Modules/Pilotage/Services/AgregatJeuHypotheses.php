@@ -16,7 +16,7 @@ use Modules\Pilotage\Models\RepartitionMensuelle;
 
 /**
  * EF-P6.1 a EF-P6.4, ADR-L6-04 — SEUL POINT D'ECRITURE de
- * pilotage.jeu_hypotheses, hypothese_ligne, repartition_mensuelle et
+ * pilotage_jeu_hypotheses, hypothese_ligne, repartition_mensuelle et
  * repartition_commercial. Un jeu d'hypotheses est un AGREGAT : l'en-tete et
  * ses trois tables filles s'ecrivent D'UN SEUL BLOC, DANS UNE TRANSACTION.
  * TROIS CONTROLES DE SOMME (en DIX-MILLIEMES ENTIERS, jamais en flottants)
@@ -33,7 +33,13 @@ use Modules\Pilotage\Models\RepartitionMensuelle;
  * creer() appelle EnregistrementCascade::enregistrer() DANS LA MEME
  * transaction, ce qui rend l'invariant vrai quel que soit l'appelant (HTTP,
  * commande, job, import), et non plus seulement depuis le controleur
- * (FIX-L6-08, deplacement a comportement constant).
+ * (FIX-L6-08, deplacement a comportement constant). AMENDE le 25/10/2026
+ * (ECART-L6-01 ferme, decision utilisateur) : modifier() l'appelle AUSSI,
+ * pour la meme raison — un brouillon modifie ne doit jamais laisser lire
+ * une cascade perimee. TROIS moments de recalcul en tout, et trois
+ * seulement : creer(), modifier(), et CycleVieJeuHypotheses::valider() sur
+ * approbation (seul moment qui FIGE, les deux premiers portant tous deux
+ * sur un jeu encore en 'brouillon').
  *
  * ARB-L6-04, PRODUCTEUR DU CODE 'periode_trop_longue' : controle ANTICIPE de
  * la duree maximale de 24 mois, AVANT toute ecriture — DOUBLE en base par le
@@ -67,7 +73,7 @@ final class AgregatJeuHypotheses
                 return $jeu->fresh(['lignes', 'repartitionMensuelle', 'repartitionCommercial']);
             });
         } catch (QueryException $exception) {
-            if (($exception->errorInfo[0] ?? null) === '23514'
+            if (in_array((string) ($exception->errorInfo[0] ?? $exception->getCode()), ['23514', 'HY000'], true)
                 && str_contains($exception->getMessage(), 'chk_jeu_hypotheses_duree_max')) {
                 throw new DonneeInvalideMetier('periode_trop_longue', 'La periode depasse la duree maximale de 24 mois (ADR-L6-04).');
             }
@@ -101,6 +107,12 @@ final class AgregatJeuHypotheses
      * (famille 1, ADR-L6-05) est le FILET ; ce controle applicatif est
      * l'INTERFACE, qui rend un message lisible.
      *
+     * CONTROLE DE DUREE MAXIMALE AJOUTE le 25/10/2026 (ECART-L6-01 ferme) :
+     * un PATCH peut changer date_debut/date_fin au meme titre qu'un POST, et
+     * doit donc subir le MEME controle ANTICIPE qu'elles (ARB-L6-04) — sans
+     * quoi seul le CHECK chk_jeu_hypotheses_duree_max en base l'aurait
+     * intercepte, en 500 brut plutot qu'en 422 'periode_trop_longue' lisible.
+     *
      * @param  array<string, mixed>  $entete
      * @param  list<array{ligne_offre_id: int, part: string, ticket_moyen: int}>  $lignes
      * @param  list<array{mois: string, poids: string}>  $repartitionMensuelle
@@ -115,10 +127,44 @@ final class AgregatJeuHypotheses
             );
         }
 
+        $this->verifierDureeMaximale((string) $entete['date_debut'], (string) $entete['date_fin']);
+
+        try {
+            return $this->ecrireModification($jeu, $entete, $lignes, $repartitionMensuelle, $repartitionCommercial);
+        } catch (QueryException $exception) {
+            if (in_array((string) ($exception->errorInfo[0] ?? $exception->getCode()), ['23514', 'HY000'], true)
+                && str_contains($exception->getMessage(), 'chk_jeu_hypotheses_duree_max')) {
+                throw new DonneeInvalideMetier('periode_trop_longue', 'La periode depasse la duree maximale de 24 mois (ADR-L6-04).');
+            }
+
+            throw $exception;
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $entete
+     * @param  list<array{ligne_offre_id: int, part: string, ticket_moyen: int}>  $lignes
+     * @param  list<array{mois: string, poids: string}>  $repartitionMensuelle
+     * @param  list<array{utilisateur_id: int, part: string}>  $repartitionCommercial
+     */
+    private function ecrireModification(JeuHypotheses $jeu, array $entete, array $lignes, array $repartitionMensuelle, array $repartitionCommercial): JeuHypotheses
+    {
         return DB::transaction(function () use ($jeu, $entete, $lignes, $repartitionMensuelle, $repartitionCommercial): JeuHypotheses {
             $jeu->update($entete);
 
             $this->remplacerLignesFilles($jeu, $lignes, $repartitionMensuelle, $repartitionCommercial);
+
+            // ARB-L6-06 AMENDE le 25/10/2026 (ECART-L6-01 ferme, decision
+            // utilisateur) : TROISIEME moment de recalcul, pas un de plus
+            // que necessaire. Sans lui, la cascade d'un brouillon modifie
+            // (nouveau ticket_moyen, nouvelle part) resterait celle de sa
+            // derniere ecriture jusqu'a l'activation — un ecart silencieux
+            // entre ce que le responsable vient de changer et ce que
+            // GET /pilotage/cascade lui montre. Symetrique de creer() :
+            // les DEUX sont des ecritures completes de l'agregat en
+            // 'brouillon', le troisieme moment (valider/approuve) restant
+            // le seul a figer la cascade d'un jeu qui ne bougera plus.
+            $this->enregistrementCascade->enregistrer($jeu);
 
             return $jeu->fresh(['lignes', 'repartitionMensuelle', 'repartitionCommercial']);
         });

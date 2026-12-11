@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L1 § modele_donnees « core.type_activite ». Referentiel de filiale
+// ARCHI-L1 § modele_donnees « core_type_activite ». Referentiel de filiale
 // (EF-2.5). SEUL des cinq a porter une colonne propre : compte_rdv, lue par
 // pilotage (DetecteurRdvQualifie, L5, RG-P12) — elle vit dans core, jamais
 // dans suivi. AUCUNE suppression physique (RG-18, CA-24).
@@ -14,16 +14,16 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('core.type_activite', function (Blueprint $table) {
+        Schema::create('core_type_activite', function (Blueprint $table) {
             $table->id();
 
-            $table->foreignId('filiale_id')->constrained('core.filiale');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
             $table->string('libelle', 100);
             $table->smallInteger('ordre')->default(0);
             $table->boolean('compte_rdv')->default(false); // RG-P12
             $table->boolean('actif')->default(true);
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -35,11 +35,11 @@ return new class extends Migration
         });
 
         DB::statement('CREATE UNIQUE INDEX uq_type_activite_filiale_libelle
-                       ON core.type_activite (filiale_id, lower(libelle))');
+                       ON core_type_activite (filiale_id, (lower(libelle)))');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('core.type_activite');
+        Schema::dropIfExists('core_type_activite');
     }
 };

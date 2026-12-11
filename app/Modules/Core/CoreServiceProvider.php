@@ -6,6 +6,8 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 use Laravel\Sanctum\Sanctum;
+use Modules\Core\Console\Commands\BasculerAncienClient;
+use Modules\Core\Console\Commands\ExpirerDevis;
 use Modules\Core\Console\Commands\PurgerNotifications;
 use Modules\Core\Console\Commands\ReattribuerAdministrateurFilialeVersDgFiliale;
 use Modules\Core\Contracts\EmetteurNotification;
@@ -130,6 +132,9 @@ class CoreServiceProvider extends ServiceProvider
      * vehicule du correctif de donnees qui precede la suppression du role
      * administrateur_filiale de RolesSeeder. Reste enregistree apres son
      * execution (idempotente, inoffensive sur un rejeu).
+     *
+     * ExpirerDevis (RG-15) et BasculerAncienClient (RG-26) — meme patron
+     * PLANIFIE que PurgerNotifications (bootstrap/app.php withSchedule).
      */
     private function enregistrerCommandes(): void
     {
@@ -137,6 +142,8 @@ class CoreServiceProvider extends ServiceProvider
             $this->commands([
                 PurgerNotifications::class,
                 ReattribuerAdministrateurFilialeVersDgFiliale::class,
+                ExpirerDevis::class,
+                BasculerAncienClient::class,
             ]);
         }
     }

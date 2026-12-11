@@ -5,6 +5,7 @@ namespace Modules\Core\Http\Controllers;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 use Modules\Core\Http\Requests\ConnexionRequest;
 use Modules\Core\Http\Requests\MotDePasseOublieRequest;
@@ -81,6 +82,33 @@ class AuthController extends ControllerAbstrait
 
         return (new AccuseReceptionResource([
             'message' => 'Mot de passe redefini. Toutes les sessions ont ete deconnectees.',
+        ]))->response();
+    }
+
+    /**
+     * Changement de mot de passe par l'utilisateur authentifie (PUT /auth/mot-de-passe).
+     *
+     * @throws ValidationException
+     */
+    public function changerMotDePasse(Request $request): JsonResponse
+    {
+        $donnees = $request->validate([
+            'mot_de_passe_actuel' => ['required', 'string'],
+            'mot_de_passe' => ['required', 'string', 'min:8', 'confirmed'],
+        ]);
+
+        $utilisateur = $this->utilisateurCourant($request);
+
+        if (! Hash::check($donnees['mot_de_passe_actuel'], $utilisateur->password)) {
+            throw ValidationException::withMessages([
+                'mot_de_passe_actuel' => ['Le mot de passe actuel est incorrect.'],
+            ]);
+        }
+
+        $utilisateur->forceFill(['password' => $donnees['mot_de_passe']])->save();
+
+        return (new AccuseReceptionResource([
+            'message' => 'Mot de passe modifie avec succes.',
         ]))->response();
     }
 }

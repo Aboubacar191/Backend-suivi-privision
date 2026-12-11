@@ -12,7 +12,7 @@ use Modules\Pilotage\Services\ValeurPiste;
 /**
  * RG-P15 — ADR-L5-05 point (4).
  *
- * date = accepteLe TRANSPORTE par l'evenement (core.devis.date_acceptation,
+ * date = accepteLe TRANSPORTE par l'evenement (core_devis.date_acceptation,
  * la date SAISIE) — JAMAIS now() : un rejeu de file (tries = 5) ne doit
  * JAMAIS deplacer le mois d'imputation du CA signe (RG-P15). probabilite
  * FIGEE a 1.0000 (piste gagnee, RG-P09) ; ca_pondere = valeur_piste, une

@@ -138,6 +138,7 @@ final class ActivationBareme
 
     private function estViolationVersionActiveUnique(QueryException $exception): bool
     {
-        return $exception->getCode() === '23505' && str_contains($exception->getMessage(), self::CONTRAINTE_VERSION_ACTIVE_UNIQUE);
+        return in_array((string) ($exception->errorInfo[0] ?? $exception->getCode()), ['23505', '23000'], true)
+            && str_contains($exception->getMessage(), self::CONTRAINTE_VERSION_ACTIVE_UNIQUE);
     }
 }

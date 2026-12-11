@@ -68,7 +68,7 @@ final class VersionBareme
         if ($actif === null) {
             throw new ConflitDonnees(
                 'aucun_bareme_actif',
-                'Aucun bareme actif a copier pour cette filiale (RG-P04).'
+                'Aucun bareme actif a copier pour cette filiale.'
             );
         }
 

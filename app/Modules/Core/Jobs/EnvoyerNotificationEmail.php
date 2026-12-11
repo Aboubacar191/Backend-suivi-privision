@@ -27,7 +27,7 @@ use Throwable;
  * envoye_at reste NULL, LA LIGNE RESTE EN BASE — jamais supprimee, jamais
  * reessayee indefiniment (failed(), seul point qui marque 'echouee'). REGLE
  * NON NEGOCIABLE (stack._principe messagerie) : un envoi non configure
- * echoue VISIBLEMENT, jamais en silence. core.utilisateur.email est
+ * echoue VISIBLEMENT, jamais en silence. core_utilisateur.email est
  * NOT NULL (docs/schema-donnees.md) : AUCUNE branche ne teste une adresse
  * absente, ce serait une comparaison toujours fausse.
  *

@@ -1,9 +1,9 @@
 <?php
 
-// ARCHI-L2 § modele_donnees « core.contact » — docs/schema-donnees.md
+// ARCHI-L2 § modele_donnees « core_contact » — docs/schema-donnees.md
 // lignes 216-217. Nature Commerciale.
 //
-// contact_facturation_id de core.tiers vise cette table : la FK est ajoutee
+// contact_facturation_id de core_tiers vise cette table : la FK est ajoutee
 // par la migration 000050, posee apres celle-ci (cycle tiers <-> contact,
 // voir l'en-tete de 000040).
 //
@@ -20,11 +20,11 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('core.contact', function (Blueprint $table) {
+        Schema::create('core_contact', function (Blueprint $table) {
             $table->id();
 
-            $table->foreignId('filiale_id')->constrained('core.filiale');
-            $table->foreignId('tiers_id')->constrained('core.tiers');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
+            $table->foreignId('tiers_id')->constrained('core_tiers');
 
             $table->string('nom', 100);
             $table->string('prenom', 100)->nullable();
@@ -32,12 +32,12 @@ return new class extends Migration
             $table->string('telephone', 40)->nullable();
             $table->string('email', 180)->nullable();
 
-            $table->foreignId('fonction_decisionnelle_id')->nullable()->constrained('core.fonction_decisionnelle');
+            $table->foreignId('fonction_decisionnelle_id')->nullable()->constrained('core_fonction_decisionnelle');
 
             $table->boolean('actif')->default(true);
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -51,11 +51,11 @@ return new class extends Migration
 
         // GET /tiers/{id}/contacts n'affiche que les contacts actifs par
         // defaut — acces le plus frequent, et destinataire de devis.
-        DB::statement('CREATE INDEX ix_contact_tiers_actif ON core.contact (tiers_id) WHERE actif = true');
+        DB::statement('CREATE INDEX ix_contact_tiers_actif ON core_contact (tiers_id, actif)');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('core.contact');
+        Schema::dropIfExists('core_contact');
     }
 };

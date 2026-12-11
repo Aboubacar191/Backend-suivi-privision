@@ -215,7 +215,7 @@ class LignesDevisHttpTest extends TestCase
         $this->assertIsString($reponse->json('data.0.quantite'));
         $this->assertIsString($reponse->json('data.0.taux_tva'));
 
-        $this->assertDatabaseHas('core.devis', ['id' => $devis->getKey(), 'total_ht' => 3_000_000]);
+        $this->assertDatabaseHas('core_devis', ['id' => $devis->getKey(), 'total_ht' => 3_000_000]);
     }
 
     /**

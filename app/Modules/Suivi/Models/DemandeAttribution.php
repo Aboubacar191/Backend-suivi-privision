@@ -16,7 +16,7 @@ use Modules\Core\Models\Utilisateur;
 use Modules\Core\Policies\Concerns\RolesCumules;
 
 /**
- * ARCHI-L3 § modele_donnees « suivi.demande_attribution » —
+ * ARCHI-L3 § modele_donnees « suivi_demande_attribution » —
  * docs/schema-donnees.md lignes 446-489. EF-5.7, RG-29.
  *
  * L'approbation N'AUTORISE PAS elle-meme la creation de l'affectation ou de
@@ -44,7 +44,7 @@ class DemandeAttribution extends Model
     /** @use HasFactory<DemandeAttributionFactory> */
     use HasFactory;
 
-    protected $table = 'suivi.demande_attribution';
+    protected $table = 'suivi_demande_attribution';
 
     protected $fillable = [
         'filiale_id',
@@ -116,8 +116,8 @@ class DemandeAttribution extends Model
             if (RolesCumules::unRoleParmi($utilisateur, ['responsable_commercial']) && $utilisateur->equipe_id !== null) {
                 $requete->orWhereExists(function ($sous) use ($utilisateur): void {
                     $sous->selectRaw('1')
-                        ->from('core.utilisateur as u')
-                        ->whereColumn('u.id', 'suivi.demande_attribution.demandeur_id')
+                        ->from('core_utilisateur as u')
+                        ->whereColumn('u.id', 'suivi_demande_attribution.demandeur_id')
                         ->where('u.equipe_id', $utilisateur->equipe_id);
                 });
             }

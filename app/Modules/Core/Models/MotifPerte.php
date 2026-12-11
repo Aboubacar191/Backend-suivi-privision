@@ -6,12 +6,12 @@ use Database\Factories\Core\MotifPerteFactory;
 use Modules\Core\Enums\NatureCloisonnement;
 
 /**
- * ARCHI-L1 § modele_donnees « core.motif_perte » — EF-2.5, US-17. Couvre la
+ * ARCHI-L1 § modele_donnees « core_motif_perte » — EF-2.5, US-17. Couvre la
  * perte ET l'abandon.
  */
 class MotifPerte extends Referentiel
 {
-    protected $table = 'core.motif_perte';
+    protected $table = 'core_motif_perte';
 
     protected static function newFactory(): MotifPerteFactory
     {

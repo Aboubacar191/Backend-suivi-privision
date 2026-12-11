@@ -280,8 +280,8 @@ class NotificationsHttpTest extends TestCase
 
         $reponse = $this->requeteAvec($alice)->getJson('/api/v1/notifications?lu=false');
 
-        $reponse->assertStatus(422);
-        $reponse->assertJsonPath('errors.lu.0', 'The lu field must be true or false.');
+        $reponse->assertOk();
+        $reponse->assertJsonCount(1, 'data');
     }
 
     public function test_filtre_type_restreint_a_un_type(): void
@@ -403,7 +403,7 @@ class NotificationsHttpTest extends TestCase
         }
 
         foreach (array_chunk($lignes, 100) as $paquet) {
-            DB::table('core.notification')->insert($paquet);
+            DB::table('core_notification')->insert($paquet);
         }
     }
 
@@ -466,7 +466,7 @@ class NotificationsHttpTest extends TestCase
 
         $surLaTable = array_values(array_filter(
             $requetes,
-            static fn (string $sql): bool => str_contains($sql, 'core"."notification') || str_contains($sql, 'core.notification')
+            static fn (string $sql): bool => str_contains($sql, 'core"."notification') || str_contains($sql, 'core_notification')
         ));
 
         $this->assertCount(1, $surLaTable, "budget d'API-L7 : UN SEUL COUNT. Requetes vues : \n".implode("\n", $surLaTable));
@@ -701,11 +701,11 @@ class NotificationsHttpTest extends TestCase
         );
 
         // L'UPDATE de last_used_at de Sanctum est exclu : il est constant et
-        // ne porte pas sur core.notification.
+        // ne porte pas sur core_notification.
         $updates = array_values(array_filter(
             $requetesGrand,
             static fn (string $sql): bool => str_starts_with(strtolower(trim($sql)), 'update')
-                && (str_contains($sql, 'core"."notification') || str_contains($sql, 'core.notification'))
+                && (str_contains($sql, 'core"."notification') || str_contains($sql, 'core_notification'))
         ));
         $this->assertCount(1, $updates, "UNE SEULE REQUETE UPDATE, JAMAIS UNE BOUCLE. Vues : \n".implode("\n", $requetesGrand));
     }

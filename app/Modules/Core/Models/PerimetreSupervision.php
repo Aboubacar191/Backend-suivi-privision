@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * ARCHI-L1 § modele_donnees « core.perimetre_supervision » — EF-1.4, RG-06,
+ * ARCHI-L1 § modele_donnees « core_perimetre_supervision » — EF-1.4, RG-06,
  * US-13, CA-14, CA-15.
  *
  * DEROGATION MOTIVEE (contrat) : $timestamps = false — attribue_par et
@@ -23,7 +23,7 @@ class PerimetreSupervision extends Model
 {
     public $timestamps = false;
 
-    protected $table = 'core.perimetre_supervision';
+    protected $table = 'core_perimetre_supervision';
 
     protected $fillable = [
         'utilisateur_id',

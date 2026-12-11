@@ -100,7 +100,7 @@ class EntreeAuPipelineTest extends TestCase
      * RG-P04 — probabilite_base COPIEE depuis l'ETAPE CHOISIE (premiereEtape,
      * colonne avec_concurrence puisque concurrence = 'oui') ; plafond COPIE
      * depuis la DERNIERE etape du bareme, MEME colonne. RG-P05 —
-     * concurrence_a_entree COPIEE de core.piste.concurrence.
+     * concurrence_a_entree COPIEE de core_piste.concurrence.
      */
     public function test_ouvrir_copie_la_base_de_letape_choisie_et_le_plafond_de_la_derniere_etape(): void
     {
@@ -236,6 +236,6 @@ class EntreeAuPipelineTest extends TestCase
         $this->assertSame('entree_deja_ouverte', $exceptionRencontree->codeMetier);
         $this->assertSame(409, $exceptionRencontree->render(request())->getStatusCode());
 
-        $this->assertDatabaseCount('pilotage.entree_pipeline', 1);
+        $this->assertDatabaseCount('pilotage_entree_pipeline', 1);
     }
 }

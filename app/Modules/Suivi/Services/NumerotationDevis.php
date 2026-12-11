@@ -25,7 +25,7 @@ use Modules\Core\Models\Devis;
  * comme l'exige ADR-L4-02 — « BEGIN (transaction de la validation, PAS une
  * transaction a part) ».
  *
- * AUCUN MODELE ELOQUENT sur core.compteur_devis (derogation ecrite,
+ * AUCUN MODELE ELOQUENT sur core_compteur_devis (derogation ecrite,
  * ADR-L4-02) : Query Builder / DB:: uniquement, dans ce seul fichier.
  * AUCUNE SEQUENCE POSTGRESQL, AUCUN bigserial, AUCUN compteur en cache,
  * AUCUN numero calcule a partir de COUNT(*) ou de MAX(numero) — les quatre
@@ -97,31 +97,23 @@ class NumerotationDevis
         $filialeId = $devis->filiale_id;
         $annee = (int) now('UTC')->format('Y'); // Abidjan/UEMOA = UTC+0, aucun ecart (ADR-L4-02).
 
-        // 3. INSERT ... ON CONFLICT DO NOTHING — neutralise la course a la
-        // creation de la ligne de compteur.
-        DB::table('core.compteur_devis')->insertOrIgnore([
-            'filiale_id' => $filialeId,
-            'annee' => $annee,
-            'dernier_numero' => 0,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        // 3-5. Allocation atomique sous verrou X (MySQL InnoDB : ON DUPLICATE KEY
+        // UPDATE pose directement un verrou X sur l'index unique (filiale_id, annee),
+        // evitant l'escalade S->X d'un INSERT IGNORE suivi de SELECT ... FOR UPDATE).
+        $maintenant = now();
+        DB::statement(
+            'INSERT INTO core_compteur_devis (filiale_id, annee, dernier_numero, created_at, updated_at)
+             VALUES (?, ?, 1, ?, ?)
+             ON DUPLICATE KEY UPDATE dernier_numero = dernier_numero + 1, updated_at = VALUES(updated_at)',
+            [$filialeId, $annee, $maintenant, $maintenant]
+        );
 
-        // 4. SELECT ... FOR UPDATE — verrou de ligne, EN DERNIER dans
-        // l'ordre des verrous (ADR-L4-02, point c).
-        $compteur = DB::table('core.compteur_devis')
+        $compteur = DB::table('core_compteur_devis')
             ->where('filiale_id', $filialeId)
             ->where('annee', $annee)
-            ->lockForUpdate()
             ->first();
 
-        $rang = ((int) $compteur->dernier_numero) + 1;
-
-        // 5. UPDATE +1.
-        DB::table('core.compteur_devis')
-            ->where('filiale_id', $filialeId)
-            ->where('annee', $annee)
-            ->update(['dernier_numero' => $rang, 'updated_at' => now()]);
+        $rang = (int) $compteur->dernier_numero;
 
         // 6. Ecriture du numero — DERNIERE instruction, rien ne la suit ici.
         return $this->formaterNumero($devis->filiale->code, $annee, $rang);

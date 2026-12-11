@@ -121,7 +121,7 @@ class EvaluationController extends ControllerAbstrait
     /**
      * EvaluationPolicy::view — instance NON PERSISTEE, meme patron que
      * Suivi\Http\Controllers\CouvertureController : le droit derive de la
-     * piste, la Policy n'a pas besoin d'une ligne pilotage.evaluation reelle.
+     * piste, la Policy n'a pas besoin d'une ligne pilotage_evaluation reelle.
      */
     private function evaluationAccessible(Piste $piste): EvaluationModele
     {

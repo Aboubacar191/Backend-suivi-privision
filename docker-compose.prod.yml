@@ -64,9 +64,9 @@ services:
       # peut PAS retomber sur le PostgreSQL natif d'un poste (BUG-16) -- il
       # n'existe aucun defaut implicite ici, "db" n'existe que sur le
       # reseau "interne" de CE fichier.
-      DB_CONNECTION: pgsql
+      DB_CONNECTION: mysql
       DB_HOST: db
-      DB_PORT: 5432
+      DB_PORT: 3306
       DB_DATABASE: ${DB_DATABASE:?DB_DATABASE est requis}
       DB_USERNAME: ${DB_USERNAME:?DB_USERNAME est requis}
       DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD est requis}
@@ -101,21 +101,22 @@ services:
     networks: [exposition]
 
   db:
-    image: postgres:16.6-alpine
+    image: mysql:8.4
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${DB_DATABASE:?DB_DATABASE est requis}
-      POSTGRES_USER: ${DB_USERNAME:?DB_USERNAME est requis}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD est requis}
+      MYSQL_DATABASE: ${DB_DATABASE:?DB_DATABASE est requis}
+      MYSQL_USER: ${DB_USERNAME:?DB_USERNAME est requis}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD est requis}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD est requis}
     # Aucun port publie : la base n'est joignable que depuis le reseau
     # interne. Un port publie ici donnerait a toute la machine hote un acces
     # direct a la base -- exactement ce que le mode dev (docker-compose.yml)
     # tolere UNIQUEMENT parce que l'application y tourne hors conteneur.
     volumes:
-      - donnees_postgres_prod:/var/lib/postgresql/data
+      - donnees_mysql_prod:/var/lib/mysql
     networks: [interne]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-crm_pilocom} -d ${DB_DATABASE:-crm_pilocom}"]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$${MYSQL_ROOT_PASSWORD}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -146,5 +147,5 @@ networks:
   exposition:
 
 volumes:
-  donnees_postgres_prod:
+  donnees_mysql_prod:
   donnees_redis_prod:

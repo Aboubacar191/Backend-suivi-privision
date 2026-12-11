@@ -45,6 +45,7 @@ class DetailProbabiliteResource extends JsonResource
             'ca_pondere' => $r['ca_pondere'],
             'score_perime' => $r['score_perime'],
             'delai_score_perime_jours' => $r['delai_score_perime_jours'],
+            'rdv_qualifies' => $r['rdv_qualifies'],
         ];
     }
 }

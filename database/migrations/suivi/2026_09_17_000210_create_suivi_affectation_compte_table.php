@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L3 § modele_donnees « suivi.affectation_compte » —
+// ARCHI-L3 § modele_donnees « suivi_affectation_compte » —
 // docs/schema-donnees.md lignes 439-444. Table maitresse du portefeuille de
 // comptes (EF-5.x). Nature Commerciale. RG-27, RG-28.
 //
@@ -11,7 +11,7 @@
 //
 // AUCUNE SUPPRESSION PHYSIQUE (RG-22) : une reaffectation cloture la ligne en
 // statut 'reaffectee' et en cree une nouvelle. Aucune route DELETE, aucun
-// SoftDeletes, aucune FK ON DELETE CASCADE ou SET NULL vers core.tiers.
+// SoftDeletes, aucune FK ON DELETE CASCADE ou SET NULL vers core_tiers.
 //
 // AUCUNE FK vers le schema pilotage : le portefeuille est une notion du CRM.
 
@@ -24,13 +24,13 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('suivi.affectation_compte', function (Blueprint $table) {
+        Schema::create('suivi_affectation_compte', function (Blueprint $table) {
             $table->id();
 
-            $table->foreignId('filiale_id')->constrained('core.filiale');
-            $table->foreignId('tiers_id')->constrained('core.tiers');
-            $table->foreignId('commercial_id')->constrained('core.utilisateur');
-            $table->foreignId('affecte_par')->constrained('core.utilisateur');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
+            $table->foreignId('tiers_id')->constrained('core_tiers');
+            $table->foreignId('commercial_id')->constrained('core_utilisateur');
+            $table->foreignId('affecte_par')->constrained('core_utilisateur');
 
             // RG-28 : objectif et echeance obligatoires des l'ouverture,
             // aucun chemin de creation legitime sans eux (contrairement aux
@@ -47,8 +47,8 @@ return new class extends Migration
             $table->string('motif_cloture', 255)->nullable();
             $table->timestampTz('cloture_at')->nullable();
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -60,17 +60,17 @@ return new class extends Migration
             $table->index('updated_by');
         });
 
-        DB::statement("ALTER TABLE suivi.affectation_compte ADD CONSTRAINT chk_affectation_compte_objectif
-                       CHECK (btrim(objectif) <> '')");
+        DB::statement("ALTER TABLE suivi_affectation_compte ADD CONSTRAINT chk_affectation_compte_objectif
+                       CHECK (TRIM(objectif) <> '')");
 
-        DB::statement("ALTER TABLE suivi.affectation_compte ADD CONSTRAINT chk_affectation_compte_priorite
+        DB::statement("ALTER TABLE suivi_affectation_compte ADD CONSTRAINT chk_affectation_compte_priorite
                        CHECK (priorite IN ('basse','normale','haute'))");
 
-        DB::statement("ALTER TABLE suivi.affectation_compte ADD CONSTRAINT chk_affectation_compte_statut
+        DB::statement("ALTER TABLE suivi_affectation_compte ADD CONSTRAINT chk_affectation_compte_statut
                        CHECK (statut IN ('affectee','en_prospection','piste_ouverte','cloturee_succes','cloturee_sans_suite','reaffectee'))");
 
         // Une cloture a toujours sa date, une ligne active n'en a jamais.
-        DB::statement("ALTER TABLE suivi.affectation_compte ADD CONSTRAINT chk_affectation_compte_cloture_at
+        DB::statement("ALTER TABLE suivi_affectation_compte ADD CONSTRAINT chk_affectation_compte_cloture_at
                        CHECK ((statut IN ('cloturee_succes','cloturee_sans_suite','reaffectee')) = (cloture_at IS NOT NULL))");
 
         // RG-27 — invariant central de la table : un seul titulaire ACTIF par
@@ -78,17 +78,16 @@ return new class extends Migration
         // 'piste_ouverte' ; les statuts prefixes 'cloturee_' plus
         // 'reaffectee' sont terminaux.
         DB::statement("CREATE UNIQUE INDEX uq_affectation_compte_titulaire_actif
-                       ON suivi.affectation_compte (tiers_id)
-                       WHERE statut IN ('affectee','en_prospection','piste_ouverte')");
+                       ON suivi_affectation_compte ((CASE WHEN statut IN ('affectee','en_prospection','piste_ouverte') THEN tiers_id END))");
 
         // GET /suivi/affectations?commercial_id&statut et GET
         // /suivi/portefeuilles/charge (docs/api.md lignes 83 et 88).
         DB::statement('CREATE INDEX ix_affectation_compte_filiale_commercial_statut
-                       ON suivi.affectation_compte (filiale_id, commercial_id, statut)');
+                       ON suivi_affectation_compte (filiale_id, commercial_id, statut)');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('suivi.affectation_compte');
+        Schema::dropIfExists('suivi_affectation_compte');
     }
 };

@@ -12,7 +12,7 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L5 § modele_donnees « pilotage.bareme_entree » —
+ * ARCHI-L5 § modele_donnees « pilotage_bareme_entree » —
  * docs/schema-donnees.md lignes 541-542. EF-P3.1, EF-P3.3, RG-P04. En-tete
  * de VERSION : un barème = une version, jamais une entite mise a jour
  * (ADR-L5-03).
@@ -37,7 +37,7 @@ class BaremeEntree extends Model
 {
     use AppartientAFiliale;
 
-    protected $table = 'pilotage.bareme_entree';
+    protected $table = 'pilotage_bareme_entree';
 
     protected $fillable = [
         'filiale_id',

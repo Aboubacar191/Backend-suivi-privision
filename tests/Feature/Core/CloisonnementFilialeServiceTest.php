@@ -56,7 +56,7 @@ class CloisonnementFilialeServiceTest extends TestCase
         // Requete DB brute, hors contexte utilisateur : contexte systeme,
         // volontairement non filtree, pour prouver que des lignes existent
         // au-dela de ce que la requete cloisonnee rend.
-        $total = DB::connection()->table('core.origine_contact')->count();
+        $total = DB::connection()->table('core_origine_contact')->count();
 
         $this->assertGreaterThan($visibles, $total);
     }
@@ -98,7 +98,7 @@ class CloisonnementFilialeServiceTest extends TestCase
         $this->jeuDeDonnees();
 
         $total = OrigineContact::query()->count();
-        $totalBrut = DB::connection()->table('core.origine_contact')->count();
+        $totalBrut = DB::connection()->table('core_origine_contact')->count();
 
         $this->assertSame($totalBrut, $total);
     }

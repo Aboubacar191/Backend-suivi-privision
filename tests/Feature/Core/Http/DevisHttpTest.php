@@ -558,6 +558,64 @@ class DevisHttpTest extends TestCase
         $this->assertSame(1, $reponse->json('meta.total'));
     }
 
+    /**
+     * Audit du 2026-12-03 (bascule Mode Commercial/Manager, ecran Offres) —
+     * porteur_id est une RESTRICTION SUPPLEMENTAIRE (ET logique) sur
+     * l'ensemble deja borne par Devis::visiblesPar() : le responsable voit
+     * TOUTE son equipe par defaut (test ci-dessus), ?porteur_id=<lui-meme>
+     * doit le restreindre a SES PROPRES devis, meme s'il en porte lui-meme
+     * (un manager peut aussi etre porteur d'une piste).
+     */
+    public function test_filtre_porteur_id_restreint_le_responsable_commercial_a_ses_propres_devis(): void
+    {
+        $equipeA = Equipe::factory()->for($this->filiale, 'filiale')->create();
+
+        // ICI, contrairement au test d'equipe ci-dessus, le responsable EST
+        // membre de sa propre equipe (equipe_id renseigne) : c'est la seule
+        // facon, avec le modele de visibilite actuel (Devis::visiblesPar(),
+        // jointure via core_affectation_piste.utilisateur.equipe_id), qu'un
+        // manager porteur d'une piste voie son propre devis — un
+        // responsable_commercial sans la jointure equipe ne verrait JAMAIS
+        // ses propres pistes, meme porteur_id correctement filtre.
+        $responsable = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey(), 'equipe_id' => $equipeA->getKey()]);
+        $responsable->assignRole('responsable_commercial');
+        $equipeA->update(['responsable_id' => $responsable->getKey()]);
+
+        $membreEquipeA = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey(), 'equipe_id' => $equipeA->getKey()]);
+
+        $pisteDuMembre = Piste::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->piste->tiers_id,
+            'porteur_id' => $membreEquipeA->getKey(),
+        ]);
+
+        $pisteDuResponsable = Piste::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->piste->tiers_id,
+            'porteur_id' => $responsable->getKey(),
+        ]);
+
+        $devisDuMembre = Devis::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'piste_id' => $pisteDuMembre->getKey(),
+        ]);
+
+        $devisDuResponsable = Devis::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'piste_id' => $pisteDuResponsable->getKey(),
+        ]);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($responsable))
+            ->getJson('/api/v1/devis?porteur_id='.$responsable->getKey());
+
+        $reponse->assertOk();
+        $ids = array_column($reponse->json('data'), 'id');
+
+        $this->assertContains($devisDuResponsable->getKey(), $ids);
+        $this->assertNotContains($devisDuMembre->getKey(), $ids);
+        $this->assertSame(1, $reponse->json('meta.total'));
+    }
+
     public function test_un_admin_groupe_sans_filtre_ne_voit_aucun_devis(): void
     {
         $admin = Utilisateur::factory()->compteGroupe()->create();

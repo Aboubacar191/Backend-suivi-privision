@@ -13,7 +13,7 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L6 § modele_donnees « pilotage.suivi_periode » —
+ * ARCHI-L6 § modele_donnees « pilotage_suivi_periode » —
  * docs/schema-donnees.md lignes 598-601. EF-P7.3 a EF-P7.6, RG-P15, RG-P16,
  * RG-P17, ET-P04. Table de SNAPSHOT (ADR-L6-03) : REECRITE (upsert) sur la
  * cle naturelle (jeu_id, mois), jamais accumulee, jamais supprimee
@@ -46,7 +46,7 @@ class SuiviPeriode extends Model
     /** @use HasFactory<SuiviPeriodeFactory> */
     use HasFactory;
 
-    protected $table = 'pilotage.suivi_periode';
+    protected $table = 'pilotage_suivi_periode';
 
     protected $fillable = [
         'filiale_id',

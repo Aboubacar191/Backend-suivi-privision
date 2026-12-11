@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L6 § modele_donnees « pilotage.jeu_hypotheses » —
+// ARCHI-L6 § modele_donnees « pilotage_jeu_hypotheses » —
 // docs/schema-donnees.md lignes 577-583. EF-P6.1, EF-P6.2, EF-P6.5, EF-P6.6,
 // EF-P6.7, EF-P6.9, RG-P14, RG-P19, RG-P20. TABLE CENTRALE DU LOT : c'est
 // elle qui porte RG-P14 et le gel d'EF-P6.6. Nature Commerciale
@@ -38,9 +38,9 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('pilotage.jeu_hypotheses', function (Blueprint $table) {
+        Schema::create('pilotage_jeu_hypotheses', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('filiale_id')->constrained('core.filiale');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
 
             $table->string('libelle', 120);
             $table->date('date_debut');
@@ -54,15 +54,15 @@ return new class extends Migration
             $table->string('scenario', 10)->default('median');
             $table->string('statut', 14)->default('brouillon');
 
-            $table->foreignId('valide_par')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('valide_par')->nullable()->constrained('core_utilisateur');
             $table->timestampTz('valide_at')->nullable();
 
             // Auto-reference (EF-P6.6) : ajoutee SANS ->constrained() ici,
             // la FK est posee ci-dessous une fois la table creee.
             $table->foreignId('revision_de_id')->nullable();
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -85,63 +85,88 @@ return new class extends Migration
             $table->index(['filiale_id', 'date_debut', 'date_fin']);
         });
 
-        DB::statement('ALTER TABLE pilotage.jeu_hypotheses
+        DB::statement('ALTER TABLE pilotage_jeu_hypotheses
                        ADD CONSTRAINT fk_jeu_hypotheses_revision_de_id
-                       FOREIGN KEY (revision_de_id) REFERENCES pilotage.jeu_hypotheses (id)');
+                       FOREIGN KEY (revision_de_id) REFERENCES pilotage_jeu_hypotheses (id)');
 
-        DB::statement('ALTER TABLE pilotage.jeu_hypotheses ADD CONSTRAINT chk_jeu_hypotheses_libelle
-                       CHECK (btrim(libelle) <> \'\')');
+        DB::statement('ALTER TABLE pilotage_jeu_hypotheses ADD CONSTRAINT chk_jeu_hypotheses_libelle
+                       CHECK (TRIM(libelle) <> \'\')');
 
-        DB::statement('ALTER TABLE pilotage.jeu_hypotheses ADD CONSTRAINT chk_jeu_hypotheses_objectif_ca
+        DB::statement('ALTER TABLE pilotage_jeu_hypotheses ADD CONSTRAINT chk_jeu_hypotheses_objectif_ca
                        CHECK (objectif_ca > 0)');
 
-        DB::statement('ALTER TABLE pilotage.jeu_hypotheses ADD CONSTRAINT chk_jeu_hypotheses_dates
+        DB::statement('ALTER TABLE pilotage_jeu_hypotheses ADD CONSTRAINT chk_jeu_hypotheses_dates
                        CHECK (date_fin >= date_debut)');
 
         // DERIVE — borne de duree maximale (AMB-L6-03, lecture d'architecte,
         // aucune exigence ne la fixe) : GET /pilotage/suivi-periode et
         // GET /pilotage/cascade ne sont PAS pagines, et repartition_mensuelle
         // porte une ligne par mois.
-        DB::statement("ALTER TABLE pilotage.jeu_hypotheses ADD CONSTRAINT chk_jeu_hypotheses_duree_max
-                       CHECK (date_fin < date_debut + INTERVAL '24 months')");
+        DB::statement('ALTER TABLE pilotage_jeu_hypotheses ADD CONSTRAINT chk_jeu_hypotheses_duree_max
+                       CHECK (date_fin < DATE_ADD(date_debut, INTERVAL 24 MONTH))');
 
         // Bornes STRICTES des deux cotes (EF-P6.2 : « taux strictement
         // compris entre 0 et 100 % »). Le zero est exclu : c'est un
         // DIVISEUR dans la cascade (RG-P18).
-        DB::statement('ALTER TABLE pilotage.jeu_hypotheses ADD CONSTRAINT chk_jeu_hypotheses_taux
+        DB::statement('ALTER TABLE pilotage_jeu_hypotheses ADD CONSTRAINT chk_jeu_hypotheses_taux
                        CHECK (taux_closing > 0 AND taux_closing < 1
                               AND taux_piste_offre > 0 AND taux_piste_offre < 1)');
 
-        DB::statement('ALTER TABLE pilotage.jeu_hypotheses ADD CONSTRAINT chk_jeu_hypotheses_rdv_moyens
+        DB::statement('ALTER TABLE pilotage_jeu_hypotheses ADD CONSTRAINT chk_jeu_hypotheses_rdv_moyens
                        CHECK (rdv_moyens_par_offre > 0)');
 
-        DB::statement("ALTER TABLE pilotage.jeu_hypotheses ADD CONSTRAINT chk_jeu_hypotheses_scenario
+        DB::statement("ALTER TABLE pilotage_jeu_hypotheses ADD CONSTRAINT chk_jeu_hypotheses_scenario
                        CHECK (scenario IN ('prudent', 'median', 'offensif'))");
 
-        DB::statement("ALTER TABLE pilotage.jeu_hypotheses ADD CONSTRAINT chk_jeu_hypotheses_statut
+        DB::statement("ALTER TABLE pilotage_jeu_hypotheses ADD CONSTRAINT chk_jeu_hypotheses_statut
                        CHECK (statut IN ('brouillon', 'en_validation', 'actif', 'archive'))");
 
         // RG-P14 : l'activation SUPPOSE la validation du directeur general.
-        DB::statement('ALTER TABLE pilotage.jeu_hypotheses ADD CONSTRAINT chk_jeu_hypotheses_validation
+        DB::statement('ALTER TABLE pilotage_jeu_hypotheses ADD CONSTRAINT chk_jeu_hypotheses_validation
                        CHECK ((valide_par IS NULL) = (valide_at IS NULL)
                               AND (statut NOT IN (\'actif\', \'archive\') OR valide_par IS NOT NULL))');
 
-        DB::statement('ALTER TABLE pilotage.jeu_hypotheses ADD CONSTRAINT chk_jeu_hypotheses_revision_de_id
-                       CHECK (revision_de_id IS NULL OR revision_de_id <> id)');
+        // En MySQL un CHECK ne peut pas referencer la colonne AUTO_INCREMENT id (erreur 3818) ;
+        // l'auto-reference (revision_de_id = id) est verifiee dans le trigger BEFORE UPDATE ci-dessous.
+        DB::unprepared(<<<'SQL'
+            CREATE TRIGGER trg_jeu_hypotheses_exclusion_ins BEFORE INSERT ON pilotage_jeu_hypotheses
+            FOR EACH ROW
+            BEGIN
+                IF NEW.statut = 'actif' AND EXISTS (
+                    SELECT 1 FROM pilotage_jeu_hypotheses
+                    WHERE filiale_id = NEW.filiale_id
+                      AND statut = 'actif'
+                      AND date_debut <= NEW.date_fin
+                      AND date_fin >= NEW.date_debut
+                ) THEN
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ex_jeu_hypotheses_periode_active: chevauchement de periodes actives interdit (RG-P14)';
+                END IF;
+            END
+        SQL);
 
-        // ADR-L6-02 — RG-P14 posee EN BASE. Exige btree_gist
-        // (2026_09_23_000415). Bornes fermees des deux cotes : une periode
-        // metier inclut son dernier jour.
-        DB::statement("ALTER TABLE pilotage.jeu_hypotheses
-                       ADD CONSTRAINT ex_jeu_hypotheses_periode_active
-                       EXCLUDE USING gist (
-                           filiale_id WITH =,
-                           daterange(date_debut, date_fin, '[]') WITH &&
-                       ) WHERE (statut = 'actif')");
+        DB::unprepared(<<<'SQL'
+            CREATE TRIGGER trg_jeu_hypotheses_exclusion_upd BEFORE UPDATE ON pilotage_jeu_hypotheses
+            FOR EACH ROW
+            BEGIN
+                IF NEW.revision_de_id IS NOT NULL AND NEW.revision_de_id = NEW.id THEN
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'chk_jeu_hypotheses_revision_de_id: revision_de_id ne peut pas pointer sur soi-meme';
+                END IF;
+                IF NEW.statut = 'actif' AND EXISTS (
+                    SELECT 1 FROM pilotage_jeu_hypotheses
+                    WHERE filiale_id = NEW.filiale_id
+                      AND statut = 'actif'
+                      AND id <> NEW.id
+                      AND date_debut <= NEW.date_fin
+                      AND date_fin >= NEW.date_debut
+                ) THEN
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ex_jeu_hypotheses_periode_active: chevauchement de periodes actives interdit (RG-P14)';
+                END IF;
+            END
+        SQL);
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('pilotage.jeu_hypotheses');
+        Schema::dropIfExists('pilotage_jeu_hypotheses');
     }
 };

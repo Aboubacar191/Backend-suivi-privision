@@ -15,7 +15,7 @@ use Modules\Core\Services\AffectationPiste;
 use Tests\TestCase;
 
 /**
- * ARCHI-L2 § modele_donnees « core.affectation_piste » — RG-02, EF-7.2,
+ * ARCHI-L2 § modele_donnees « core_affectation_piste » — RG-02, EF-7.2,
  * EF-7.6. CA-33.
  */
 class AffectationPisteTest extends TestCase

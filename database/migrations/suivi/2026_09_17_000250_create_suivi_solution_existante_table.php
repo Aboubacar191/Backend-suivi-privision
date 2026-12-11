@@ -1,8 +1,8 @@
 <?php
 
-// ARCHI-L3 § modele_donnees « suivi.solution_existante » —
+// ARCHI-L3 § modele_donnees « suivi_solution_existante » —
 // docs/schema-donnees.md lignes 498-499. Solutions EN PLACE chez le tiers, a
-// ne jamais confondre avec core.piste_categorie_solution (ce qui est VISE).
+// ne jamais confondre avec core_piste_categorie_solution (ce qui est VISE).
 // Nature Commerciale.
 //
 // SIGNALE (AMB-L3-02, cf rapport de livraison) : docs/api.md n'expose aucune
@@ -10,8 +10,8 @@
 // nommement ; ses routes restent a publier (mission API-L3 separee).
 //
 // AUCUNE FK vers le schema pilotage. Le rapprochement solution installee /
-// offre passe par core.categorie_solution, jamais par une FK directe vers
-// pilotage.ligne_offre.
+// offre passe par core_categorie_solution, jamais par une FK directe vers
+// pilotage_ligne_offre.
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
@@ -21,19 +21,19 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('suivi.solution_existante', function (Blueprint $table) {
+        Schema::create('suivi_solution_existante', function (Blueprint $table) {
             $table->id();
 
-            $table->foreignId('filiale_id')->constrained('core.filiale');
-            $table->foreignId('tiers_id')->constrained('core.tiers');
-            $table->foreignId('categorie_solution_id')->constrained('core.categorie_solution');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
+            $table->foreignId('tiers_id')->constrained('core_tiers');
+            $table->foreignId('categorie_solution_id')->constrained('core_categorie_solution');
 
             $table->text('detail')->nullable();
             $table->date('date_acquisition')->nullable(); // date metier sans heure
             $table->string('fournisseur', 150)->nullable();
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -47,6 +47,6 @@ return new class extends Migration
 
     public function down(): void
     {
-        Schema::dropIfExists('suivi.solution_existante');
+        Schema::dropIfExists('suivi_solution_existante');
     }
 };

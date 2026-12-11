@@ -69,7 +69,7 @@ class EcritureAffectationLotRequest extends FormRequest
         return function (string $attribute, mixed $value, Closure $fail): void {
             $filialeId = $this->user()?->filiale_id;
 
-            $existe = $filialeId !== null && DB::table('core.utilisateur')
+            $existe = $filialeId !== null && DB::table('core_utilisateur')
                 ->where('id', $value)
                 ->where('actif', true)
                 ->where('filiale_id', $filialeId)

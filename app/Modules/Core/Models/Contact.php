@@ -10,7 +10,7 @@ use Modules\Core\Enums\NatureCloisonnement;
 use Modules\Core\Models\Concerns\AppartientAFiliale;
 
 /**
- * ARCHI-L2 § modele_donnees « core.contact » — docs/schema-donnees.md
+ * ARCHI-L2 § modele_donnees « core_contact » — docs/schema-donnees.md
  * lignes 216-217.
  *
  * SUPPRESSION PHYSIQUE : interdite par construction (actif = false est la
@@ -36,7 +36,7 @@ class Contact extends Model
     /** @use HasFactory<ContactFactory> */
     use HasFactory;
 
-    protected $table = 'core.contact';
+    protected $table = 'core_contact';
 
     protected $fillable = [
         'filiale_id',
@@ -112,18 +112,4 @@ class Contact extends Model
         return $this->belongsTo(Utilisateur::class, 'updated_by');
     }
 
-    /**
-     * ARCHI-L2 § ADR-L2-02 — un contact n'a pas de titulaire propre : son
-     * acces se DERIVE de celui du tiers auquel il appartient (meme titulaire,
-     * meme equipe). Predicats du MODELE, appeles depuis ContactPolicy.
-     */
-    public function appartientAuTitulaire(Utilisateur $utilisateur): bool
-    {
-        return $this->tiers?->titulaire_id === $utilisateur->getKey();
-    }
-
-    public function releveDeLequipe(?int $equipeId): bool
-    {
-        return $equipeId !== null && $this->tiers?->titulaire?->equipe_id === $equipeId;
-    }
 }

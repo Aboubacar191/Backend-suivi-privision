@@ -10,7 +10,7 @@ use Modules\Core\Enums\NatureCloisonnement;
 use Modules\Core\Models\Concerns\AppartientAFiliale;
 
 /**
- * ARCHI-L4 § modele_donnees « core.parametre_filiale » —
+ * ARCHI-L4 § modele_donnees « core_parametre_filiale » —
  * docs/schema-donnees.md lignes 123-178. Bloc [A MIGRER], VALIDE MOA le
  * 14/09/2026. L4 est le PREMIER lot qui en a besoin (seuil_validation_devis_
  * niveau_1 et _2, RG-31) et la migre EN ENTIER, avec sa liste blanche
@@ -44,7 +44,7 @@ class ParametreFiliale extends Model
     /** @use HasFactory<ParametreFilialeFactory> */
     use HasFactory;
 
-    protected $table = 'core.parametre_filiale';
+    protected $table = 'core_parametre_filiale';
 
     protected $fillable = [
         'filiale_id',

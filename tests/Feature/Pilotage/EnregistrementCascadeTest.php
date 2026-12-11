@@ -17,7 +17,7 @@ use Tests\TestCase;
 
 /**
  * ADR-L6-04, seuils_qualite.ecrivains_de_cascade_calculee = 1 — SEUL
- * ECRIVAIN de pilotage.cascade_calculee. CalculCascade N'ECRIT RIEN.
+ * ECRIVAIN de pilotage_cascade_calculee. CalculCascade N'ECRIT RIEN.
  */
 class EnregistrementCascadeTest extends TestCase
 {

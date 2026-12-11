@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L1 § modele_donnees « core.module_filiale ». Table lue a CHAQUE
+// ARCHI-L1 § modele_donnees « core_module_filiale ». Table lue a CHAQUE
 // requete portant sur une route de module (CA-18, RGL1-02). 'core' n'y
 // figure pas : core est toujours actif, une ligne core serait un etat qui ne
 // peut pas exister. L'absence de ligne et actif=false valent la meme chose :
@@ -15,14 +15,14 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('core.module_filiale', function (Blueprint $table) {
+        Schema::create('core_module_filiale', function (Blueprint $table) {
             $table->id();
 
-            $table->foreignId('filiale_id')->constrained('core.filiale');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
             $table->string('module', 20);
             $table->boolean('actif')->default(false);
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -32,12 +32,12 @@ return new class extends Migration
             $table->index('updated_by');
         });
 
-        DB::statement("ALTER TABLE core.module_filiale ADD CONSTRAINT chk_module_filiale_module
+        DB::statement("ALTER TABLE core_module_filiale ADD CONSTRAINT chk_module_filiale_module
                        CHECK (module IN ('suivi', 'pilotage'))");
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('core.module_filiale');
+        Schema::dropIfExists('core_module_filiale');
     }
 };

@@ -10,7 +10,7 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L5 § modele_donnees « pilotage.option_critere » —
+ * ARCHI-L5 § modele_donnees « pilotage_option_critere » —
  * docs/schema-donnees.md lignes 555-556. EF-P4.1, RG-P06.
  *
  * points est borne EN LIGNE seulement (0..100) : la somme = 100 est une
@@ -35,7 +35,7 @@ class OptionCritere extends Model
 {
     use AppartientAFiliale;
 
-    protected $table = 'pilotage.option_critere';
+    protected $table = 'pilotage_option_critere';
 
     protected $fillable = [
         'filiale_id',

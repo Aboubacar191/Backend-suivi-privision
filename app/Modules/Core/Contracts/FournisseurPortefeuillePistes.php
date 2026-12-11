@@ -5,11 +5,11 @@ namespace Modules\Core\Contracts;
 /**
  * ARCHI-L1 § contrats_reportes.RG_23_et_EF_1_7, ADR-L1-07 — RG-23, EF-1.7.
  *
- * core.piste et core.affectation_piste n'existent pas en L1 (lot L2) : cette
+ * core_piste et core_affectation_piste n'existent pas en L1 (lot L2) : cette
  * interface pose le CONTRAT sans en simuler l'implementation. Le repli par
  * defaut de L1 est Modules\Core\Services\Repli\PortefeuillePistesIndisponible,
  * liee dans CoreServiceProvider ; Modules\Core (L2) la remplacera par une
- * implementation reelle des que core.piste existe.
+ * implementation reelle des que core_piste existe.
  *
  * LE TYPE PORTE LA DISTINCTION (?int, jamais int ni bool) : null signifie
  * « je ne peux pas repondre », 0 signifie « j'ai compte, il n'y en a pas ».

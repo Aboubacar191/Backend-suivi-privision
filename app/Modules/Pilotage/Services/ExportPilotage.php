@@ -82,19 +82,19 @@ final class ExportPilotage
     private function requetePipelineExport(Utilisateur $utilisateur, Filiale $filiale, array $filtres): Builder
     {
         return Piste::visiblesPar($utilisateur)
-            ->where('core.piste.filiale_id', $filiale->getKey())
+            ->where('core_piste.filiale_id', $filiale->getKey())
             ->whereExists(function ($sous): void {
                 $sous->selectRaw('1')
-                    ->from('pilotage.entree_pipeline')
-                    ->whereColumn('pilotage.entree_pipeline.piste_id', 'core.piste.id');
+                    ->from('pilotage_entree_pipeline')
+                    ->whereColumn('pilotage_entree_pipeline.piste_id', 'core_piste.id');
             })
             ->when($filtres['statut'] !== null, fn ($r) => $r->where('statut', $filtres['statut']))
             ->when($filtres['commercial_id'] !== null, fn ($r) => $r->where('porteur_id', $filtres['commercial_id']))
             ->when($filtres['ligne_offre_id'] !== null, fn ($r) => $r->whereExists(function ($sous) use ($filtres): void {
                 $sous->selectRaw('1')
-                    ->from('pilotage.entree_pipeline')
-                    ->whereColumn('pilotage.entree_pipeline.piste_id', 'core.piste.id')
-                    ->where('pilotage.entree_pipeline.ligne_offre_id', $filtres['ligne_offre_id']);
+                    ->from('pilotage_entree_pipeline')
+                    ->whereColumn('pilotage_entree_pipeline.piste_id', 'core_piste.id')
+                    ->where('pilotage_entree_pipeline.ligne_offre_id', $filtres['ligne_offre_id']);
             }))
             ->with(['tiers', 'porteur']);
     }
@@ -175,7 +175,7 @@ final class ExportPilotage
      * /pilotage/cascade (Modules\Pilotage\Http\Controllers\
      * CascadeController::show) pour le jeu resolu par l'appelant (meme
      * regle que CascadeController — ?jeu_id ou jeu 'actif' couvrant
-     * aujourd'hui, ARB-L7-06) : pilotage.cascade_calculee, BORNEE PAR
+     * aujourd'hui, ARB-L7-06) : pilotage_cascade_calculee, BORNEE PAR
      * CONSTRUCTION (autant de lignes que la filiale a de lignes d'offre,
      * PLUS la ligne de total dont ligne_offre_id est NULL).
      */
@@ -214,7 +214,7 @@ final class ExportPilotage
     /**
      * x-exports « pilotage : suivi mensuel » (EF-P8.6). MEMES LIGNES que GET
      * /pilotage/suivi-periode pour le jeu resolu (meme regle qu'ARB-L7-06) :
-     * pilotage.suivi_periode, BORNEE PAR CONSTRUCTION (autant de lignes que
+     * pilotage_suivi_periode, BORNEE PAR CONSTRUCTION (autant de lignes que
      * la duree du jeu compte de mois).
      */
     public function suiviMensuel(Utilisateur $utilisateur, Filiale $filiale, JeuHypotheses $jeu, ?string $ip): StreamedResponse

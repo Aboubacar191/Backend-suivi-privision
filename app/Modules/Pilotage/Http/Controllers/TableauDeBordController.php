@@ -5,7 +5,9 @@ namespace Modules\Pilotage\Http\Controllers;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Modules\Core\Http\Controllers\ControllerAbstrait;
+use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Utilisateur;
 use Modules\Pilotage\Http\Controllers\Concerns\ResoutJeuHypotheses;
 use Modules\Pilotage\Http\Resources\EvolutionMensuelleResource;
@@ -13,6 +15,7 @@ use Modules\Pilotage\Http\Resources\TableauBordCommercialPilotageResource;
 use Modules\Pilotage\Http\Resources\TableauBordDirectionPilotageResource;
 use Modules\Pilotage\Http\Resources\TableauBordResponsablePilotageResource;
 use Modules\Pilotage\Services\CycleVieJeuHypotheses;
+use Modules\Pilotage\Services\SynthesePdf;
 use Modules\Pilotage\Services\TableauDeBord;
 
 /**
@@ -34,6 +37,7 @@ class TableauDeBordController extends ControllerAbstrait
     public function __construct(
         private readonly TableauDeBord $service,
         private readonly CycleVieJeuHypotheses $cycleVie,
+        private readonly SynthesePdf $synthesePdf,
     ) {}
 
     /**
@@ -129,6 +133,42 @@ class TableauDeBordController extends ControllerAbstrait
         $resultat = $this->service->direction($jeu->filiale, $jeu, $filtres);
 
         return (new TableauBordDirectionPilotageResource($resultat))->response();
+    }
+
+    /**
+     * API-L7 operationId=telechargerSyntheseDirectionPdf — AJOUTE le
+     * 2026-10-05 (ecran « Synthese PDF », decision utilisateur). MEME
+     * POLICY, MEME RESOLUTION DE JEU, MEMES FILTRES que direction()
+     * ci-dessus : seule la sortie differe (PDF binaire, jamais reecrite
+     * depuis une seconde source — Modules\Pilotage\Services\SynthesePdf
+     * appelle le MEME TableauDeBord::direction()).
+     */
+    public function directionPdf(Request $request): Response
+    {
+        $this->authorize('voirDirection', TableauDeBord::class);
+
+        $donnees = $request->validate([
+            'jeu_id' => ['sometimes', 'integer', 'min:1'],
+            'categorie_solution_id' => ['sometimes', 'integer', 'min:1'],
+        ]);
+
+        $jeu = $this->resoudreJeuPourLecture($this->cycleVie, $donnees['jeu_id'] ?? null);
+
+        $filtres = [
+            'jeu_id' => $donnees['jeu_id'] ?? null,
+            'categorie_solution_id' => isset($donnees['categorie_solution_id']) ? (int) $donnees['categorie_solution_id'] : null,
+        ];
+
+        /** @var Filiale $filiale */
+        $filiale = $jeu->filiale;
+
+        return $this->synthesePdf->direction(
+            $filiale,
+            $jeu,
+            $filtres,
+            $this->utilisateurCourant($request)->getKey(),
+            $request->ip(),
+        );
     }
 
     /**

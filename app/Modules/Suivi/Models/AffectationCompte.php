@@ -16,7 +16,7 @@ use Modules\Core\Models\Utilisateur;
 use Modules\Core\Policies\Concerns\RolesCumules;
 
 /**
- * ARCHI-L3 § modele_donnees « suivi.affectation_compte » —
+ * ARCHI-L3 § modele_donnees « suivi_affectation_compte » —
  * docs/schema-donnees.md lignes 439-444. Table maitresse du portefeuille de
  * comptes (EF-5.x). RG-27 (un seul titulaire actif par tiers, verrouille par
  * un index unique partiel), RG-28 (objectif et echeance obligatoires).
@@ -48,7 +48,7 @@ class AffectationCompte extends Model
     use HasFactory;
 
     /**
-     * ARCHI-L3 § modele_donnees « suivi.affectation_compte » — partition des
+     * ARCHI-L3 § modele_donnees « suivi_affectation_compte » — partition des
      * six statuts en ACTIFS et TERMINAUX (RG-27). Source UNIQUE de la
      * definition, reprise par l'index unique partiel de la migration, par
      * Suivi\Services\AffectationCompte et par Suivi\Services\ComptesDetenus
@@ -61,7 +61,7 @@ class AffectationCompte extends Model
     /** @var list<string> */
     public const STATUTS_TERMINAUX = ['cloturee_succes', 'cloturee_sans_suite', 'reaffectee'];
 
-    protected $table = 'suivi.affectation_compte';
+    protected $table = 'suivi_affectation_compte';
 
     protected $fillable = [
         'filiale_id',
@@ -154,8 +154,8 @@ class AffectationCompte extends Model
             if (RolesCumules::unRoleParmi($utilisateur, ['responsable_commercial']) && $utilisateur->equipe_id !== null) {
                 $requete->orWhereExists(function ($sous) use ($utilisateur): void {
                     $sous->selectRaw('1')
-                        ->from('core.utilisateur as u')
-                        ->whereColumn('u.id', 'suivi.affectation_compte.commercial_id')
+                        ->from('core_utilisateur as u')
+                        ->whereColumn('u.id', 'suivi_affectation_compte.commercial_id')
                         ->where('u.equipe_id', $utilisateur->equipe_id);
                 });
             }

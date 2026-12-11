@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L4 § modele_donnees « suivi.modele_devis » —
+// ARCHI-L4 § modele_donnees « suivi_modele_devis » —
 // docs/schema-donnees.md ligne 527-528. Entete, pied, mentions legales et
 // logo du document PDF d'une filiale.
 //
@@ -25,18 +25,18 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('suivi.modele_devis', function (Blueprint $table) {
+        Schema::create('suivi_modele_devis', function (Blueprint $table) {
             $table->id();
 
-            $table->foreignId('filiale_id')->unique()->constrained('core.filiale');
+            $table->foreignId('filiale_id')->unique()->constrained('core_filiale');
 
             $table->text('entete')->nullable();
             $table->text('pied')->nullable();
             $table->text('mentions_legales')->nullable();
             $table->string('logo_path')->nullable();
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -47,6 +47,6 @@ return new class extends Migration
 
     public function down(): void
     {
-        Schema::dropIfExists('suivi.modele_devis');
+        Schema::dropIfExists('suivi_modele_devis');
     }
 };

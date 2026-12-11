@@ -25,7 +25,7 @@ use Modules\Pilotage\Services\ValeurPiste;
  * valeur connue, rendue par Pilotage\Services\ValeurPiste — inchangee par la
  * sortie du pipeline elle-meme. date = sortieLe TRANSPORTE, jamais now().
  * L'exclusion de la prevision (EF-P5.8) est DERIVEE du statut de
- * core.piste, jamais d'un drapeau de pilotage.
+ * core_piste, jamais d'un drapeau de pilotage.
  *
  * File 'default', connexion suivant QUEUE_CONNECTION (jamais figee en dur),
  * tries = 5, backoff [10, 60, 300, 900]. Un echec ne bloque JAMAIS

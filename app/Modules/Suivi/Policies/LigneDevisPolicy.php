@@ -10,7 +10,7 @@ use Modules\Core\Policies\Concerns\RolesCumules;
  * ARCHI-L4 § ADR-L4-08 — « une ligne n'a pas de droit propre, elle herite
  * de son devis » (API-L4, GET/PUT /suivi/devis/{id}/lignes) : les DEUX
  * methodes operent sur le DEVIS PARENT (Modules\Core\Models\Devis), jamais
- * sur une instance de suivi.ligne_devis. Enregistree sur LigneDevis::class
+ * sur une instance de suivi_ligne_devis. Enregistree sur LigneDevis::class
  * dans SuiviServiceProvider ; l'appel se fait par
  * `authorize('viewAny'|'update', [LigneDevis::class, $devis])`
  * (Illuminate\Auth\Access\Gate::callPolicyMethod retire le marqueur de

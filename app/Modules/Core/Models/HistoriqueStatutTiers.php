@@ -10,7 +10,7 @@ use Modules\Core\Enums\NatureCloisonnement;
 use Modules\Core\Models\Concerns\AppartientAFiliale;
 
 /**
- * ARCHI-L2 § modele_donnees « core.historique_statut_tiers » —
+ * ARCHI-L2 § modele_donnees « core_historique_statut_tiers » —
  * docs/schema-donnees.md lignes 215-216. ADR-L2-04 (AMB-L2-03) : la DEMANDE
  * de conversion prospect -> client est une ligne de cette table a
  * valide_par NULL ; tiers.statut ne bascule qu'a la validation.
@@ -38,7 +38,7 @@ class HistoriqueStatutTiers extends Model
 {
     use AppartientAFiliale;
 
-    protected $table = 'core.historique_statut_tiers';
+    protected $table = 'core_historique_statut_tiers';
 
     protected $fillable = [
         'filiale_id',
@@ -127,16 +127,27 @@ class HistoriqueStatutTiers extends Model
 
     /**
      * ADR-L2-04 point (5) — toute lecture destinee a l'AFFICHAGE ou au
-     * COMPTAGE filtre valide_par IS NOT NULL : sans ce scope, une demande de
-     * conversion EN ATTENTE (fait non encore survenu) serait comptee comme
-     * une conversion averee. C'est LUI qui doit etre utilise, jamais un
-     * where ecrit a la main.
+     * COMPTAGE exclut la demande de conversion EN ATTENTE (nouveau_statut =
+     * 'client' ET valide_par NULL, fait non encore survenu) : sans ce
+     * filtre, elle serait comptee comme une conversion averee. C'est LUI qui
+     * doit etre utilise, jamais un where ecrit a la main.
+     *
+     * RG-26 (ajout) — valide_par NULL n'a CE sens-la (« demande en attente »)
+     * que pour nouveau_statut = 'client' (seul write-path qui le produit
+     * avant cet ajout, Core\Services\ConversionTiers::demander()). Pour
+     * toute AUTRE valeur de nouveau_statut, valide_par NULL signifie
+     * « bascule automatique, aucun acteur humain » (Core\Services\
+     * TransitionStatutTiers::basculerAncienClient()) : un fait deja survenu,
+     * jamais une demande en suspens. Un blanket whereNotNull('valide_par')
+     * aurait cache cette ligne, alors qu'elle n'a rien a valider.
      *
      * @param  Builder<self>  $query
      * @return Builder<self>
      */
     public function scopeValides(Builder $query): Builder
     {
-        return $query->whereNotNull('valide_par');
+        return $query->where(function (Builder $sous): void {
+            $sous->whereNotNull('valide_par')->orWhere('nouveau_statut', '!=', 'client');
+        });
     }
 }

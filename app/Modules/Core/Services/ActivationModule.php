@@ -52,7 +52,7 @@ class ActivationModule
     /**
      * ARCHI-L7-ADDENDUM, ADR-L7-11 decision (2) — INTERSECTION de
      * $filialeIds avec les filiales ou $module est actif, en AU PLUS UNE
-     * requete SQL sur core.module_filiale, quel que soit le nombre de
+     * requete SQL sur core_module_filiale, quel que soit le nombre de
      * filiales (seuils_qualite.requetes_sql_d_activation_pour_N_filiales = 1,
      * ET-P03 plafonne a 10). JAMAIS une boucle sur estActif() : dix
      * filiales en cache froid couteraient dix requetes, la moitie du budget

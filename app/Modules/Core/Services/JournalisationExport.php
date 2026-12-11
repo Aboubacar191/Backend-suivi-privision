@@ -61,7 +61,7 @@ final class JournalisationExport
      * ecritures_de_pilotage_dans_une_table_core (les deux modules injectent
      * ce service, ils ne nomment aucune table de core).
      *
-     * $filialeId EST TOUJOURS FOURNI, JAMAIS NULL : core.journal_audit porte
+     * $filialeId EST TOUJOURS FOURNI, JAMAIS NULL : core_journal_audit porte
      * chk_journal_audit_objet CHECK ((objet_type IS NULL) = (objet_id IS
      * NULL)) — objet_type ('la ressource') et objet_id doivent etre
      * simultanement presents ou absents, EXACTEMENT le patron deja suivi par
@@ -72,9 +72,13 @@ final class JournalisationExport
      * jamais une consolidation) : c'est l'ancre la plus naturelle, absente
      * de tout risque de violer la contrainte.
      *
+     * $format : AJOUTE le 2026-10-05 pour Modules\Pilotage\Services\SynthesePdf
+     * (seul appelant a passer 'pdf' — les huit exports XLSX existants
+     * n'appellent jamais ce parametre, leur defaut 'xlsx' reste inchange).
+     *
      * @param  array<string, mixed>  $filtres
      */
-    public function journaliser(?int $utilisateurId, string $ressource, int $filialeId, array $filtres, int $nombreLignes, ?string $ip): void
+    public function journaliser(?int $utilisateurId, string $ressource, int $filialeId, array $filtres, int $nombreLignes, ?string $ip, string $format = 'xlsx'): void
     {
         $this->journalAudit->enregistrer(
             utilisateurId: $utilisateurId,
@@ -82,7 +86,7 @@ final class JournalisationExport
             objetType: $ressource,
             objetId: $filialeId,
             avant: null,
-            apres: ['filtres' => $filtres, 'nombre_lignes' => $nombreLignes, 'format' => 'xlsx'],
+            apres: ['filtres' => $filtres, 'nombre_lignes' => $nombreLignes, 'format' => $format],
             ip: $ip,
         );
     }
@@ -90,10 +94,12 @@ final class JournalisationExport
     /**
      * ADR-L4-07 (regle recopiee mot pour mot par ADR-L7-04) — LE NOM DE
      * FICHIER EST RECONSTRUIT COTE SERVEUR, jamais a partir d'une entree
-     * client : <ressource>-<code_filiale_ou_groupe>-<AAAAMMJJ>.xlsx.
+     * client : <ressource>-<code_filiale_ou_groupe>-<AAAAMMJJ>.<extension>.
+     * $extension AJOUTE le 2026-10-05 (defaut 'xlsx' inchange) pour
+     * Modules\Pilotage\Services\SynthesePdf, seul appelant a passer 'pdf'.
      */
-    public function nomFichier(string $ressource, string $codeFilialeOuGroupe, Carbon $jourDeReference): string
+    public function nomFichier(string $ressource, string $codeFilialeOuGroupe, Carbon $jourDeReference, string $extension = 'xlsx'): string
     {
-        return sprintf('%s-%s-%s.xlsx', $ressource, $codeFilialeOuGroupe, $jourDeReference->format('Ymd'));
+        return sprintf('%s-%s-%s.%s', $ressource, $codeFilialeOuGroupe, $jourDeReference->format('Ymd'), $extension);
     }
 }

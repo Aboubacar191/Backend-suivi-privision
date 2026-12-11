@@ -12,7 +12,7 @@ use Modules\Core\Models\Piste;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L5 § modele_donnees « pilotage.entree_pipeline » —
+ * ARCHI-L5 § modele_donnees « pilotage_entree_pipeline » —
  * docs/schema-donnees.md lignes 558-563. RG-P03, RG-P04, RG-P05, EF-P3.4,
  * EF-P3.6, EF-P5.3. TABLE CENTRALE DU LOT : c'est elle qui porte le gel de
  * RG-P04.
@@ -51,7 +51,7 @@ class EntreePipeline extends Model
 {
     use AppartientAFiliale;
 
-    protected $table = 'pilotage.entree_pipeline';
+    protected $table = 'pilotage_entree_pipeline';
 
     protected $fillable = [
         'filiale_id',

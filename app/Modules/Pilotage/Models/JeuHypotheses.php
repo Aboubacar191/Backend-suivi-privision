@@ -14,7 +14,7 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L6 § modele_donnees « pilotage.jeu_hypotheses » —
+ * ARCHI-L6 § modele_donnees « pilotage_jeu_hypotheses » —
  * docs/schema-donnees.md lignes 577-583. EF-P6.1, EF-P6.2, EF-P6.5, EF-P6.6,
  * EF-P6.7, EF-P6.9, RG-P14, RG-P19, RG-P20. TABLE CENTRALE DU LOT.
  *
@@ -40,6 +40,7 @@ use Modules\Core\Models\Utilisateur;
  * @property string $statut
  * @property int|null $valide_par
  * @property Carbon|null $valide_at
+ * @property string|null $commentaire
  * @property int|null $revision_de_id
  * @property int|null $created_by
  * @property int|null $updated_by
@@ -51,7 +52,7 @@ class JeuHypotheses extends Model
     /** @use HasFactory<JeuHypothesesFactory> */
     use HasFactory;
 
-    protected $table = 'pilotage.jeu_hypotheses';
+    protected $table = 'pilotage_jeu_hypotheses';
 
     protected $fillable = [
         'filiale_id',
@@ -66,6 +67,7 @@ class JeuHypotheses extends Model
         'statut',
         'valide_par',
         'valide_at',
+        'commentaire',
         'revision_de_id',
         'created_by',
         'updated_by',

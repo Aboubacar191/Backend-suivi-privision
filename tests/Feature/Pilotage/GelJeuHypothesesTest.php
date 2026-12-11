@@ -15,7 +15,7 @@ use Tests\TestCase;
 /**
  * ADR-L6-05 (FAMILLE 1), EF-P6.6 — preuve, contre PostgreSQL reel, que le
  * trigger trg_jeu_hypotheses_gel refuse EN BASE toute modification des
- * colonnes gelees de pilotage.jeu_hypotheses des que le jeu a quitte
+ * colonnes gelees de pilotage_jeu_hypotheses des que le jeu a quitte
  * 'brouillon', et que LE GEL EST PAR COLONNE : statut, valide_par,
  * valide_at, updated_by et updated_at restent modifiables.
  *
@@ -56,7 +56,7 @@ class GelJeuHypothesesTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_jeu_fige');
 
-        DB::statement('UPDATE pilotage.jeu_hypotheses SET objectif_ca = ? WHERE id = ?', [999_000_000, $jeu->id]);
+        DB::statement('UPDATE pilotage_jeu_hypotheses SET objectif_ca = ? WHERE id = ?', [999_000_000, $jeu->id]);
     }
 
     #[DataProvider('statutsNonBrouillonProvider')]
@@ -67,7 +67,7 @@ class GelJeuHypothesesTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_jeu_fige');
 
-        DB::statement('UPDATE pilotage.jeu_hypotheses SET date_fin = ? WHERE id = ?', ['2030-01-01', $jeu->id]);
+        DB::statement('UPDATE pilotage_jeu_hypotheses SET date_fin = ? WHERE id = ?', ['2030-01-01', $jeu->id]);
     }
 
     #[DataProvider('statutsNonBrouillonProvider')]
@@ -78,7 +78,7 @@ class GelJeuHypothesesTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_jeu_fige');
 
-        DB::statement('UPDATE pilotage.jeu_hypotheses SET taux_closing = ? WHERE id = ?', ['0.4000', $jeu->id]);
+        DB::statement('UPDATE pilotage_jeu_hypotheses SET taux_closing = ? WHERE id = ?', ['0.4000', $jeu->id]);
     }
 
     public function test_le_trigger_accepte_la_modification_de_statut_et_valide_par_sur_un_jeu_en_validation(): void
@@ -87,7 +87,7 @@ class GelJeuHypothesesTest extends TestCase
         $valideur = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
 
         DB::statement(
-            'UPDATE pilotage.jeu_hypotheses SET statut = ?, valide_par = ?, valide_at = ? WHERE id = ?',
+            'UPDATE pilotage_jeu_hypotheses SET statut = ?, valide_par = ?, valide_at = ? WHERE id = ?',
             ['actif', $valideur->id, now(), $jeu->id]
         );
 

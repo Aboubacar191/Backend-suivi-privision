@@ -55,7 +55,11 @@ class ActivitesHttpTest extends TestCase
     /**
      * CA-34 — une activite datee dans le futur est refusee (422).
      */
-    public function test_ca34_une_activite_datee_dans_le_futur_est_refusee(): void
+    /**
+     * Contrainte « jamais dans le futur » revoquee (audit du 2026-12-02) :
+     * une activite planifiee a l'avance est desormais acceptee.
+     */
+    public function test_une_activite_datee_dans_le_futur_est_acceptee(): void
     {
         $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
             ->postJson('/api/v1/activites', [
@@ -65,8 +69,7 @@ class ActivitesHttpTest extends TestCase
                 'objet' => 'Appel de suivi',
             ]);
 
-        $reponse->assertStatus(422);
-        $reponse->assertJsonPath('code', 'date_activite_future');
+        $reponse->assertStatus(201);
     }
 
     public function test_creation_dune_activite_sans_piste_ni_tiers_est_refusee(): void
@@ -193,6 +196,107 @@ class ActivitesHttpTest extends TestCase
         $patch->assertJsonPath('objet', 'Objet mis a jour');
     }
 
+    /**
+     * Audit du 2026-12-02 — pas de suppression (RG-22), mais une activite
+     * PLANIFIEE peut etre annulee via le meme PATCH, aiguille par le
+     * controleur vers EnregistrementActivite::annuler().
+     */
+    public function test_une_activite_planifiee_est_annulable_via_patch(): void
+    {
+        $activite = Activite::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->tiers->getKey(),
+            'auteur_id' => $this->commercial->getKey(),
+            'statut' => 'planifie',
+            'date_heure' => now()->addDay(),
+        ]);
+
+        $patch = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->patchJson('/api/v1/activites/'.$activite->getKey(), [
+                'statut' => 'annulee',
+                'motif_annulation' => 'Client indisponible, report a definir',
+            ]);
+
+        $patch->assertOk();
+        $patch->assertJsonPath('statut', 'annulee');
+        $patch->assertJsonPath('motif_annulation', 'Client indisponible, report a definir');
+    }
+
+    public function test_annuler_une_activite_sans_motif_est_refuse_en_422(): void
+    {
+        $activite = Activite::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->tiers->getKey(),
+            'auteur_id' => $this->commercial->getKey(),
+            'statut' => 'planifie',
+            'date_heure' => now()->addDay(),
+        ]);
+
+        $patch = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->patchJson('/api/v1/activites/'.$activite->getKey(), ['statut' => 'annulee']);
+
+        $patch->assertStatus(422);
+    }
+
+    public function test_annuler_une_activite_deja_realisee_est_refuse_en_403(): void
+    {
+        $activite = Activite::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->tiers->getKey(),
+            'auteur_id' => $this->commercial->getKey(),
+            'statut' => 'realisee',
+            'date_heure' => now()->subHour(),
+        ]);
+
+        $patch = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->patchJson('/api/v1/activites/'.$activite->getKey(), [
+                'statut' => 'annulee',
+                'motif_annulation' => 'Trop tard',
+            ]);
+
+        $patch->assertStatus(403);
+        $patch->assertJsonPath('code', 'activite_non_annulable');
+    }
+
+    /**
+     * Audit du 2026-12-02 — une activite planifiee « en retard » (date
+     * passee, jamais confirmee) peut etre confirmee comme realisee via le
+     * meme PATCH.
+     */
+    public function test_une_activite_planifiee_en_retard_est_confirmable_realisee_via_patch(): void
+    {
+        $activite = Activite::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->tiers->getKey(),
+            'auteur_id' => $this->commercial->getKey(),
+            'statut' => 'planifie',
+            'date_heure' => now()->subDay(),
+        ]);
+
+        $patch = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->patchJson('/api/v1/activites/'.$activite->getKey(), ['statut' => 'realisee']);
+
+        $patch->assertOk();
+        $patch->assertJsonPath('statut', 'realisee');
+    }
+
+    public function test_confirmer_realisee_une_activite_deja_annulee_est_refuse_en_403(): void
+    {
+        $activite = Activite::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->tiers->getKey(),
+            'auteur_id' => $this->commercial->getKey(),
+            'statut' => 'annulee',
+            'date_heure' => now()->subDay(),
+        ]);
+
+        $patch = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->patchJson('/api/v1/activites/'.$activite->getKey(), ['statut' => 'realisee']);
+
+        $patch->assertStatus(403);
+        $patch->assertJsonPath('code', 'activite_non_realisable');
+    }
+
     public function test_aucune_route_delete_sur_activites(): void
     {
         $activite = Activite::factory()->create([
@@ -205,6 +309,65 @@ class ActivitesHttpTest extends TestCase
             ->deleteJson('/api/v1/activites/'.$activite->getKey());
 
         $this->assertContains($reponse->status(), [404, 405]);
+    }
+
+    // -----------------------------------------------------------------
+    // GET /activites/{id} — ajout du 2026-12-02 (audit activite-detail) :
+    // aucune lecture unitaire n'existait, la fiche detail du front
+    // recuperait une page de 100 activites et cherchait la sienne dedans.
+    // ActivitePolicy::view() est reutilisee telle quelle (deja livree,
+    // jamais appelee par un controleur avant cet ajout).
+    // -----------------------------------------------------------------
+
+    public function test_show_rend_lactivite_demandee(): void
+    {
+        $activite = Activite::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->tiers->getKey(),
+            'type_activite_id' => $this->typeActivite->getKey(),
+            'auteur_id' => $this->commercial->getKey(),
+            'objet' => 'Appel de qualification',
+        ]);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->getJson('/api/v1/activites/'.$activite->getKey());
+
+        $reponse->assertOk();
+        $reponse->assertJsonPath('id', $activite->getKey());
+        $reponse->assertJsonPath('objet', 'Appel de qualification');
+    }
+
+    public function test_show_refuse_une_activite_hors_perimetre(): void
+    {
+        $collegue = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
+        $collegue->assignRole('commercial');
+
+        $pisteDuCollegueSeul = Piste::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->tiers->getKey(),
+            'porteur_id' => $collegue->getKey(),
+        ]);
+
+        $activiteHorsPerimetre = Activite::factory()->create([
+            'filiale_id' => $this->filiale->getKey(),
+            'tiers_id' => $this->tiers->getKey(),
+            'type_activite_id' => $this->typeActivite->getKey(),
+            'piste_id' => $pisteDuCollegueSeul->getKey(),
+            'auteur_id' => $collegue->getKey(),
+        ]);
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->getJson('/api/v1/activites/'.$activiteHorsPerimetre->getKey());
+
+        $reponse->assertStatus(403);
+    }
+
+    public function test_show_dune_activite_inexistante_rend_404(): void
+    {
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$this->jeton($this->commercial))
+            ->getJson('/api/v1/activites/999999');
+
+        $reponse->assertStatus(404);
     }
 
     public function test_filtre_du_au_incoherent_est_refuse(): void

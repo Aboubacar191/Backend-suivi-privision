@@ -10,7 +10,7 @@ use Modules\Core\Models\Filiale;
 use Modules\Core\Models\Utilisateur;
 
 /**
- * ARCHI-L5 § modele_donnees « pilotage.detail_evaluation » —
+ * ARCHI-L5 § modele_donnees « pilotage_detail_evaluation » —
  * docs/schema-donnees.md ligne 569. EF-P4.4 : une option retenue par
  * critere, et les points correspondants.
  *
@@ -34,7 +34,7 @@ class DetailEvaluation extends Model
 {
     use AppartientAFiliale;
 
-    protected $table = 'pilotage.detail_evaluation';
+    protected $table = 'pilotage_detail_evaluation';
 
     protected $fillable = [
         'filiale_id',

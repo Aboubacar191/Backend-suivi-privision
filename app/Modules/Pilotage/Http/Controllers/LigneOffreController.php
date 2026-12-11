@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Modules\Core\Http\Controllers\ControllerAbstrait;
+use Modules\Core\Rules\BooleenRequete;
 use Modules\Pilotage\Http\Requests\EcritureLigneOffrePartielleRequest;
 use Modules\Pilotage\Http\Requests\EcritureLigneOffreRequest;
 use Modules\Pilotage\Http\Resources\LigneOffreResource;
@@ -39,7 +40,7 @@ class LigneOffreController extends ControllerAbstrait
         // 'page'/'par_page' sont refuses en 422 DE FORME (regle prohibited),
         // pas silencieusement ignores.
         $request->validate([
-            'actif' => ['sometimes', 'boolean'],
+            'actif' => ['sometimes', new BooleenRequete],
             'page' => ['prohibited'],
             'par_page' => ['prohibited'],
         ]);

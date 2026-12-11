@@ -60,7 +60,7 @@ class CascadeController extends ControllerAbstrait
             abort(404);
         }
 
-        // Triees par pilotage.ligne_offre.ordre puis libelle (API-L6,
+        // Triees par pilotage_ligne_offre.ordre puis libelle (API-L6,
         // description de Cascade.lignes) : comparaison de tuples, une seule
         // passe, aucune requete supplementaire (ligneOffre deja chargee).
         $lignesCascade = CascadeCalculee::query()

@@ -7,19 +7,9 @@ use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /**
- * ARCHI-L7 § ADR-L7-01 — preuve SQL, contre PostgreSQL reel, que
- * core.notification existe TELLE QU'ECRITE au dictionnaire
- * (docs/schema-donnees.md lignes 374-426). Sur le modele de
- * tests/Feature/Pilotage/SchemaPilotageTest.php : TRIE LES DEUX COTES AVANT
- * DE COMPARER (une comparaison d'ordre non garanti a rendu ce genre de test
- * intermittent une fois sur ce projet).
- *
- * ECART SIGNALE (mission L7a) : cette preuve etablit QUATORZE colonnes, pas
- * SEIZE comme l'annonce la prose du contrat ARCHI-L7 (_ce_que_cette_decision_
- * engage, seuils_qualite.tables_creees_par_L7) — voir le commentaire de la
- * migration database/migrations/core/2026_09_24_000054_create_core_notification_table.php.
- * Elle etablit aussi CINQ index non-PK (donc six relations avec la cle
- * primaire), la prose du contrat en annoncant quatre (cinq relations).
+ * ARCHI-L7 § ADR-L7-01 — preuve SQL, contre MySQL reel, que
+ * core_notification existe TELLE QU'ECRITE au dictionnaire
+ * (docs/schema-donnees.md lignes 374-426).
  */
 class SchemaNotificationTest extends TestCase
 {
@@ -64,8 +54,8 @@ class SchemaNotificationTest extends TestCase
     public function test_la_table_existe_dans_le_schema_core_avec_ses_quatorze_colonnes(): void
     {
         $lignes = DB::select(
-            "SELECT column_name FROM information_schema.columns
-             WHERE table_schema = 'core' AND table_name = 'notification'"
+            "SELECT COLUMN_NAME AS column_name FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'core_notification'"
         );
 
         $obtenues = array_map(fn (object $ligne): string => $ligne->column_name, $lignes);
@@ -81,9 +71,11 @@ class SchemaNotificationTest extends TestCase
     public function test_les_trois_contraintes_de_table_documentees_existent(): void
     {
         $lignes = DB::select(
-            "SELECT conname FROM pg_constraint c
-             JOIN pg_namespace n ON n.oid = c.connamespace
-             WHERE n.nspname = 'core' AND c.conrelid = 'core.notification'::regclass AND c.contype = 'c'"
+            "SELECT tc.CONSTRAINT_NAME AS conname
+             FROM information_schema.TABLE_CONSTRAINTS tc
+             WHERE tc.TABLE_SCHEMA = DATABASE()
+               AND tc.TABLE_NAME = 'core_notification'
+               AND tc.CONSTRAINT_TYPE = 'CHECK'"
         );
 
         $noms = array_map(fn (object $ligne): string => $ligne->conname, $lignes);
@@ -99,9 +91,6 @@ class SchemaNotificationTest extends TestCase
         ];
         sort($attendues);
 
-        // Les trois "de table" documentees explicitement au dictionnaire
-        // (lignes 393-396) sont un SOUS-ENSEMBLE des six CHECK reels (trois
-        // de plus sont documentees en ligne dans le tableau des colonnes).
         foreach (['chk_notification_objet_coherent', 'chk_notification_envoyee_a_date', 'chk_notification_lu_application_seule'] as $nomAttendu) {
             $this->assertContains($nomAttendu, $noms);
         }
@@ -112,13 +101,19 @@ class SchemaNotificationTest extends TestCase
     public function test_le_check_de_type_porte_exactement_quatorze_valeurs(): void
     {
         $ligne = DB::selectOne(
-            "SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
-             WHERE conname = 'chk_notification_type' AND conrelid = 'core.notification'::regclass"
+            "SELECT cc.CHECK_CLAUSE AS definition
+             FROM information_schema.CHECK_CONSTRAINTS cc
+             JOIN information_schema.TABLE_CONSTRAINTS tc
+               ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA
+              AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME
+             WHERE tc.TABLE_SCHEMA = DATABASE()
+               AND tc.TABLE_NAME = 'core_notification'
+               AND cc.CONSTRAINT_NAME = 'chk_notification_type'"
         );
 
         $this->assertNotNull($ligne);
 
-        preg_match_all("/'([^']+)'/", $ligne->definition, $correspondances);
+        preg_match_all("/'([a-z_]+)'/", str_replace("\\'", "'", $ligne->definition), $correspondances);
         $valeurs = $correspondances[1];
 
         $attendues = self::QUATORZE_TYPES;
@@ -132,7 +127,9 @@ class SchemaNotificationTest extends TestCase
     public function test_les_cinq_index_documentes_existent_en_plus_de_la_cle_primaire(): void
     {
         $lignes = DB::select(
-            "SELECT indexname FROM pg_indexes WHERE schemaname = 'core' AND tablename = 'notification'"
+            "SELECT DISTINCT INDEX_NAME AS indexname
+             FROM information_schema.STATISTICS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'core_notification'"
         );
 
         $noms = array_map(fn (object $ligne): string => $ligne->indexname, $lignes);
@@ -140,8 +137,7 @@ class SchemaNotificationTest extends TestCase
         $this->assertContains('ix_notification_non_lue', $noms);
         $this->assertContains('ix_notification_a_envoyer', $noms);
 
-        // Cle primaire + cinq index documentes (trois simples/composites,
-        // deux partiels nommes) = six relations d'index au total.
+        // Cle primaire + cinq index documentes = six relations d'index au total.
         $this->assertCount(6, $noms);
     }
 }

@@ -38,13 +38,13 @@ class ImmuabiliteVersionsTest extends TestCase
         $this->utilisateur = Utilisateur::factory()->create(['filiale_id' => $this->filiale->id]);
     }
 
-    // -- pilotage.bareme_entree / pilotage.etape_bareme ---------------------
+    // -- pilotage_bareme_entree / pilotage_etape_bareme ---------------------
 
     public function test_une_version_de_bareme_en_brouillon_reste_librement_modifiable(): void
     {
         $bareme = $this->creerBareme('brouillon');
 
-        DB::statement("UPDATE pilotage.bareme_entree SET date_effet = '2026-02-01' WHERE id = ?", [$bareme->id]);
+        DB::statement("UPDATE pilotage_bareme_entree SET date_effet = '2026-02-01' WHERE id = ?", [$bareme->id]);
 
         $bareme->refresh();
         $this->assertEquals('2026-02-01', $bareme->date_effet->toDateString());
@@ -57,14 +57,14 @@ class ImmuabiliteVersionsTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_version_figee');
 
-        DB::statement('UPDATE pilotage.bareme_entree SET version = ? WHERE id = ?', [99, $bareme->id]);
+        DB::statement('UPDATE pilotage_bareme_entree SET version = ? WHERE id = ?', [99, $bareme->id]);
     }
 
     public function test_le_trigger_accepte_la_transition_actif_vers_archive(): void
     {
         $bareme = $this->creerBareme('actif');
 
-        DB::statement("UPDATE pilotage.bareme_entree SET statut = 'archive' WHERE id = ?", [$bareme->id]);
+        DB::statement("UPDATE pilotage_bareme_entree SET statut = 'archive' WHERE id = ?", [$bareme->id]);
 
         $bareme->refresh();
         $this->assertSame('archive', $bareme->statut);
@@ -77,7 +77,7 @@ class ImmuabiliteVersionsTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_version_figee');
 
-        DB::statement('DELETE FROM pilotage.bareme_entree WHERE id = ?', [$bareme->id]);
+        DB::statement('DELETE FROM pilotage_bareme_entree WHERE id = ?', [$bareme->id]);
     }
 
     public function test_le_trigger_refuse_la_modification_dune_etape_dun_bareme_actif(): void
@@ -88,7 +88,7 @@ class ImmuabiliteVersionsTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_version_figee');
 
-        DB::statement('UPDATE pilotage.etape_bareme SET libelle = ? WHERE id = ?', ['Modifie', $etape->id]);
+        DB::statement('UPDATE pilotage_etape_bareme SET libelle = ? WHERE id = ?', ['Modifie', $etape->id]);
     }
 
     public function test_le_trigger_refuse_la_suppression_dune_etape_dun_bareme_archive(): void
@@ -96,12 +96,12 @@ class ImmuabiliteVersionsTest extends TestCase
         $bareme = $this->creerBareme('actif');
         $etape = $this->creerEtape($bareme);
 
-        DB::statement("UPDATE pilotage.bareme_entree SET statut = 'archive' WHERE id = ?", [$bareme->id]);
+        DB::statement("UPDATE pilotage_bareme_entree SET statut = 'archive' WHERE id = ?", [$bareme->id]);
 
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_version_figee');
 
-        DB::statement('DELETE FROM pilotage.etape_bareme WHERE id = ?', [$etape->id]);
+        DB::statement('DELETE FROM pilotage_etape_bareme WHERE id = ?', [$etape->id]);
     }
 
     public function test_une_etape_dun_bareme_en_brouillon_reste_librement_modifiable(): void
@@ -109,13 +109,13 @@ class ImmuabiliteVersionsTest extends TestCase
         $bareme = $this->creerBareme('brouillon');
         $etape = $this->creerEtape($bareme);
 
-        DB::statement('UPDATE pilotage.etape_bareme SET libelle = ? WHERE id = ?', ['Nouveau libelle', $etape->id]);
+        DB::statement('UPDATE pilotage_etape_bareme SET libelle = ? WHERE id = ?', ['Nouveau libelle', $etape->id]);
 
         $etape->refresh();
         $this->assertSame('Nouveau libelle', $etape->libelle);
     }
 
-    // -- pilotage.grille_scoring / critere_scoring / option_critere --------
+    // -- pilotage_grille_scoring / critere_scoring / option_critere --------
 
     public function test_le_trigger_refuse_la_modification_dune_grille_active(): void
     {
@@ -124,7 +124,7 @@ class ImmuabiliteVersionsTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_version_figee');
 
-        DB::statement('UPDATE pilotage.grille_scoring SET version = ? WHERE id = ?', [99, $grille->id]);
+        DB::statement('UPDATE pilotage_grille_scoring SET version = ? WHERE id = ?', [99, $grille->id]);
     }
 
     public function test_le_trigger_refuse_la_modification_dun_critere_dune_grille_active(): void
@@ -135,7 +135,7 @@ class ImmuabiliteVersionsTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_version_figee');
 
-        DB::statement('UPDATE pilotage.critere_scoring SET libelle = ? WHERE id = ?', ['Modifie', $critere->id]);
+        DB::statement('UPDATE pilotage_critere_scoring SET libelle = ? WHERE id = ?', ['Modifie', $critere->id]);
     }
 
     /**
@@ -151,7 +151,7 @@ class ImmuabiliteVersionsTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('pilotage_version_figee');
 
-        DB::statement('UPDATE pilotage.option_critere SET points = ? WHERE id = ?', [50, $option->id]);
+        DB::statement('UPDATE pilotage_option_critere SET points = ? WHERE id = ?', [50, $option->id]);
     }
 
     public function test_une_option_dune_grille_en_brouillon_reste_librement_modifiable(): void
@@ -160,7 +160,7 @@ class ImmuabiliteVersionsTest extends TestCase
         $critere = $this->creerCritere($grille);
         $option = $this->creerOption($critere);
 
-        DB::statement('UPDATE pilotage.option_critere SET points = ? WHERE id = ?', [77, $option->id]);
+        DB::statement('UPDATE pilotage_option_critere SET points = ? WHERE id = ?', [77, $option->id]);
 
         $option->refresh();
         $this->assertSame(77, $option->points);

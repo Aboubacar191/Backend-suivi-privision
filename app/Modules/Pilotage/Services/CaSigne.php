@@ -13,7 +13,7 @@ use Modules\Core\Models\Devis;
  * ponctuelles) + total_recurrent_mensuel_ht x duree_comptabilisation.
  *
  * ADR-L6-03 — « affaires » DE suivi_periode EST LE NOMBRE DE CES MEMES
- * core.devis ACCEPTES : meme requete, meme critere, rendu ici avec ca_signe
+ * core_devis ACCEPTES : meme requete, meme critere, rendu ici avec ca_signe
  * pour eviter une seconde lecture de la meme table.
  *
  * FORME GROUPEE, ANTI N+1 (ADR-L5-08) : UNE SEULE requete pour TOUTE la

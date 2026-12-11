@@ -23,7 +23,7 @@ class ModuleFilialeController extends ControllerAbstrait
         $filiale = Filiale::query()->findOrFail($id);
 
         // ModuleFilialePolicy::view() lit filiale_id sur l'instance recue :
-        // aucune ligne core.module_filiale n'existe forcement pour cette
+        // aucune ligne core_module_filiale n'existe forcement pour cette
         // filiale (ligne absente = inactif, RGL1-02), on construit donc une
         // instance TEMOIN non persistee, seule porteuse du filiale_id a
         // verifier.

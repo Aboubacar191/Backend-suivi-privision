@@ -10,7 +10,7 @@ use Modules\Core\Models\Devis;
 
 /**
  * API-L4 components.schemas.DevisResume — projection de l'en-tete
- * core.devis RENDUE PAR LE MODULE suivi (GET/PUT /suivi/devis/{id}/lignes,
+ * core_devis RENDUE PAR LE MODULE suivi (GET/PUT /suivi/devis/{id}/lignes,
  * POST /suivi/devis/{id}/version). Ne remplace PAS Modules\Core\Http\
  * Resources\DevisResource (reference des chemins de core, mission separee) :
  * porte ce dont le parcours L4b a besoin et rien de plus.

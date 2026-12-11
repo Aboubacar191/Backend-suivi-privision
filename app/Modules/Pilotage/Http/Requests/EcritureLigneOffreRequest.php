@@ -69,9 +69,9 @@ class EcritureLigneOffreRequest extends FormRequest
                 return;
             }
 
-            $existe = DB::table('pilotage.ligne_offre')
+            $existe = DB::table('pilotage_ligne_offre')
                 ->where('filiale_id', $filialeId)
-                ->whereRaw('lower(btrim(libelle)) = lower(btrim(?))', [$value])
+                ->whereRaw('LOWER(TRIM(libelle)) = LOWER(TRIM(?))', [$value])
                 ->exists();
 
             if ($existe) {

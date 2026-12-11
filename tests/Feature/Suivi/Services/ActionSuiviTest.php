@@ -83,7 +83,7 @@ class ActionSuiviTest extends TestCase
     {
         $this->expectException(QueryException::class);
 
-        DB::table('suivi.action_suivi')->insert([
+        DB::table('suivi_action_suivi')->insert([
             'filiale_id' => $this->filiale->getKey(),
             'piste_id' => null,
             'affectation_id' => null,

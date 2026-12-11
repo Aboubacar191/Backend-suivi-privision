@@ -21,8 +21,8 @@ use Modules\Suivi\Services\SpectreTiers;
  * AffectationCompteController::index).
  *
  * RG-08 : ce PUT N'EMET AUCUN EVENEMENT et ne touche jamais
- * suivi.spectre_piste — SpectreTiers::remplacer ne connait que
- * suivi.spectre_decision, la piste vit sa vie propre des sa creation.
+ * suivi_spectre_piste — SpectreTiers::remplacer ne connait que
+ * suivi_spectre_decision, la piste vit sa vie propre des sa creation.
  */
 class SpectreTiersController extends ControllerAbstrait
 {

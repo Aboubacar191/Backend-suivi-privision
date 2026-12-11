@@ -49,7 +49,7 @@ class MajCritereSpectreTest extends TestCase
     {
         event($this->evenement());
 
-        $this->assertDatabaseCount('pilotage.probabilite_historique', 0);
+        $this->assertDatabaseCount('pilotage_probabilite_historique', 0);
     }
 
     /**
@@ -63,9 +63,9 @@ class MajCritereSpectreTest extends TestCase
 
         event($this->evenement());
 
-        $this->assertDatabaseCount('pilotage.probabilite_historique', 0);
-        $this->assertDatabaseCount('pilotage.evaluation', 0);
-        $this->assertDatabaseCount('pilotage.entree_pipeline', 0);
+        $this->assertDatabaseCount('pilotage_probabilite_historique', 0);
+        $this->assertDatabaseCount('pilotage_evaluation', 0);
+        $this->assertDatabaseCount('pilotage_entree_pipeline', 0);
     }
 
     private function evenement(): SpectreMisAJour

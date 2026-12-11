@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L5 § modele_donnees « pilotage.etape_bareme » —
+// ARCHI-L5 § modele_donnees « pilotage_etape_bareme » —
 // docs/schema-donnees.md lignes 544-546. EF-P3.1, EF-P3.2. Etapes ordonnees
 // d'une VERSION de barème, avec les deux colonnes de probabilite. Nature
 // Commerciale.
@@ -27,18 +27,18 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('pilotage.etape_bareme', function (Blueprint $table) {
+        Schema::create('pilotage_etape_bareme', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('filiale_id')->constrained('core.filiale');
-            $table->foreignId('bareme_id')->constrained('pilotage.bareme_entree');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
+            $table->foreignId('bareme_id')->constrained('pilotage_bareme_entree');
 
             $table->smallInteger('rang');
             $table->string('libelle', 120);
             $table->decimal('proba_avec_concurrence', 5, 4);
             $table->decimal('proba_sans_concurrence', 5, 4);
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -48,26 +48,26 @@ return new class extends Migration
             $table->index('updated_by');
         });
 
-        DB::statement('ALTER TABLE pilotage.etape_bareme ADD CONSTRAINT chk_etape_bareme_libelle
-                       CHECK (btrim(libelle) <> \'\')');
+        DB::statement('ALTER TABLE pilotage_etape_bareme ADD CONSTRAINT chk_etape_bareme_libelle
+                       CHECK (TRIM(libelle) <> \'\')');
 
-        DB::statement('ALTER TABLE pilotage.etape_bareme ADD CONSTRAINT chk_etape_bareme_rang
+        DB::statement('ALTER TABLE pilotage_etape_bareme ADD CONSTRAINT chk_etape_bareme_rang
                        CHECK (rang >= 1)');
 
-        DB::statement('ALTER TABLE pilotage.etape_bareme ADD CONSTRAINT chk_etape_bareme_probas
+        DB::statement('ALTER TABLE pilotage_etape_bareme ADD CONSTRAINT chk_etape_bareme_probas
                        CHECK (proba_avec_concurrence BETWEEN 0.0100 AND 0.9900
                               AND proba_sans_concurrence BETWEEN 0.0100 AND 0.9900
                               AND proba_sans_concurrence >= proba_avec_concurrence)');
 
         DB::statement('CREATE UNIQUE INDEX uq_etape_bareme_rang
-                       ON pilotage.etape_bareme (bareme_id, rang)');
+                       ON pilotage_etape_bareme (bareme_id, rang)');
 
         DB::statement('CREATE UNIQUE INDEX uq_etape_bareme_libelle
-                       ON pilotage.etape_bareme (bareme_id, lower(btrim(libelle)))');
+                       ON pilotage_etape_bareme (bareme_id, (LOWER(TRIM(libelle))))');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('pilotage.etape_bareme');
+        Schema::dropIfExists('pilotage_etape_bareme');
     }
 };

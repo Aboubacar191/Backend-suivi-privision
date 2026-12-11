@@ -25,8 +25,8 @@ use Tests\TestCase;
  * observee AVANT correction, est consignee dans le rapport de mission) :
  *   (a) resoudre() lit perimetreDeSupervision(), PAS filialesAutorisees() —
  *       sinon [A, B, C] au lieu de [A] ;
- *   (b) le whereIn EXPLICITE sur core.filiale sert reellement a quelque
- *       chose : le Global Scope SEUL (core.filiale est ::Structure) rend
+ *   (b) le whereIn EXPLICITE sur core_filiale sert reellement a quelque
+ *       chose : le Global Scope SEUL (core_filiale est ::Structure) rend
  *       les TROIS filiales pour ce compte cumule (filialesAutorisees()
  *       vaut TOUT le groupe via admin_groupe), et seul le whereIn EXPLICITE
  *       le retreint au perimetre effectif reel.
@@ -86,7 +86,7 @@ class PerimetreDeConsolidationTest extends TestCase
         $this->assertCount(
             3,
             $sansWhereInExplicite,
-            'Sans whereIn explicite, le Global Scope de core.filiale (::Structure -> filialesAutorisees()) rend les TROIS filiales pour ce compte cumule : c\'est precisement ce que le whereIn explicite doit corriger sur les agregats de consolidation.'
+            'Sans whereIn explicite, le Global Scope de core_filiale (::Structure -> filialesAutorisees()) rend les TROIS filiales pour ce compte cumule : c\'est precisement ce que le whereIn explicite doit corriger sur les agregats de consolidation.'
         );
 
         // (b) — le whereIn EXPLICITE, applique au perimetre EFFECTIF resolu
@@ -102,7 +102,7 @@ class PerimetreDeConsolidationTest extends TestCase
     {
         $dirigeant = Utilisateur::factory()->compteGroupe()->create();
         $dirigeant->assignRole('dirigeant_groupe');
-        // AUCUNE ligne core.perimetre_supervision.
+        // AUCUNE ligne core_perimetre_supervision.
 
         Auth::login($dirigeant);
 

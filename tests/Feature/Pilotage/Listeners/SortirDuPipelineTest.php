@@ -51,7 +51,7 @@ class SortirDuPipelineTest extends TestCase
 
         $piste->refresh();
         $this->assertSame('perdue', $piste->statut, "L'action d'origine aboutit meme module inactif.");
-        $this->assertDatabaseCount('pilotage.probabilite_historique', 0);
+        $this->assertDatabaseCount('pilotage_probabilite_historique', 0);
     }
 
     /**
@@ -66,7 +66,7 @@ class SortirDuPipelineTest extends TestCase
 
         app(TransitionStatutPiste::class)->marquerPerdue($piste, $this->motif->getKey(), $this->utilisateur);
 
-        $this->assertDatabaseCount('pilotage.probabilite_historique', 1);
+        $this->assertDatabaseCount('pilotage_probabilite_historique', 1);
         $ligne = ProbabiliteHistorique::query()->sole();
         $this->assertSame('piste_perdue', $ligne->declencheur);
         $this->assertSame('0.0000', $ligne->probabilite);
@@ -85,7 +85,7 @@ class SortirDuPipelineTest extends TestCase
 
         app(TransitionStatutPiste::class)->marquerAbandonnee($piste, $this->motif->getKey(), $this->utilisateur);
 
-        $this->assertDatabaseCount('pilotage.probabilite_historique', 1);
+        $this->assertDatabaseCount('pilotage_probabilite_historique', 1);
         $ligne = ProbabiliteHistorique::query()->sole();
         $this->assertSame('piste_abandonnee', $ligne->declencheur);
         $this->assertSame('0.0000', $ligne->probabilite);
@@ -115,7 +115,7 @@ class SortirDuPipelineTest extends TestCase
         event($evenement);
 
         // Cinq tentatives produisent une ligne, pas cinq.
-        $this->assertDatabaseCount('pilotage.probabilite_historique', 1);
+        $this->assertDatabaseCount('pilotage_probabilite_historique', 1);
     }
 
     private function activerPilotage(): void

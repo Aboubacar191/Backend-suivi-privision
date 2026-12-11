@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Rapport du Conseil LLM - Fusion des Frontends CRM</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-subtle: rgba(59, 130, 246, 0.15);
+      --success: #10b981;
+      --warning: #f59e0b;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      margin: 0;
+      padding: 40px 20px;
+    }
+    .container {
+      max-width: 1000px;
+      margin: 0 auto;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 24px;
+      margin-bottom: 32px;
+    }
+    h1 {
+      font-size: 28px;
+      margin: 0 0 8px 0;
+      color: #fff;
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 9999px;
+      font-size: 13px;
+      font-weight: 600;
+      background: var(--accent-subtle);
+      color: #60a5fa;
+      border: 1px solid rgba(96, 165, 250, 0.3);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 20px;
+      margin-bottom: 32px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .card h3 {
+      margin-top: 0;
+      font-size: 18px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .table-container {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      margin-bottom: 32px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+    }
+    th, td {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      background: rgba(0,0,0,0.2);
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 14px;
+    }
+    .status-ok {
+      color: var(--success);
+      font-weight: 600;
+    }
+    .roadmap {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 24px;
+    }
+    .step {
+      display: flex;
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+    .step-num {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: var(--accent);
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: bold;
+      flex-shrink: 0;
+    }
+    .step-content h4 {
+      margin: 0 0 4px 0;
+      font-size: 16px;
+    }
+    .step-content p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h1>Arbitrage du Conseil LLM : Fusion des Frontends CRM</h1>
+        <span class="badge">Session 17/11/2026</span>
+      </div>
+      <p style="color:var(--muted); margin: 8px 0 0 0;">
+        Comparaison et convergence entre <code>crm-b2b-frontend</code> (principal) et <code>Frontend-crm</code> (refonte moderne).
+      </p>
+    </header>
+
+    <div class="table-container">
+      <table>
+        <thead>
+          <tr>
+            <th>Critère</th>
+            <th>crm-b2b-frontend (Legacy)</th>
+            <th>Frontend-crm (Refonte)</th>
+            <th>Décision du Conseil</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Version Angular</strong></td>
+            <td>Angular 20.3</td>
+            <td>Angular 22.1 (Dernière version)</td>
+            <td><span class="status-ok">Angular 22 (Frontend-crm)</span></td>
+          </tr>
+          <tr>
+            <td><strong>Contrat Backend</strong></td>
+            <td>API legacy v3 / v2 non typée</td>
+            <td>OpenAPI strict v1 (API-L1 à L7)</td>
+            <td><span class="status-ok">API v1 Backend-suivi-privision</span></td>
+          </tr>
+          <tr>
+            <td><strong>Design System</strong></td>
+            <td>Angular Material + SCSS</td>
+            <td>Tailwind / SCSS Variables + Framer Motion</td>
+            <td><span class="status-ok">Design moderne léger de Frontend-crm</span></td>
+          </tr>
+          <tr>
+            <td><strong>Architecture Rôles</strong></td>
+            <td>Séparation rigide filiale / holding</td>
+            <td>Shell adaptatif unique par rôles & filiale</td>
+            <td><span class="status-ok">Shell adaptatif de Frontend-crm</span></td>
+          </tr>
+          <tr>
+            <td><strong>Pipeline Kanban</strong></td>
+            <td>Présent (Offres par statut)</td>
+            <td>Absent</td>
+            <td><span class="status-ok">Portage & modernisation dans Frontend-crm</span></td>
+          </tr>
+          <tr>
+            <td><strong>Agenda Hebdomadaire</strong></td>
+            <td>Présent (Grille horaire équipe)</td>
+            <td>Absent</td>
+            <td><span class="status-ok">Branché sur service D2 (Planning semaine)</span></td>
+          </tr>
+          <tr>
+            <td><strong>GED & Documents</strong></td>
+            <td>Partiel / legacy</td>
+            <td>Absent</td>
+            <td><span class="status-ok">Composant GED branché sur D1 (suivi_document_piste)</span></td>
+          </tr>
+          <tr>
+            <td><strong>KYC Grands Comptes</strong></td>
+            <td>Champs éparpillés</td>
+            <td>Absent</td>
+            <td><span class="status-ok">Onglet KYC branché sur D3 (suivi_qualification_tiers)</span></td>
+          </tr>
+          <tr>
+            <td><strong>Notifications</strong></td>
+            <td>Écran dédié filiale & holding</td>
+            <td>Absent</td>
+            <td><span class="status-ok">Cloche Topbar + Centre de notifications v1</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="roadmap">
+      <h2 style="margin-top:0; margin-bottom:20px; font-size:20px;">Feuille de Route d'Exécution Immédiate</h2>
+
+      <div class="step">
+        <div class="step-num">1</div>
+        <div class="step-content">
+          <h4>Module Pipeline Kanban</h4>
+          <p>Implémentation du Kanban des devis/pistes dans <code>src/app/features/devis/pipeline-kanban/</code> avec colonnes d'étapes (Brouillon, Validation, Émis, Accepté, Rejeté) et calcul des montants cumulés FCFA.</p>
+        </div>
+      </div>
+
+      <div class="step">
+        <div class="step-num">2</div>
+        <div class="step-content">
+          <h4>Module Agenda & Planning Hebdomadaire</h4>
+          <p>Intégration de la grille hebdomadaire dans <code>src/app/features/activites/planning-hebdomadaire/</code> connectée au endpoint <code>GET /api/v1/suivi/planning/semaine</code> (Décision D2).</p>
+        </div>
+      </div>
+
+      <div class="step">
+        <div class="step-num">3</div>
+        <div class="step-content">
+          <h4>GED Pièces Jointes Pistes & Tiers</h4>
+          <p>Composant de gestion documentaire et upload drag-and-drop connecté à <code>suivi_document_piste</code> avec gestion des URLs signées sécurisées et archivage logique.</p>
+        </div>
+      </div>
+
+      <div class="step">
+        <div class="step-num">4</div>
+        <div class="step-content">
+          <h4>Fiche Qualification KYC Grands Comptes</h4>
+          <p>Composant d'affichage et d'édition de la table satellite <code>suivi_qualification_tiers</code> intégré dans la fiche Tiers.</p>
+        </div>
+      </div>
+
+      <div class="step">
+        <div class="step-num">5</div>
+        <div class="step-content">
+          <h4>Centre de Notifications & Profil</h4>
+          <p>Intégration de la cloche d'alertes avec compteur temps réel dans le Topbar et vue dédiée Profil utilisateur avec gestion de session.</p>
+        </div>
+      </div>
+
+      <div class="step">
+        <div class="step-num">6</div>
+        <div class="step-content">
+          <h4>Vérification et Build Strict</h4>
+          <p>Mise à jour des routes (<code>app.routes.ts</code>) et du menu (<code>nav.config.ts</code>), compilation complète <code>ng build</code> sans aucun avertissement bloquant.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
+

@@ -1,6 +1,6 @@
 <?php
 
-// ARCHI-L6 § modele_donnees « pilotage.cascade_calculee » —
+// ARCHI-L6 § modele_donnees « pilotage_cascade_calculee » —
 // docs/schema-donnees.md lignes 594-596. EF-P7.1, EF-P7.2, EF-P7.9, RG-P18,
 // ET-P04. Table de RESULTAT (ADR-L6-03) : figee avec son jeu des
 // l'activation. Nature Commerciale.
@@ -34,12 +34,12 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('pilotage.cascade_calculee', function (Blueprint $table) {
+        Schema::create('pilotage_cascade_calculee', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('filiale_id')->constrained('core.filiale');
+            $table->foreignId('filiale_id')->constrained('core_filiale');
 
-            $table->foreignId('jeu_id')->constrained('pilotage.jeu_hypotheses');
-            $table->foreignId('ligne_offre_id')->nullable()->constrained('pilotage.ligne_offre');
+            $table->foreignId('jeu_id')->constrained('pilotage_jeu_hypotheses');
+            $table->foreignId('ligne_offre_id')->nullable()->constrained('pilotage_ligne_offre');
 
             $table->bigInteger('objectif_ligne');
             $table->integer('affaires');
@@ -50,8 +50,8 @@ return new class extends Migration
 
             $table->timestampTz('calcule_at');
 
-            $table->foreignId('created_by')->nullable()->constrained('core.utilisateur');
-            $table->foreignId('updated_by')->nullable()->constrained('core.utilisateur');
+            $table->foreignId('created_by')->nullable()->constrained('core_utilisateur');
+            $table->foreignId('updated_by')->nullable()->constrained('core_utilisateur');
 
             $table->timestampsTz();
 
@@ -65,22 +65,22 @@ return new class extends Migration
         // SANS CET INDEX PARTIEL, RIEN N'EMPECHE DEUX LIGNES DE TOTAL pour
         // le meme jeu : NULL n'est jamais egal a NULL en PostgreSQL, un
         // UNIQUE (jeu_id, ligne_offre_id) ordinaire les laisserait passer.
-        DB::statement('CREATE UNIQUE INDEX uq_cascade_total ON pilotage.cascade_calculee (jeu_id) WHERE ligne_offre_id IS NULL');
-        DB::statement('CREATE UNIQUE INDEX uq_cascade_ligne ON pilotage.cascade_calculee (jeu_id, ligne_offre_id) WHERE ligne_offre_id IS NOT NULL');
+        DB::statement('CREATE UNIQUE INDEX uq_cascade_total ON pilotage_cascade_calculee ((CASE WHEN ligne_offre_id IS NULL THEN jeu_id END))');
+        DB::statement('CREATE UNIQUE INDEX uq_cascade_ligne ON pilotage_cascade_calculee (jeu_id, ligne_offre_id)');
 
-        DB::statement('ALTER TABLE pilotage.cascade_calculee ADD CONSTRAINT chk_cascade_calculee_montants
+        DB::statement('ALTER TABLE pilotage_cascade_calculee ADD CONSTRAINT chk_cascade_calculee_montants
                        CHECK (objectif_ligne >= 0 AND pipeline_requis >= 0)');
 
-        DB::statement('ALTER TABLE pilotage.cascade_calculee ADD CONSTRAINT chk_cascade_calculee_volumes
+        DB::statement('ALTER TABLE pilotage_cascade_calculee ADD CONSTRAINT chk_cascade_calculee_volumes
                        CHECK (affaires >= 0 AND offres >= 0 AND rdv_requis >= 0 AND pistes_requises >= 0)');
 
         // Filet contre l'inversion de la division (RG-P18).
-        DB::statement('ALTER TABLE pilotage.cascade_calculee ADD CONSTRAINT chk_cascade_calculee_offres_vs_affaires
+        DB::statement('ALTER TABLE pilotage_cascade_calculee ADD CONSTRAINT chk_cascade_calculee_offres_vs_affaires
                        CHECK (offres >= affaires)');
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('pilotage.cascade_calculee');
+        Schema::dropIfExists('pilotage_cascade_calculee');
     }
 };

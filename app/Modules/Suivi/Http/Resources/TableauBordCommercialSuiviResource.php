@@ -26,6 +26,8 @@ class TableauBordCommercialSuiviResource extends JsonResource
             'actions' => $this->resource['actions'],
             'activites_de_la_semaine' => $this->resource['activites_de_la_semaine'],
             'montant_devis_en_cours' => $this->resource['montant_devis_en_cours'],
+            'comptes_non_travailles' => $this->resource['comptes_non_travailles'],
+            'mes_pistes_recentes' => $this->resource['mes_pistes_recentes'],
         ];
     }
 }

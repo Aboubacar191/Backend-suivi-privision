@@ -16,11 +16,15 @@ use Modules\Core\Models\Utilisateur;
 use Modules\Suivi\Models\Concerns\AccessibleParTiersCommercial;
 
 /**
- * ARCHI-L3 § modele_donnees « suivi.solution_existante » —
+ * ARCHI-L3 § modele_donnees « suivi_solution_existante » —
  * docs/schema-donnees.md lignes 498-499. Solutions EN PLACE chez le tiers, a
- * ne jamais confondre avec core.piste_categorie_solution (ce qui est VISE).
+ * ne jamais confondre avec core_piste_categorie_solution (ce qui est VISE).
  *
- * AMB-L3-02 : aucune route publiee pour cette table a ce jour (docs/api.md).
+ * AMB-L3-02 : CLOSE — GET /suivi/tiers/{id}/environnement (API-L3 tag
+ * Environnement, mission dev-backend du 2026-10-07) publie la LECTURE ;
+ * POST /suivi/tiers/{id}/environnement (meme tag, meme jour, bouton
+ * « Ajouter une solution » du frontend) publie la CREATION. Aucun
+ * PATCH/DELETE n'est publie : mission ulterieure separee.
  *
  * @property int $id
  * @property int $filiale_id
@@ -40,7 +44,7 @@ class SolutionExistante extends Model
     /** @use HasFactory<SolutionExistanteFactory> */
     use HasFactory;
 
-    protected $table = 'suivi.solution_existante';
+    protected $table = 'suivi_solution_existante';
 
     protected $fillable = [
         'filiale_id',

@@ -340,6 +340,62 @@ class AgregatJeuHypothesesTest extends TestCase
         }
     }
 
+    /**
+     * ARB-L6-06 AMENDE le 25/10/2026 (ECART-L6-01 ferme) : modifier() doit
+     * recalculer la cascade, exactement comme creer() — sans quoi un
+     * brouillon modifie (ici : ticket_moyen double) laisserait lire une
+     * cascade perimee sur GET /pilotage/cascade jusqu'a l'activation.
+     */
+    public function test_modifier_un_brouillon_recalcule_la_cascade(): void
+    {
+        $jeu = $this->service->creer($this->entete(), $this->lignesValides(), $this->repartitionMensuelleValide(), []);
+
+        $ligneCascadeAvant = CascadeCalculee::query()
+            ->where('jeu_id', $jeu->getKey())
+            ->where('ligne_offre_id', $this->ligneOffreA->getKey())
+            ->first();
+
+        $nouvellesLignes = [
+            ['ligne_offre_id' => $this->ligneOffreA->getKey(), 'part' => '1.0000', 'ticket_moyen' => 50_000_000],
+        ];
+
+        $this->service->modifier($jeu, $this->entete(), $nouvellesLignes, $this->repartitionMensuelleValide(), []);
+
+        $ligneCascadeApres = CascadeCalculee::query()
+            ->where('jeu_id', $jeu->getKey())
+            ->where('ligne_offre_id', $this->ligneOffreA->getKey())
+            ->first();
+
+        $this->assertNotNull($ligneCascadeAvant);
+        $this->assertNotNull($ligneCascadeApres);
+        $this->assertNotSame(
+            $ligneCascadeAvant->affaires,
+            $ligneCascadeApres->affaires,
+            'Doubler le ticket moyen doit changer le nombre d\'affaires requises dans la cascade recalculee.'
+        );
+    }
+
+    /**
+     * ECART-L6-01 ferme le 25/10/2026 : modifier() doit subir le MEME
+     * controle anticipe de duree maximale que creer() (ARB-L6-04) — un
+     * PATCH peut deplacer les dates au meme titre qu'un POST.
+     */
+    public function test_modifier_refuse_une_periode_de_plus_de_24_mois(): void
+    {
+        $jeu = $this->service->creer($this->entete(), $this->lignesValides(), $this->repartitionMensuelleValide(), []);
+
+        $entete = $this->entete();
+        $entete['date_debut'] = '2026-01-01';
+        $entete['date_fin'] = '2028-06-30';
+
+        try {
+            $this->service->modifier($jeu, $entete, $this->lignesValides(), $this->repartitionMensuelleValide(), []);
+            $this->fail('Une periode de plus de 24 mois aurait du etre refusee.');
+        } catch (DonneeInvalideMetier $exception) {
+            $this->assertSame('periode_trop_longue', $exception->codeMetier);
+        }
+    }
+
     public function test_modifier_un_jeu_qui_nest_plus_brouillon_est_refuse(): void
     {
         $jeu = JeuHypotheses::factory()->enValidation()->create(['filiale_id' => $this->filiale->getKey()]);

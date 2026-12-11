@@ -20,8 +20,8 @@ use Modules\Suivi\Services\SpectrePiste as SpectrePisteService;
  * couverture est definie, par Suivi\Services\PublicationCouverture) et a
  * SpectrePolicy (deja livree).
  *
- * RG-08 : ce PUT n'ecrit RIEN dans suivi.spectre_decision (le tiers) —
- * SpectrePiste::remplacer ne connait que suivi.spectre_piste.
+ * RG-08 : ce PUT n'ecrit RIEN dans suivi_spectre_decision (le tiers) —
+ * SpectrePiste::remplacer ne connait que suivi_spectre_piste.
  */
 class SpectrePisteController extends ControllerAbstrait
 {

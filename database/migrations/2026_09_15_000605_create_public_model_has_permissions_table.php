@@ -3,7 +3,7 @@
 // ADR-L1-02 (contrat gele ARCHI-L1) : table d'infrastructure
 // spatie/laravel-permission. Vit dans public. Creee mais VOLONTAIREMENT VIDE
 // en L1 (ADR-L1-06 consequences). Polymorphe : aucune FK vers
-// core.utilisateur.
+// core_utilisateur.
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
@@ -13,7 +13,7 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('public.model_has_permissions', function (Blueprint $table) {
+        Schema::create('model_has_permissions', function (Blueprint $table) {
             $table->unsignedBigInteger('permission_id');
             $table->string('model_type');
             $table->unsignedBigInteger('model_id');
@@ -22,7 +22,7 @@ return new class extends Migration
 
             $table->foreign('permission_id')
                 ->references('id')
-                ->on('public.permissions')
+                ->on('permissions')
                 ->onDelete('cascade');
 
             $table->primary(['permission_id', 'model_id', 'model_type'], 'model_has_permissions_permission_model_type_primary');
@@ -31,6 +31,6 @@ return new class extends Migration
 
     public function down(): void
     {
-        Schema::dropIfExists('public.model_has_permissions');
+        Schema::dropIfExists('model_has_permissions');
     }
 };

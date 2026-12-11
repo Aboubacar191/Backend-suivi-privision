@@ -12,7 +12,7 @@ use Modules\Core\Http\Requests\Concerns\ValideExistenceDeTable;
  * tableau vide, 'present' est utilisee a la place.
  *
  * regleExiste() (Modules\Core\Http\Requests\Concerns\ValideExistenceDeTable) :
- * evite Rule::exists('core.filiale', 'id'), qui echoue sur une table
+ * evite Rule::exists('core_filiale', 'id'), qui echoue sur une table
  * qualifiee par schema PostgreSQL (cf. le commentaire de cette classe).
  */
 class DefinirPerimetreRequest extends FormRequest
@@ -31,7 +31,7 @@ class DefinirPerimetreRequest extends FormRequest
     {
         return [
             'filiales' => ['present', 'array'],
-            'filiales.*' => ['integer', 'min:1', 'distinct', $this->regleExiste('core.filiale')],
+            'filiales.*' => ['integer', 'min:1', 'distinct', $this->regleExiste('core_filiale')],
         ];
     }
 

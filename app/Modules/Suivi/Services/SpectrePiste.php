@@ -15,7 +15,7 @@ use Modules\Suivi\Models\SpectrePiste as SpectrePisteModele;
  * APRES COMMIT.
  *
  * EXCEPTION NOMMEE (standards.suppression_physique) : le remplacement
- * supprime PHYSIQUEMENT les lignes retirees de suivi.spectre_piste — ce sont
+ * supprime PHYSIQUEMENT les lignes retirees de suivi_spectre_piste — ce sont
  * des lignes de PARAMETRAGE d'un ensemble, pas des faits commerciaux
  * historises (RG-22 nomme limitativement pistes, activites, devis,
  * evaluations).

@@ -36,7 +36,7 @@ class ChangementPorteurPisteRequest extends FormRequest
     private function regleUtilisateurActif(): Closure
     {
         return function (string $attribute, mixed $value, Closure $fail): void {
-            if (! DB::table('core.utilisateur')->where('id', $value)->where('actif', true)->exists()) {
+            if (! DB::table('core_utilisateur')->where('id', $value)->where('actif', true)->exists()) {
                 $fail("Le porteur designe n'existe pas ou n'est plus actif.");
             }
         };

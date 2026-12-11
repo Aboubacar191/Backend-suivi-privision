@@ -9,7 +9,7 @@ use Modules\Core\Services\Repli\ParametresFilialeParDefaut;
 
 /**
  * ADR-L6-08, BUG-L6-01 (clot BUG-L5-03) — IMPLEMENTATION REELLE de
- * Modules\Core\Contracts\ResolveurParametreFiliale : lit core.parametre_filiale
+ * Modules\Core\Contracts\ResolveurParametreFiliale : lit core_parametre_filiale
  * (migree depuis L4, docs/schema-donnees.md lignes 123-178). EXACTEMENT UNE
  * classe lit cette table pour le compte du contrat
  * (seuils_qualite.implementations_reelles_du_resolveur_de_parametres).
@@ -120,6 +120,54 @@ final class ParametresFilialeEnBase implements ResolveurParametreFiliale
         return $valeur === null
             ? $this->repli->delaiRelanceAvantEcheanceJours($filialeId)
             : $this->lireEntier('delai_relance_avant_echeance_jours', $valeur);
+    }
+
+    /**
+     * Mission dev-backend (ecrans 95/96/97) — RG-26, EF-4.6.
+     */
+    public function delaiClientAncienMois(int $filialeId): int
+    {
+        $valeur = $this->lire($filialeId, 'delai_client_ancien_mois');
+
+        return $valeur === null
+            ? $this->repli->delaiClientAncienMois($filialeId)
+            : $this->lireEntier('delai_client_ancien_mois', $valeur);
+    }
+
+    /**
+     * EF-11.2 — meme cle que Modules\Suivi\Services\ParametreFiliale::
+     * lignesLibresAutorisees(), exposee ici pour le contrat generique.
+     */
+    public function lignesLibresAutorisees(int $filialeId): bool
+    {
+        $valeur = $this->lire($filialeId, 'lignes_libres_autorisees');
+
+        return $valeur === null
+            ? $this->repli->lignesLibresAutorisees($filialeId)
+            : $this->lireBooleen('lignes_libres_autorisees', $valeur);
+    }
+
+    /**
+     * RG-31, EF-11.7 — AUCUNE BRANCHE DE DEFAUT : rend directement null si
+     * la ligne est absente, SANS appeler $this->repli (docs/schema-donnees.md
+     * lignes 174-176 ; voir ParametresFilialeParDefaut pour le choix retenu
+     * sur ce point precis de l'interface).
+     */
+    public function seuilValidationDevisNiveau1(int $filialeId): ?int
+    {
+        $valeur = $this->lire($filialeId, 'seuil_validation_devis_niveau_1');
+
+        return $valeur === null ? null : $this->lireEntier('seuil_validation_devis_niveau_1', $valeur);
+    }
+
+    /**
+     * RG-31, EF-11.7 — meme regle que seuilValidationDevisNiveau1().
+     */
+    public function seuilValidationDevisNiveau2(int $filialeId): ?int
+    {
+        $valeur = $this->lire($filialeId, 'seuil_validation_devis_niveau_2');
+
+        return $valeur === null ? null : $this->lireEntier('seuil_validation_devis_niveau_2', $valeur);
     }
 
     /**

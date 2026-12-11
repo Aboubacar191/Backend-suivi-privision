@@ -25,7 +25,7 @@ use Tests\TestCase;
  * MEME instance PHP d'Utilisateur sur le garde pour tout le test, ce qui
  * fausserait justement la preuve de CA-15 (ADR-L1-03 : la memoisation est
  * PAR REQUETE HTTP). Un jeton reel force Sanctum a relire
- * core.utilisateur — donc une INSTANCE FRAICHE — a chaque appel HTTP
+ * core_utilisateur — donc une INSTANCE FRAICHE — a chaque appel HTTP
  * simule, exactement le scenario que CA-15 doit prouver.
  */
 class PerimetreSupervisionTest extends TestCase
@@ -72,7 +72,7 @@ class PerimetreSupervisionTest extends TestCase
 
         $reponse->assertStatus(403);
 
-        $this->assertDatabaseHas('core.journal_audit', [
+        $this->assertDatabaseHas('core_journal_audit', [
             'utilisateur_id' => $dirigeant->getKey(),
             'action' => 'refus_perimetre',
             'ip' => '203.0.113.9',
@@ -114,7 +114,7 @@ class PerimetreSupervisionTest extends TestCase
         // Utilisateur resolue lors du PREMIER appel, ce qu'aucune requete
         // HTTP reelle ne ferait (chaque requete reelle boot une application
         // neuve). forgetGuards() force la RE-resolution du garde — donc une
-        // relecture reelle du jeton et de core.utilisateur — pour que la
+        // relecture reelle du jeton et de core_utilisateur — pour que la
         // seconde ligne ci-dessous simule fidelement une VRAIE deuxieme
         // requete HTTP independante, seule preuve valable de CA-15.
         Auth::forgetGuards();
@@ -145,7 +145,7 @@ class PerimetreSupervisionTest extends TestCase
             ->getJson('/test-perimetre/filiale/'.$filialeA->getKey());
         $seconde->assertStatus(403);
 
-        $this->assertDatabaseHas('core.journal_audit', [
+        $this->assertDatabaseHas('core_journal_audit', [
             'utilisateur_id' => $admin->getKey(),
             'action' => 'modification_perimetre',
             'objet_id' => $dirigeant->getKey(),

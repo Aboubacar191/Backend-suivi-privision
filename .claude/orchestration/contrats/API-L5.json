@@ -684,11 +684,12 @@
       "TotauxPipeline": {
         "type": "object",
         "description": "EF-P5.4 — totaux du pipeline, docs/api.md ligne 129 : { pipeline_brut, pipeline_pondere, couverture }.\n\nCALCULES SUR L'ENSEMBLE FILTRE, HORS PAGINATION. Ce ne sont PAS les totaux de la page affichee : un directeur qui lit « pipeline pondere » attend le total de son perimetre filtre, pas celui de vingt-cinq lignes. Obtenus par agregation en une requete de valeurs plus un calcul en memoire ; jamais par un SUM sur une colonne qui n'existe pas, puisque ni la probabilite ni le CA pondere ne sont stockes (ADR-L5-08).",
-        "required": ["pipeline_brut", "pipeline_pondere", "couverture", "nb_pistes"],
+        "required": ["pipeline_brut", "pipeline_pondere", "couverture", "nb_pistes", "delai_score_perime_jours"],
         "properties": {
           "pipeline_brut": { "type": "integer", "minimum": 0, "description": "ENTIER FCFA. Somme des valeur_piste de l'ensemble filtre." },
           "pipeline_pondere": { "type": "integer", "minimum": 0, "description": "ENTIER FCFA. Somme des ca_pondere de l'ensemble filtre. SOMME DES ARRONDIS PAR LIGNE, et non arrondi de la somme : chaque ligne est arrondie a l'unite FCFA puis additionnee, jamais l'inverse — c'est la convention d'arrondi de tout le projet (docs/calculs.md ligne 153), et elle garantit que le total affiche est la somme exacte des lignes affichees." },
           "nb_pistes": { "type": "integer", "minimum": 0, "description": "Nombre de pistes de l'ensemble filtre, APRES Global Scope et scope de visibilite. Egal a meta.total." },
+          "delai_score_perime_jours": { "type": "integer", "minimum": 1, "description": "AJOUT ADDITIF (ecran s26 « Revue de pipeline »). Parametre de la filiale du contexte, RG-P07/EF-P4.6 — meme cle et meme source que DetailProbabilite.delai_score_perime_jours, deja lue par le serveur pour chaque ligne (score_perime). Rendu ici UNE FOIS au niveau des totaux, parce que cet ecran affiche le seuil comme parametre de la VUE et n'a pas de piste de reference pour le lire via /pilotage/pistes/{id}/probabilite. Aucune nouvelle colonne ni nouvelle table." },
           "couverture": {
             "type": ["string", "null"],
             "pattern": "^[0-9]+\\.[0-9]{4}$",
@@ -756,7 +757,8 @@
           "source_valeur": { "type": ["string", "null"], "enum": ["devis", "montant_estime", null], "description": "Dit LAQUELLE des deux sources a repondu. null hors pipeline et sans devis." },
           "ca_pondere": { "type": ["integer", "null"], "minimum": 0, "description": "ENTIER FCFA, produit ENTIER arrondi au demi superieur. null si probabilite est null : une affaire hors pipeline n'a pas un CA pondere nul, elle n'en a pas." },
           "score_perime": { "type": "boolean", "description": "RG-P07, EF-P4.6 — derniere evaluation plus ancienne que delai_score_perime_jours (defaut 30), OU jamais evaluee." },
-          "delai_score_perime_jours": { "type": "integer", "minimum": 1, "description": "Parametre de la filiale, rendu pour que le client explique la peremption au lieu de l'afficher comme un verdict." }
+          "delai_score_perime_jours": { "type": "integer", "minimum": 1, "description": "Parametre de la filiale, rendu pour que le client explique la peremption au lieu de l'afficher comme un verdict." },
+          "rdv_qualifies": { "type": "integer", "minimum": 0, "description": "AJOUTE (ex-absent, 5e KPI de la fiche piste). RG-P12 — nombre total d'activites de cette piste dont le type compte comme rendez-vous qualifie (core.activite x core.type_activite.compte_rdv), SOURCE core UNIQUEMENT, jamais de table suivi. Compte DEPUIS L'ENTREE, pas borne a un mois (a la difference de TableauBordCommercialPilotage.realise_mois_courant.rdv, grandeur differente, meme source)." }
         }
       },
       "Preremplissage": {

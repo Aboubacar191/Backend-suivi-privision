@@ -9,6 +9,7 @@ use Modules\Core\Http\Controllers\DevisController;
 use Modules\Core\Http\Controllers\EquipeController;
 use Modules\Core\Http\Controllers\FilialeController;
 use Modules\Core\Http\Controllers\FonctionDecisionnelleController;
+use Modules\Core\Http\Controllers\GroupeController;
 use Modules\Core\Http\Controllers\JournalAuditController;
 use Modules\Core\Http\Controllers\ModuleFilialeController;
 use Modules\Core\Http\Controllers\MotifPerteController;
@@ -179,6 +180,16 @@ Route::prefix('v1')->group(function (): void {
         ->name('filiales.logo')
         ->middleware(['auth:sanctum', 'signed']);
 
+    // --- Audit du 2026-12-07 (audit admin_groupe) — point de livraison
+    // signe du logo DU GROUPE (core_groupe.logo_path, distinct de
+    // 'filiales.logo' ci-dessus). MEME PATRON EXACT : 'auth:sanctum' PUIS
+    // 'signed', les DEUX (SEC-L4-01). Pas de {id} : une seule ligne
+    // core_groupe par installation, resolue par GroupeController sans
+    // parametre d'URL.
+    Route::get('/groupe/logo', [GroupeController::class, 'livrerLogo'])
+        ->name('groupe.logo')
+        ->middleware(['auth:sanctum', 'signed']);
+
     // --- SPEC-DEVIS-2026-0001 (2026-10-09) — point de livraison signe du
     // cachet numerise de la filiale, Modules\Suivi\Http\Resources\
     // ModeleDevisResource.cachet_url. MEME PATRON EXACT QUE
@@ -210,6 +221,14 @@ Route::prefix('v1')->group(function (): void {
         // --- Profil ---
         Route::get('/moi', [ProfilController::class, 'moi']);
         Route::put('/moi', [ProfilController::class, 'mettreAJour']);
+
+        // --- Audit du 2026-12-07 (audit admin_groupe) — GET/PATCH /groupe,
+        // POST /groupe/logo. GroupePolicy existait deja (ARCHI-L1) mais
+        // n'etait reliee a AUCUNE route : l'ecran « Parametres > Groupe »
+        // simulait entierement sa sauvegarde cote frontend. ---
+        Route::get('/groupe', [GroupeController::class, 'show']);
+        Route::patch('/groupe', [GroupeController::class, 'update']);
+        Route::post('/groupe/logo', [GroupeController::class, 'televerserLogo']);
 
         // --- Organisation : filiales ---
         Route::get('/filiales', [FilialeController::class, 'index']);
@@ -290,6 +309,10 @@ Route::prefix('v1')->group(function (): void {
         Route::get('/utilisateurs/{id}', [UtilisateurController::class, 'show'])->whereNumber('id');
         Route::patch('/utilisateurs/{id}', [UtilisateurController::class, 'update']);
         Route::post('/utilisateurs/{id}/desactiver', [UtilisateurController::class, 'desactiver']);
+        // Miroir de desactiver() ci-dessus, ajoute le 2026-12-05 (decision
+        // utilisateur) : jusqu'ici aucune route ne permettait de reactiver
+        // un compte desactive, pour aucun role.
+        Route::post('/utilisateurs/{id}/reactiver', [UtilisateurController::class, 'reactiver']);
         Route::get('/utilisateurs/{id}/perimetre', [PerimetreController::class, 'show']);
         Route::put('/utilisateurs/{id}/perimetre', [PerimetreController::class, 'update']);
 
@@ -356,10 +379,18 @@ Route::prefix('v1')->group(function (): void {
         Route::patch('/pistes/{id}', [PisteController::class, 'update']);
         Route::post('/pistes/{id}/statut', [PisteController::class, 'changerStatut']);
         Route::post('/pistes/{id}/porteur', [PisteController::class, 'changerPorteur']);
+        Route::get('/pistes/{id}/co-commerciaux-candidats', [PisteController::class, 'candidatsCoCommercial']);
 
         // --- Lot L2 : Activites (RG-10, RG-22, CA-34, CA-40) ---
         Route::get('/activites', [ActiviteController::class, 'index']);
         Route::post('/activites', [ActiviteController::class, 'store']);
+        // Ajout du 2026-12-02 (audit activite-detail) — AUCUNE lecture
+        // unitaire n'existait : la fiche detail du front recuperait une
+        // page de 100 activites et cherchait la sienne dedans, invisible
+        // au-dela. ActivitePolicy::view() existait deja (utilisee par
+        // Activite::visiblesPar() comme reference de semantique, jamais
+        // appelee elle-meme) : aucune Policy nouvelle.
+        Route::get('/activites/{id}', [ActiviteController::class, 'show']);
         Route::patch('/activites/{id}', [ActiviteController::class, 'update']);
         Route::post('/activites/{id}/correctif', [ActiviteController::class, 'correctif']);
 

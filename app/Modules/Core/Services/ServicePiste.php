@@ -20,7 +20,7 @@ use Modules\Core\Models\Utilisateur;
  * existent. Ce service les APPELLE, il n'en reecrit aucune.
  *
  * API-L2 operationId=creerPiste, RG-02 : « l'affectation ecrit
- * core.affectation_piste ET piste.porteur_id dans la MEME transaction » —
+ * core_affectation_piste ET piste.porteur_id dans la MEME transaction » —
  * la piste est creee avec son porteur_id (colonne NOT NULL), puis
  * AffectationPiste::definirPorteur() pose la ligne d'affectation, SOURCE DE
  * VERITE, dans la meme transaction (elle re-ecrit porteur_id a l'identique,
@@ -45,6 +45,7 @@ class ServicePiste
         bool $archive,
         ?string $q,
         int $parPage = 25,
+        ?int $filialeId = null,
     ): LengthAwarePaginator {
         $requete = Piste::visiblesPar($utilisateur)->where('archive', $archive);
 
@@ -58,6 +59,14 @@ class ServicePiste
 
         if ($tiersId !== null) {
             $requete->where('tiers_id', $tiersId);
+        }
+
+        // Autorisation deja verifiee par PisteController::index() avant
+        // d'atteindre ici (PistePolicy::viewListeFiliale()) : ce filtre ne
+        // fait que RESTREINDRE une requete deja bornee au perimetre, jamais
+        // l'elargir.
+        if ($filialeId !== null) {
+            $requete->where('filiale_id', $filialeId);
         }
 
         if ($q !== null && $q !== '') {

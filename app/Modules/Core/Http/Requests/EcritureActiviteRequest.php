@@ -13,13 +13,11 @@ use Modules\Core\Models\TypeActivite;
 
 /**
  * API-L2 POST /activites, schema EcritureActivite — RG-10, CA-34, US-23.
- * date_heure JAMAIS dans le futur n'est PAS verifie ici : porte par
- * Modules\Core\Services\EnregistrementActivite (code date_activite_future),
- * PAS par une FormRequest — now() n'est pas immutable au moment ou une
- * FormRequest est construite non plus, la meme raison qui l'exclut d'un
- * CHECK de base (docblock du service).
+ * date_heure accepte le passe comme le futur (contrainte « jamais dans le
+ * futur » revoquee le 2026-12-02, cf. Modules\Core\Services\EnregistrementActivite) :
+ * une activite peut etre un fait enregistre ou une activite planifiee.
  *
- * core.activite.tiers_id est NOT NULL (migration 2026_09_16_000047) : si
+ * core_activite.tiers_id est NOT NULL (migration 2026_09_16_000047) : si
  * seul piste_id est fourni, tiers_id est DEDUIT de la piste par
  * prepareForValidation() ci-dessous, pour que le controleur ne fasse jamais
  * cette lecture lui-meme (CLAUDE.md § 2 — aucun calcul dans un controleur).
@@ -52,7 +50,7 @@ class EcritureActiviteRequest extends FormRequest
             // API-L2 components.schemas.EcritureActivite declare
             // type_activite_id NULLABLE, mais la migration
             // 2026_09_16_000047_create_core_activite_table.php pose
-            // core.activite.type_activite_id EN NOT NULL, sans ->nullable().
+            // core_activite.type_activite_id EN NOT NULL, sans ->nullable().
             // Hors perimetre de cette mission (« aucune migration ») : le
             // rendre 'required' ici est le seul moyen d'eviter un 500 sur
             // une entree conforme au contrat mais qui violerait la
@@ -66,7 +64,7 @@ class EcritureActiviteRequest extends FormRequest
             'longitude' => ['nullable', 'numeric', 'min:-180', 'max:180', 'required_with:latitude'],
             'participants' => ['sometimes', 'array'],
             'participants.*.contact_id' => ['nullable', 'integer', 'min:1', $this->regleExisteDansLePerimetre(Contact::class)],
-            'participants.*.utilisateur_id' => ['nullable', 'integer', 'min:1', $this->regleExiste('core.utilisateur')],
+            'participants.*.utilisateur_id' => ['nullable', 'integer', 'min:1', $this->regleExiste('core_utilisateur')],
         ];
     }
 
@@ -95,7 +93,7 @@ class EcritureActiviteRequest extends FormRequest
     }
 
     /**
-     * ARCHI-L2 § modele_donnees « core.activite » — tiers_id NOT NULL :
+     * ARCHI-L2 § modele_donnees « core_activite » — tiers_id NOT NULL :
      * derive de la piste quand seul piste_id est fourni, AVANT la
      * validation (voir docbloc de la classe).
      */
@@ -120,7 +118,7 @@ class EcritureActiviteRequest extends FormRequest
         return [
             'piste_id.required_without' => 'Au moins une piste ou un tiers doit etre indique.',
             'tiers_id.required_without' => 'Au moins une piste ou un tiers doit etre indique.',
-            'type_activite_id.required' => "Le type d'activite est obligatoire (contrainte NOT NULL de core.activite.type_activite_id).",
+            'type_activite_id.required' => "Le type d'activite est obligatoire (contrainte NOT NULL de core_activite.type_activite_id).",
             'date_heure.required' => "La date et l'heure de l'activite sont obligatoires.",
             'objet.required' => "L'objet de l'activite est obligatoire.",
             'latitude.required_with' => 'La latitude est obligatoire des lors que la longitude est fournie.',

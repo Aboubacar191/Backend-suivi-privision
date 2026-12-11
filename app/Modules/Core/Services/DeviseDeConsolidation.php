@@ -11,7 +11,7 @@ use Modules\Core\Models\Filiale;
  * producteur du code 409 'devise_de_consolidation_heterogene'. Vit dans core
  * et est consomme par Modules\Suivi\Services\TableauDeBord ET par
  * Modules\Pilotage\Services\TableauDeBord : calculable a partir de core seul
- * (core.filiale, core.groupe), donc UN exemplaire, jamais deux copies
+ * (core_filiale, core_groupe), donc UN exemplaire, jamais deux copies
  * destinees a diverger (meme raisonnement qu'ARB-L7-10 pour
  * PerimetreDeConsolidation).
  *

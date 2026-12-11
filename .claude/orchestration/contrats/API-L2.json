@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "CRM Groupe + Pilocom — API Core, lot L2 (tiers, contacts, pistes, activites, devis)",
-    "version": "1.2.0",
-    "description": "Contrat de la couche HTTP du lot L2. Il complete API-L1 (gele) et ne le remplace pas : conventions, enveloppes, pagination et en-tete de contexte y sont identiques. Ce qui ne figure pas ici ne s'implemente pas ; ce qui y figure s'implemente sans negociation entre dev-backend et dev-frontend.\n\nAUTORITES. SPEC-L2 (regles de gestion), ARCHI-L2 (ADR-L2-01 a ADR-L2-06, standards, modele_donnees), ARCHI-L1 et ARCHI-L1-ADDENDUM (autorisation, Global Scope, en-tete de filiale), docs/api.md section Core lignes 56-77 (chemins publies). AUCUN chemin de ce contrat n'est absent de docs/api.md.\n\nCONVENTIONS REPRISES D'ARCHI-L1, INCHANGEES :\n- Base /api/v1, Sanctum (Bearer), JSON, messages en francais, casse snake_case identique aux colonnes (ARCHI-L2 standards.casse_json).\n- Toute liste est paginee : ?page (defaut 1) et ?par_page (defaut 25, MAXIMUM 100). Une valeur superieure a 100 est RAMENEE a 100, jamais honoree, jamais rejetee. Les cinq listes de L2 sont paginees sans exception (ARCHI-L2 standards.pagination) : huit des dix tables du lot sont a volume attendu eleve.\n- Le champ meta.total est le total APRES Global Scope et scope de visibilite, jamais le total de la table : un total non filtre est un canal de fuite inter-filiales aussi surement que les elements (defaut CA-19bis de L1).\n- Enveloppe de liste : { data: [...], meta: { page, par_page, total, total_pages } }. Aucun bloc links.\n- 422 : { message, errors }. 401/403/404/409 : { message, code }.\n- 404 signifie inexistant, hors perimetre, OU module inactif pour la filiale (RGL1-02) : indistinctement, pour ne pas offrir d'oracle d'enumeration.\n\nIDENTIFIANTS : bigserial entier expose tel quel (ARCHI-L2 standards.identifiants). MONTANTS : entiers FCFA sans centimes, jamais de flottant (CLAUDE.md regle 6). DATES : ISO 8601, stockage UTC ; les dates metier sans heure restent des dates nues.\n\nAUCUNE OPERATION DELETE N'EXISTE DANS CE CONTRAT, sur aucun chemin. RG-22 et ADR-L2-06 : piste, activite et devis ne se suppriment pas. Le tiers sort par POST /tiers/{id}/archiver, la piste par archive=true, l'activite jamais (un correctif est une ligne de plus), le devis par un statut terminal. Un contrat qui publierait un DELETE rendrait l'interdiction negociable.\n\nCODES METIER PUBLIES PAR CE LOT (ARCHI-L2 conventions.gestion_erreurs, liste fermee) : doublon_nom_identique, doublon_rccm_probable, transition_statut_interdite, conversion_deja_validee, conversion_sans_demande, activite_hors_delai_modification, date_activite_future, totaux_calcules_par_le_module_suivi, contact_hors_tiers, motif_requis, reponse_devis_invalide.\n\nNOTE SUR LE CHAMP code : ARCHI-L1 impose un identifiant de REGLE du cahier des charges. ARCHI-L2 conventions.gestion_erreurs a nomme, pour L2, des codes symboliques ; ils sont repris ici a l'identique parce que dev-backend les a deja implementes et qu'un contrat qui renomme ce qui existe casse des tests verts sans rien gagner. La regle portante est citee dans la description de chaque reponse (RG-21, RG-25, RG-10, RG-16).\n\nNOTE DE CONFORMITE DTO : aucun schema de reponse de ce contrat n'expose de mot de passe, de hachage ni de jeton. Les entites brutes ne sont jamais rendues : chaque reponse passe par un DTO nomme.",
+    "version": "1.6.0",
+    "description": "Contrat de la couche HTTP du lot L2. Il complete API-L1 (gele) et ne le remplace pas : conventions, enveloppes, pagination et en-tete de contexte y sont identiques. Ce qui ne figure pas ici ne s'implemente pas ; ce qui y figure s'implemente sans negociation entre dev-backend et dev-frontend.\n\nAUTORITES. SPEC-L2 (regles de gestion), ARCHI-L2 (ADR-L2-01 a ADR-L2-06, standards, modele_donnees), ARCHI-L1 et ARCHI-L1-ADDENDUM (autorisation, Global Scope, en-tete de filiale), docs/api.md section Core lignes 56-77 (chemins publies). AUCUN chemin de ce contrat n'est absent de docs/api.md.\n\nCONVENTIONS REPRISES D'ARCHI-L1, INCHANGEES :\n- Base /api/v1, Sanctum (Bearer), JSON, messages en francais, casse snake_case identique aux colonnes (ARCHI-L2 standards.casse_json).\n- Toute liste est paginee : ?page (defaut 1) et ?par_page (defaut 25, MAXIMUM 100). Une valeur superieure a 100 est RAMENEE a 100, jamais honoree, jamais rejetee. Les cinq listes de L2 sont paginees sans exception (ARCHI-L2 standards.pagination) : huit des dix tables du lot sont a volume attendu eleve.\n- Le champ meta.total est le total APRES Global Scope et scope de visibilite, jamais le total de la table : un total non filtre est un canal de fuite inter-filiales aussi surement que les elements (defaut CA-19bis de L1).\n- Enveloppe de liste : { data: [...], meta: { page, par_page, total, total_pages } }. Aucun bloc links.\n- 422 : { message, errors }. 401/403/404/409 : { message, code }.\n- 404 signifie inexistant, hors perimetre, OU module inactif pour la filiale (RGL1-02) : indistinctement, pour ne pas offrir d'oracle d'enumeration.\n\nIDENTIFIANTS : bigserial entier expose tel quel (ARCHI-L2 standards.identifiants). MONTANTS : entiers FCFA sans centimes, jamais de flottant (CLAUDE.md regle 6). DATES : ISO 8601, stockage UTC ; les dates metier sans heure restent des dates nues.\n\nAUCUNE OPERATION DELETE N'EXISTE DANS CE CONTRAT, sur aucun chemin. RG-22 et ADR-L2-06 : piste, activite et devis ne se suppriment pas. Le tiers sort par POST /tiers/{id}/archiver, la piste par archive=true, l'activite jamais (un correctif est une ligne de plus), le devis par un statut terminal. Un contrat qui publierait un DELETE rendrait l'interdiction negociable.\n\nCODES METIER PUBLIES PAR CE LOT (ARCHI-L2 conventions.gestion_erreurs, liste fermee) : doublon_nom_identique, doublon_rccm_probable, transition_statut_interdite, conversion_deja_validee, conversion_sans_demande, activite_hors_delai_modification, date_activite_future, totaux_calcules_par_le_module_suivi, contact_hors_tiers, motif_requis, reponse_devis_invalide.\n\nNOTE SUR LE CHAMP code : ARCHI-L1 impose un identifiant de REGLE du cahier des charges. ARCHI-L2 conventions.gestion_erreurs a nomme, pour L2, des codes symboliques ; ils sont repris ici a l'identique parce que dev-backend les a deja implementes et qu'un contrat qui renomme ce qui existe casse des tests verts sans rien gagner. La regle portante est citee dans la description de chaque reponse (RG-21, RG-25, RG-10, RG-16).\n\nNOTE DE CONFORMITE DTO : aucun schema de reponse de ce contrat n'expose de mot de passe, de hachage ni de jeton. Les entites brutes ne sont jamais rendues : chaque reponse passe par un DTO nomme.\n\nAJOUT COMPATIBLE DU 07/10/2026 (ecran Tiers, barre de filtres Secteur/Ville/Titulaire ; version 1.2.0 -> 1.3.0, AUCUNE rupture) : deux parametres de requete sur GET /tiers (activite, ville, egalite EXACTE, cf. listerTiers) et un nouveau chemin GET /tiers/valeurs-filtres qui peuple les trois menus deroulants correspondants. ARBITRAGE POSE ICI, faute d'ADR dedie : le besoin de peupler un menu « Titulaire » avec des noms d'utilisateurs rencontre Modules\\Core\\Policies\\UtilisateurPolicy::viewAny, qui EXCLUT VOLONTAIREMENT le role commercial de l'annuaire (CA-13, « un commercial ne parcourt pas l'annuaire de ses collegues ») — decision de securite NON reouverte, NON contournee. La route choisie NE DONNE AUCUN ACCES SUPPLEMENTAIRE A core.utilisateur : elle reutilise TiersPolicy::viewAny (meme securite que listerTiers) et ne rend que les utilisateurs qui sont DEJA titulaires d'au moins un tiers du perimetre commercial de l'appelant (meme Global Scope que Modules\\Core\\Models\\Tiers, jamais Modules\\Core\\Models\\Utilisateur::query() directement — ADR-L1-04 : ce modele ne porte aucun Global Scope propre). Une alternative — ouvrir GET /utilisateurs au commercial avec un filtre — a ete ECARTEE : elle aurait exactement la fuite que UtilisateurPolicy::viewAny existe pour empecher (parcourir l'annuaire sous couvert d'un filtre). Tiers archives EXCLUS des trois listes, par coherence avec le comportement PAR DEFAUT (sans ?statut=archive) de listerTiers.\n\nAJOUT COMPATIBLE DU 07/10/2026 (ecran 22 « Synthese » de la fiche tiers, ligne « Devis » de la synthese commerciale ; version 1.3.0 -> 1.4.0, AUCUNE rupture) : nouveau parametre de requete tiers_id sur GET /devis, INDEPENDANT et COMBINABLE avec piste_id (meme forme que piste_id/tiers_id sur GET /activites, ARCHI-L2 § modele de conventions). Un tiers peut porter PLUSIEURS pistes, donc plusieurs lots de devis ; sans ce parametre le client devait appeler GET /devis?piste_id=... une fois par piste du tiers pour reconstituer la synthese — un anti-pattern N+1 deja proscrit ailleurs dans ce projet (ARCHI-L3 ADR-L3-03, charge de portefeuille). tiers_id rend l'UNION des devis de TOUTES les pistes du tiers, versions comprises — jamais une seule piste en particulier, c'est la difference avec piste_id.\n\nAJOUT COMPATIBLE DU 08/10/2026 (onglet « Historique » de la fiche tiers, ecran 26 ; version 1.4.0 -> 1.5.0, AUCUNE rupture) : nouveau chemin GET /tiers/{id}/journal-audit, projection SCOPEE de core.journal_audit (objet_type='tiers' ET objet_id={id} UNIQUEMENT). INDEPENDANT de GET /journal-audit (API-L1, reserve a admin_groupe/administrateur_filiale par JournalAuditPolicy::viewAny) : cette Policy N'EST PAS REOUVERTE, cette route a sa PROPRE autorisation — TiersPolicy::view sur le tiers du chemin, MEME Policy et MEME Global Scope que GET /tiers/{id}. Voir le detail complet (pourquoi cette ouverture est sure malgre la restriction de JournalAuditPolicy) dans la description de l'operation listerJournalAuditTiers. Champs retires par rapport a EntreeJournalAudit (API-L1) : ip (donnee forensique), et utilisateur est reduit a UtilisateurResume (id, nom, prenom — ni e-mail ni filiale).",
     "contact": {
       "name": "tech-lead",
       "url": "https://exemple.invalid/archi-l2"
@@ -55,7 +55,7 @@
         ],
         "operationId": "listerTiers",
         "summary": "Lister les tiers du perimetre",
-        "description": "docs/api.md ligne 56. Le Global Scope de filiale s'applique AVANT tout filtre : un utilisateur de la filiale A ne voit aucune ligne de la filiale B, listes et recherche comprises (CA-41). Par defaut les tiers archives sont EXCLUS ; ?statut=archive les demande explicitement.",
+        "description": "docs/api.md ligne 56. Le Global Scope de filiale s'applique AVANT tout filtre : un utilisateur de la filiale A ne voit aucune ligne de la filiale B, listes et recherche comprises (CA-41). Par defaut les tiers archives sont EXCLUS ; ?statut=archive les demande explicitement.\n\nAJOUT DU 07/10/2026 (barre de filtres de l'ecran Tiers, AUCUNE rupture) : activite (« Secteur » a l'ecran) et ville, DEUX EGALITES EXACTES, jamais une recherche floue. Pourquoi l'egalite et non un ILIKE comme q : ce sont des filtres de LISTE DEROULANTE, peuplee par GET /tiers/valeurs-filtres a partir des valeurs REELLEMENT presentes en base — la valeur soumise est donc TOUJOURS une valeur exacte deja vue, jamais une saisie libre a deviner. Un ILIKE melangerait silencieusement des secteurs distincts (« Banque » et « Banque assurance » partageraient alors leurs resultats sous activite=Banque). q reste l'UNIQUE canal de recherche textuelle libre ; activite et ville n'en sont pas un second. MEME comportement que titulaire_id sur une valeur absente de la base pour cette filiale : jamais 403, jamais 404 — une page VIDE, pour ne pas reveler par un canal auxiliaire qu'une valeur existe ou non ailleurs (CA-32, meme principe applique ici aux filtres plutot qu'au doublon).",
         "security": [
           {
             "bearerAuth": [
@@ -101,6 +101,26 @@
               "minimum": 1
             },
             "description": "Commercial titulaire du compte. Une valeur hors perimetre ne rend pas 403 : elle rend une page vide, pour ne pas reveler l'existence d'un utilisateur d'une autre filiale."
+          },
+          {
+            "name": "activite",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "description": "Filtre « Secteur » de l'ecran Tiers, sur core.tiers.activite. EGALITE EXACTE, pas de recherche floue (q reste le seul canal de recherche libre) : ce filtre vient d'une liste deroulante peuplee par GET /tiers/valeurs-filtres, pas d'une saisie. Une valeur absente de la base pour cette filiale rend une page VIDE, jamais une erreur — meme comportement que titulaire_id."
+          },
+          {
+            "name": "ville",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "description": "Filtre « Ville » de l'ecran Tiers, sur core.tiers.ville. MEME logique qu'activite : egalite exacte, valeur hors perimetre -> page vide, jamais une erreur."
           }
         ],
         "responses": {
@@ -181,6 +201,50 @@
           },
           "422": {
             "$ref": "#/components/responses/Err422"
+          }
+        }
+      }
+    },
+    "/tiers/valeurs-filtres": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/FilialeContexte"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Tiers"
+        ],
+        "operationId": "listerValeursFiltresTiers",
+        "summary": "Lister les valeurs distinctes pour peupler les filtres de l'ecran Tiers (Secteur, Ville, Titulaire)",
+        "description": "AJOUT DU 07/10/2026, ecran Tiers (compatible, aucune rupture). Rend, pour le SEUL perimetre visible de l'appelant (MEME autorisation TiersPolicy::viewAny, MEME Global Scope de filiale que GET /tiers — jamais plus large) : les villes distinctes non nulles, les activites (« secteurs ») distinctes non nulles, et les titulaires distincts (id, nom, prenom) PARMI LES SEULS TIERS de ce perimetre — jamais l'annuaire complet de la filiale.\n\nARBITRAGE POSE ICI (aucun ADR dedie ne couvrait ce besoin) : peupler un menu « Titulaire » necessite des noms d'utilisateurs, mais Modules\\Core\\Policies\\UtilisateurPolicy::viewAny EXCLUT VOLONTAIREMENT le role commercial de GET /utilisateurs (CA-13 : un commercial ne parcourt pas l'annuaire de ses collegues). Cette route NE CONTOURNE PAS cette decision : elle n'ouvre aucun acces a Modules\\Core\\Models\\Utilisateur au-dela de ce que GET /tiers permettait deja de DEDUIRE (le champ titulaire de chaque ligne Tiers). Un titulaire n'apparait ici QUE s'il est deja titulaire d'au moins un tiers que l'appelant a le droit de voir — un commercial n'y voit donc QUE les titulaires de SON perimetre commercial, jamais la liste de tous les utilisateurs de sa filiale.\n\nTiers ARCHIVES EXCLUS des trois listes : coherent avec le comportement PAR DEFAUT de listerTiers (statut <> archive), ce filtre sert a peupler l'ecran courant, pas la vue archive.\n\nANTI-N+1 : TROIS requetes au total, une par liste, jamais une par valeur ni une boucle. La liste des titulaires est obtenue par UNE JOINTURE core.tiers -> core.utilisateur a partir du Builder DEJA cloisonne par le Global Scope de Tiers — jamais via Utilisateur::query() directement (ADR-L1-04 : ce modele ne porte aucun Global Scope propre, l'interroger directement ouvrirait l'annuaire complet).\n\nENVELOPPE DEDIEE, PAS celle des listes paginees : ni data/meta, ni pagination — ce sont trois ensembles de valeurs DISTINCTES, pas une page de ressources. Les trois tableaux peuvent etre vides (aucun tiers dans le perimetre) : ce n'est pas une erreur.",
+        "security": [
+          {
+            "bearerAuth": [
+              "commercial",
+              "responsable_commercial",
+              "dg_filiale",
+              "dirigeant_groupe",
+              "admin_groupe"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Valeurs distinctes du perimetre, pour peupler les filtres.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValeursFiltresTiers"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Err403"
           }
         }
       }
@@ -487,6 +551,64 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/tiers/{id}/journal-audit": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/IdChemin"
+        },
+        {
+          "$ref": "#/components/parameters/FilialeContexte"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Tiers"
+        ],
+        "operationId": "listerJournalAuditTiers",
+        "summary": "Historique de modification d'un tiers (onglet « Historique » de la fiche tiers, ecran 26)",
+        "description": "AJOUT COMPATIBLE du 08/10/2026, demande validee par l'utilisateur pour l'onglet « Historique » de la fiche tiers du frontend (diff avant/apres d'une modification, ex. « Effectif : 1 380 -> 1 450 »). Projection SCOPEE de core.journal_audit, PAS la meme route que GET /journal-audit (API-L1, reservee a admin_groupe/dg_filiale par JournalAuditPolicy::viewAny — administrateur_filiale, qui portait ce droit jusqu'au 13/10/2026, est supprime le 14/10/2026, voir API-L1 x-ruptures-de-compatibilite 1.3.0 — INCHANGEE et NON REOUVERTE ICI).\n\nPOURQUOI CETTE OUVERTURE EST SURE MALGRE LA RESTRICTION DE JournalAuditPolicy (a lire par toute revue future avant de la confondre avec une regression de droits) : la decision du 2026-10-01 (« le journal audit est pour les admins ») visait UNE FUITE PRECISE — core.journal_audit est une table TRANSVERSE, SANS filiale_id, et une liste libre aurait pu laisser filtrer des evenements d'AUTRES filiales. Ce chemin-ci ne liste JAMAIS le journal : il rend EXCLUSIVEMENT les lignes ou objet_type='tiers' ET objet_id={id}, {id} etant RESOLU ET AUTORISE EN AMONT par TiersPolicy::view (MEME Policy, MEME Global Scope de filiale que GET /tiers/{id}) avant toute lecture de journal_audit. L'appelant ne peut donc interroger que l'historique d'un tiers qu'il a DEJA le droit de consulter integralement : aucun filiale_id n'est necessaire sur la requete de journal_audit elle-meme, le filtrage SUR L'OBJET (et non sur la filiale, absente de la table) suffit a empecher toute fuite transverse. JournalAuditPolicy::viewAny reste donc reservee aux deux roles d'administration, intacte ; cette route a sa PROPRE autorisation, independante, celle du tiers.\n\nMINIMISATION DES CHAMPS (liste blanche, CLAUDE.md § 4) : reprend la forme de EntreeJournalAudit (API-L1) SANS ip (donnee de securite/forensique, pas une information commerciale) et avec un utilisateur reduit a UtilisateurResume (id, nom, prenom — ni e-mail ni filiale, superflus pour ce public commercial).\n\nPERIMETRE : SEULEMENT objet_type='tiers' pour cette mission. Les modifications de contacts, d'affectations ou de devis lies a ce tiers (objets distincts) sont HORS PERIMETRE, a traiter separement si un jour demande. Pagination standard (page/par_page), meme enveloppe que les autres listes de ce contrat. Version 1.4.0 -> 1.5.0, AUCUNE rupture : ajout pur.\n\nAJOUT COMPATIBLE DU 08/10/2026 (ecran « Devis », liste globale, ecran 80 du frontend Angular ; version 1.5.0 -> 1.6.0, AUCUNE rupture) : components.schemas.Devis gagne DEUX proprietes, piste (PisteResume, NOUVEAU schema de ce contrat) et commercial (UtilisateurResume, nullable). BESOIN : l'ecran liste les colonnes Tiers · piste, Commercial, Statut, Total HT, Date — piste_id seul (un entier nu) oblige le front a un appel GET /pistes/{id} PAR LIGNE pour reconstituer le tiers et le porteur, exactement l'anti-pattern deja proscrit sur GET /suivi/actions (ARCHI-L3 ADR-L3-03) et ferme le 07/10/2026 sur GET /activites (CA-41, restriction de visibilite) et sur GET /devis?tiers_id (union par sous-requete, jamais une requete par piste). CE QUI EST PROJETE ET POURQUOI : piste reprend EXACTEMENT la forme deja publiee par API-L3 et API-L5 sous le meme nom (id, intitule, statut, tiers) — AUCUN champ de suivi ni de pilotage, uniquement des colonnes de core.piste et core.tiers DEJA exposees par le schema Piste de CE contrat (CLAUDE.md regle 1 : aucune fuite inter-modules, PisteResume est un sous-ensemble strict de Piste, jamais une source nouvelle). commercial est le PORTEUR de la piste (core.piste.porteur_id, MEME denormalisation que Piste.porteur et que Activite.auteur) : projete en UtilisateurResume (id, nom, prenom — jamais d'e-mail, de role ni de perimetre, CA-13). NULLABLE PAR PRUDENCE SEULEMENT : RG-02 impose exactement un porteur actif par piste, donc commercial est en pratique TOUJOURS renseigne ; le champ reste nullable parce que piste.porteur lui-meme est deja nullable dans ce contrat (Piste.porteur, ligne ci-dessus) et qu'un DTO ne doit pas promettre une garantie que la colonne ne porte pas (porteur_id est NOT NULL en base mais la relation Eloquent peut rendre null si l'utilisateur porteur a ete purge d'un jeu de donnees incoherent — cas limite non cense survenir, jamais a produire silencieusement une erreur 500 de serialisation). AUCUN N+1 : DevisController charge SYSTEMATIQUEMENT piste.tiers et piste.porteur par eager-load groupe (with(['piste.tiers', 'piste.porteur'])) sur CHAQUE reponse de ce tag (index/show/store/emettre/reponse), une seule requete supplementaire par relation sur TOUTE la page, jamais une requete par ligne — preuve par assertQueryCount, meme patron que ResolutionPerimetreRequeteCountTest et que GET /tiers/valeurs-filtres (ANTI-N+1 ci-dessus). AUCUNE FUITE DE PERIMETRE : piste et commercial sont des PROJECTIONS d'une piste DEJA rattachee au devis (piste_id, sous le MEME Global Scope de filiale que le devis lui-meme) — ce n'est ni une nouvelle route, ni un nouvel acces, ni un contournement de DevisPolicy : quiconque pouvait deja lire piste_id pouvait deja, par un appel supplementaire couteux, obtenir la meme information ; ce changement supprime le cout, il n'ouvre aucun droit.",
+        "security": [
+          {
+            "bearerAuth": [
+              "commercial",
+              "responsable_commercial",
+              "dg_filiale",
+              "dirigeant_groupe",
+              "admin_groupe"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/ParPage"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page de l'historique de modification du tiers, triee par date decroissante.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageJournalAuditTiers"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Err403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Err404"
           }
         }
       }
@@ -896,7 +1018,7 @@
         ],
         "operationId": "modifierPiste",
         "summary": "Modifier une piste, ou l'archiver",
-        "description": "docs/api.md ligne 66. statut n'est PAS modifiable ici : il passe par POST /pistes/{id}/statut, seul point qui publie les evenements core. porteur_id non plus : il passe par POST /pistes/{id}/porteur. Un contrat qui laisserait deux chemins ecrire le meme statut laisserait un des deux oublier l'evenement.\n\nARCHIVAGE — archive=true est la seule sortie d'une piste (RG-22, ADR-L2-06). IL N'EXISTE AUCUN DELETE /pistes/{id} : pas de route, pas de SoftDeletes, pas de methode supprimer() dans PistePolicy, et un test verifie l'absence de la route (CA-40). Archiver ne remet pas le statut a zero et ne supprime ni activites ni devis : un devis emis sur une piste archivee reste coherent (cas limite SPEC-L2).",
+        "description": "docs/api.md ligne 66. statut n'est PAS modifiable ici : il passe par POST /pistes/{id}/statut, seul point qui publie les evenements core. porteur_id non plus : il passe par POST /pistes/{id}/porteur. Un contrat qui laisserait deux chemins ecrire le meme statut laisserait un des deux oublier l'evenement.\n\nARCHIVAGE — archive=true est la seule sortie d'une piste (RG-22, ADR-L2-06). IL N'EXISTE AUCUN DELETE /pistes/{id} : pas de route, pas de SoftDeletes, pas de methode supprimer() dans PistePolicy, et un test verifie l'absence de la route (CA-40). Archiver ne remet pas le statut a zero et ne supprime ni activites ni devis : un devis emis sur une piste archivee reste coherent (cas limite SPEC-L2).\n\n409 RETIRE LE 17/09/2026 (CORRECTION ARB-L3-01, tech-lead, ARCHI-L3) : cette operation annoncait un 409 code transition_statut_interdite pour « tentative de modifier le statut par ce chemin ». CE 409 EST IMPOSSIBLE : Modules\\Core\\Http\\Requests\\EcriturePistePartielleRequest ligne 51 declare 'statut' => ['prohibited'] et 'porteur_id' => ['prohibited']. Le champ est donc rejete par la VALIDATION, avant tout examen metier — il n'atteint jamais Core\\Services\\TransitionStatutPiste, et un champ qui n'atteint pas le service ne peut produire aucun conflit d'ETAT. L'implementation livree rend 422 et le test tests/Feature/Core/Http/PistesHttpTest.php::test_statut_et_porteur_id_sont_refuses_sur_patch asserte 422 sur 'statut' comme sur 'porteur_id'. C'est la TROISIEME occurrence du meme defaut sur ce lot, apres ARB-L2-03 (offre_emise et qualification, corrige le 17/09/2026 sur POST /pistes/{id}/statut) : un contrat promet une reponse que le serveur ne rend pas, et le client ecrit une branche morte qu'aucun test ne parcourra jamais. REGLE POSEE EN CONSEQUENCE, opposable a API-L3 et suivants (voir ARCHI-L3 conventions.gestion_erreurs) : un champ declare prohibited, ou une valeur hors enum d'une FormRequest, produit un 422 DE FORME sans code metier. Le 409 est reserve aux refus rendus par un Service sur un objet dont l'etat courant interdit l'operation.",
         "security": [
           {
             "bearerAuth": [
@@ -937,7 +1059,6 @@
           "404": {
             "$ref": "#/components/responses/Err404"
           },
-          "_409_retire_le_17_09_2026": "CORRECTION ARB-L3-01 (tech-lead, ARCHI-L3). Cette operation annoncait un 409 code transition_statut_interdite pour « tentative de modifier le statut par ce chemin ». CE 409 EST IMPOSSIBLE : Modules\\Core\\Http\\Requests\\EcriturePistePartielleRequest ligne 51 declare 'statut' => ['prohibited'] et 'porteur_id' => ['prohibited']. Le champ est donc rejete par la VALIDATION, avant tout examen metier — il n'atteint jamais Core\\Services\\TransitionStatutPiste, et un champ qui n'atteint pas le service ne peut produire aucun conflit d'ETAT. L'implementation livree rend 422 et le test tests/Feature/Core/Http/PistesHttpTest.php::test_statut_et_porteur_id_sont_refuses_sur_patch asserte 422 sur 'statut' comme sur 'porteur_id'. C'est la TROISIEME occurrence du meme defaut sur ce lot, apres ARB-L2-03 (offre_emise et qualification, corrige le 17/09/2026 sur POST /pistes/{id}/statut) : un contrat promet une reponse que le serveur ne rend pas, et le client ecrit une branche morte qu'aucun test ne parcourra jamais. REGLE POSEE EN CONSEQUENCE, opposable a API-L3 et suivants (voir ARCHI-L3 conventions.gestion_erreurs) : un champ declare prohibited, ou une valeur hors enum d'une FormRequest, produit un 422 DE FORME sans code metier. Le 409 est reserve aux refus rendus par un Service sur un objet dont l'etat courant interdit l'operation.",
           "422": {
             "description": "Refus de FORME, sans code metier. Couvre nommement les deux champs interdits sur ce chemin : statut (utiliser POST /pistes/{id}/statut, seul emetteur des evenements core) et porteur_id (utiliser POST /pistes/{id}/porteur). Enveloppe ErreurValidation.",
             "content": {
@@ -1113,7 +1234,7 @@
         ],
         "operationId": "listerActivites",
         "summary": "Lister les activites du perimetre",
-        "description": "docs/api.md ligne 70. core.activite est la table la plus volumineuse du lot : la pagination n'est pas negociable ici, une liste non paginee chargerait l'historique complet d'une filiale en memoire.\n\nUne activite peut exister SANS piste (piste_id null) : prospection amont sur un tiers (EF-5.7). Les filtres piste_id et tiers_id sont donc independants et ne se deduisent pas l'un de l'autre.\n\nLes CORRECTIFS apparaissent dans la liste comme des activites a part entiere, avec correctif_de_id renseigne. L'original n'est jamais masque ni ecrase : l'historique est fidele sans etre falsifiable (US-23).",
+        "description": "docs/api.md ligne 70. core.activite est la table la plus volumineuse du lot : la pagination n'est pas negociable ici, une liste non paginee chargerait l'historique complet d'une filiale en memoire.\n\nUne activite peut exister SANS piste (piste_id null) : prospection amont sur un tiers (EF-5.7). Les filtres piste_id et tiers_id sont donc independants et ne se deduisent pas l'un de l'autre.\n\nLes CORRECTIFS apparaissent dans la liste comme des activites a part entiere, avec correctif_de_id renseigne. L'original n'est jamais masque ni ecrase : l'historique est fidele sans etre falsifiable (US-23).\n\nCORRECTIF DE SECURITE (fuite entre collegues de la meme filiale, ceci n'est PAS un elargissement de droits, c'est la fermeture d'une fuite) : jusqu'ici cette operation n'appliquait QUE le cloisonnement par filiale (Global Scope FiltragePerimetreFiliale) et renvoyait donc a un commercial TOUTES les activites de sa filiale, y compris celles de ses collegues sur des pistes ou il n'est ni auteur, ni porteur, ni co-commercial. La reponse est desormais restreinte, EN SUS du cloisonnement par filiale (toujours applique en premiere couche), par Modules\\Core\\Models\\Activite::visiblesPar() : commercial -> auteur de l'activite OU porteur/co-commercial actif de la piste rattachee ; responsable_commercial -> equivalent requete de releveDeLequipe() (piste ou auteur de l'equipe) ; dg_filiale et dirigeant_groupe -> aucune restriction supplementaire, le Global Scope de filiale/perimetre suffit deja ; admin_groupe -> ensemble vide (nature Commerciale, meme exclusion que partout ailleurs dans ce module). Les filtres piste_id, tiers_id, type_id, du, au restent des restrictions SUPPLEMENTAIRES (ET logique) appliquees sur cet ensemble deja borne, jamais un remplacement.",
         "security": [
           {
             "bearerAuth": [
@@ -1422,7 +1543,7 @@
         ],
         "operationId": "listerDevis",
         "summary": "Lister les devis du perimetre",
-        "description": "docs/api.md ligne 74. En L2 le devis est un EN-TETE SEUL : aucune ligne n'est rendue, aucune n'existe (les lignes sont L4, module suivi). Les totaux rendus sont ceux stockes sur l'en-tete, qui FONT AUTORITE (ADR-L2-05).",
+        "description": "docs/api.md ligne 74. En L2 le devis est un EN-TETE SEUL : aucune ligne n'est rendue, aucune n'existe (les lignes sont L4, module suivi). Les totaux rendus sont ceux stockes sur l'en-tete, qui FONT AUTORITE (ADR-L2-05).\n\nAJOUT DU 07/10/2026 (ecran 22 « Synthese » de la fiche tiers, ligne « Devis », AUCUNE rupture) : tiers_id rend l'UNION des devis de TOUTES les pistes du tiers (core.piste.tiers_id = tiers_id), la ou piste_id ne rend que les devis d'UNE piste precise. Les deux filtres sont INDEPENDANTS et COMBINABLES, jamais l'un ne se deduit de l'autre (meme regle que piste_id/tiers_id sur GET /activites, docs/api.md ligne 73).\n\nAJOUT DU 08/10/2026 (ecran Devis, liste globale, ecran 80, AUCUNE rupture) : chaque element de data porte desormais piste (PisteResume) et commercial (UtilisateurResume nullable), voir components.schemas.Devis. Eager-load GROUPE sur la page entiere (piste.tiers, piste.porteur), jamais une requete par ligne : une page de devis de pistes differentes ne genere pas plus de requetes qu'une page de devis d'une seule piste.\n\nCORRECTIF DE SECURITE (meme classe de fuite que celle deja fermee sur GET /activites, ceci n'est PAS un elargissement de droits, c'est la fermeture d'une fuite) : jusqu'ici cette operation n'appliquait QUE le cloisonnement par filiale (Global Scope FiltragePerimetreFiliale) et renvoyait donc a un commercial TOUS les devis de sa filiale, y compris ceux de pistes ou il n'est ni porteur, ni co-commercial. La reponse est desormais restreinte, EN SUS du cloisonnement par filiale (toujours applique en premiere couche), par Modules\\Core\\Models\\Devis::visiblesPar() : commercial -> porteur/co-commercial actif de la piste rattachee (un devis n'a pas d'auteur propre, son acces se DERIVE ENTIEREMENT de sa piste, piste_id NOT NULL) ; responsable_commercial -> equivalent requete de releveDeLequipe() (piste de l'equipe) ; dg_filiale et dirigeant_groupe -> aucune restriction supplementaire, le Global Scope de filiale/perimetre suffit deja ; admin_groupe -> ensemble vide (nature Commerciale, meme exclusion que partout ailleurs dans ce module, coherent avec DevisPolicy::view() qui rend deja false pour ce role). Les filtres statut, piste_id, tiers_id, du, au restent des restrictions SUPPLEMENTAIRES (ET logique) appliquees sur cet ensemble deja borne, jamais un remplacement.",
         "security": [
           {
             "bearerAuth": [
@@ -1468,7 +1589,17 @@
               "type": "integer",
               "minimum": 1
             },
-            "description": "Devis d'une piste, versions comprises."
+            "description": "Devis d'UNE SEULE piste, versions comprises. INDEPENDANT de tiers_id : les deux sont combinables (ET logique), comme piste_id/tiers_id sur GET /activites."
+          },
+          {
+            "name": "tiers_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "AJOUT DU 07/10/2026 — Devis de TOUTES LES PISTES d'un tiers (UNION, pas une piste en particulier) : un tiers a potentiellement plusieurs pistes, donc plusieurs lots de devis. INDEPENDANT de piste_id : les deux sont combinables (ET logique) — piste_id=X&tiers_id=Y rend les devis de la piste X QUI appartient en plus au tiers Y (ensemble vide si la piste n'appartient pas a ce tiers), meme semantique que piste_id/tiers_id sur GET /activites. Resolu par une jointure/sous-requete sur core.piste.tiers_id, jamais par N requetes (une par piste)."
           },
           {
             "name": "du",
@@ -1598,7 +1729,7 @@
         ],
         "operationId": "consulterDevis",
         "summary": "Consulter un devis",
-        "description": "docs/api.md ligne 74. En-tete seul. AUCUN champ de ce DTO ne provient du module suivi ni du module pilotage : le parcours creation -> emission -> reponse doit passer entierement avec les seuls schemas core et pilotage, c'est ce qui prouve EF-P1.6 et ce test s'ecrit en L2.\n\npdf_path existe en base et reste null en L2 : aucune route de telechargement n'est ouverte. Une URL signee sur un chemin nul n'est pas une fonctionnalite degradee, c'est une erreur en attente (ADR-L2-05 point 6).",
+        "description": "docs/api.md ligne 74. En-tete seul. AUCUN champ de ce DTO ne provient du module suivi ni du module pilotage : le parcours creation -> emission -> reponse doit passer entierement avec les seuls schemas core et pilotage, c'est ce qui prouve EF-P1.6 et ce test s'ecrit en L2.\n\npdf_path existe en base et reste null en L2 : aucune route de telechargement n'est ouverte. Une URL signee sur un chemin nul n'est pas une fonctionnalite degradee, c'est une erreur en attente (ADR-L2-05 point 6).\n\nAJOUT DU 08/10/2026 (AUCUNE rupture) : rend aussi piste (PisteResume) et commercial (UtilisateurResume nullable), voir components.schemas.Devis.",
         "security": [
           {
             "bearerAuth": [
@@ -2035,7 +2166,7 @@
       },
       "ReferentielResume": {
         "type": "object",
-        "description": "Element de referentiel de filiale (origine_contact, motif_perte, type_activite, categorie_solution, fonction_decisionnelle).",
+        "description": "Element de referentiel de filiale (origine_contact, motif_perte, type_activite, categorie_solution). N'EXPOSE JAMAIS code : seule fonction_decisionnelle porte ce champ, via le schema dedie FonctionDecisionnelleResume ci-dessous.",
         "required": [
           "id",
           "libelle"
@@ -2047,6 +2178,31 @@
           "libelle": {
             "type": "string",
             "maxLength": 120
+          }
+        }
+      },
+      "FonctionDecisionnelleResume": {
+        "type": "object",
+        "description": "AJOUT POST-GEL (demande directe du 2026-10-09, hors maquette) : projection courte d'une fonction decisionnelle sur Contact.fonction_decisionnelle, DISTINCTE de ReferentielResume pour porter code SANS le faire fuiter vers les quatre autres referentiels qui partagent cette meme forme. code est NULLABLE (saisie facultative, ecran 91) : tant qu'il est null, le client affiche le libelle complet.",
+        "required": [
+          "id",
+          "libelle",
+          "code"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "libelle": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 10
           }
         }
       },
@@ -2088,6 +2244,40 @@
               "ancien_client",
               "archive"
             ]
+          }
+        }
+      },
+      "PisteResume": {
+        "type": "object",
+        "description": "AJOUT DU 08/10/2026 (ecran Devis, liste globale, ecran 80) — projection courte d'une piste, utilisee UNIQUEMENT pour rattacher un devis (Devis.piste) sans rendre la fiche complete de la piste (CLAUDE.md § 4, liste blanche). MEME NOM ET MEME FORME que PisteResume d'API-L3 et d'API-L5 (id, intitule, statut, tiers), mais schema et Resource PROPRES a ce contrat (Modules\\Core\\Http\\Resources\\PisteResumeResource) : un module ne reference que Core et lui-meme, et Core ne reference ni Suivi ni Pilotage (CLAUDE.md) — la duplication est volontaire, pas un oubli de factorisation (meme raisonnement que la duplication de PisteResume entre Suivi et Pilotage). tiers reprend TiersResume, DEJA publie par ce contrat (aucune definition parallele). La relation piste.tiers DOIT etre eager-chargee par l'appelant avant construction (with('piste.tiers')) : cette Resource ne requete jamais la base, condition de l'absence de N+1 sur une page de devis.",
+        "required": [
+          "id",
+          "intitule",
+          "statut"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "intitule": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "statut": {
+            "type": "string",
+            "enum": [
+              "qualification",
+              "en_cours",
+              "offre_emise",
+              "negociation",
+              "gagnee",
+              "perdue",
+              "abandonnee",
+              "veille"
+            ]
+          },
+          "tiers": {
+            "$ref": "#/components/schemas/TiersResume"
           }
         }
       },
@@ -2453,6 +2643,113 @@
           },
           "meta": {
             "$ref": "#/components/schemas/Meta"
+          }
+        }
+      },
+      "PageJournalAuditTiers": {
+        "type": "object",
+        "description": "GET /tiers/{id}/journal-audit — AJOUT DU 08/10/2026. Meme enveloppe de pagination que les autres listes de ce contrat.",
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EntreeJournalAuditTiers"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        }
+      },
+      "EntreeJournalAuditTiers": {
+        "type": "object",
+        "description": "Projection SCOPEE et MINIMISEE de core.journal_audit pour GET /tiers/{id}/journal-audit (AJOUT DU 08/10/2026). Derive de EntreeJournalAudit (API-L1, route GET /journal-audit reservee aux admins) mais DELIBEREMENT PLUS ETROITE : ip est RETIREE (donnee de securite/forensique, pas une information commerciale), et utilisateur est reduit a UtilisateurResume (id, nom, prenom) au lieu du detail complet (ni e-mail ni filiale, superflus pour ce public et deja porteurs d'une granularite inutile ici). objet_type vaut toujours 'tiers' et objet_id vaut toujours {id} du chemin sur CHAQUE ligne de cette collection — c'est le filtrage serveur qui le garantit, pas une convention cliente.",
+        "required": [
+          "id",
+          "action",
+          "objet_type",
+          "objet_id",
+          "avant",
+          "apres",
+          "date",
+          "utilisateur"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "action": {
+            "type": "string",
+            "description": "Nature de la modification journalisee (ex. modification_tiers)."
+          },
+          "objet_type": {
+            "type": "string",
+            "description": "Toujours 'tiers' sur ce chemin."
+          },
+          "objet_id": {
+            "type": "integer",
+            "description": "Toujours l'{id} du chemin sur ce chemin."
+          },
+          "avant": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": true
+          },
+          "apres": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": true
+          },
+          "date": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "utilisateur": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UtilisateurResume"
+              }
+            ],
+            "nullable": true,
+            "description": "null pour une ligne console/systeme (utilisateur_id absent)."
+          }
+        }
+      },
+      "ValeursFiltresTiers": {
+        "type": "object",
+        "description": "GET /tiers/valeurs-filtres — AJOUT DU 07/10/2026. Trois ensembles de valeurs DISTINCTES du perimetre visible de l'appelant, pour peupler les menus deroulants Secteur/Ville/Titulaire de l'ecran Tiers. Ce n'est PAS une liste paginee (pas de data/meta) : les trois tableaux peuvent etre vides, ce n'est pas une erreur.",
+        "required": [
+          "villes",
+          "activites",
+          "titulaires"
+        ],
+        "properties": {
+          "villes": {
+            "type": "array",
+            "description": "Valeurs distinctes NON NULLES de core.tiers.ville dans le perimetre, triees. Tiers archives exclus (coherence avec le comportement par defaut de listerTiers).",
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          "activites": {
+            "type": "array",
+            "description": "Valeurs distinctes NON NULLES de core.tiers.activite (« Secteur » a l'ecran) dans le perimetre, triees. Tiers archives exclus.",
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "titulaires": {
+            "type": "array",
+            "description": "Titulaires distincts PARMI LES SEULS TIERS du perimetre visible de l'appelant — jamais l'annuaire complet (Modules\\Core\\Policies\\UtilisateurPolicy::viewAny exclut le role commercial, decision non contournee ici). Projection UtilisateurResume : id, nom, prenom uniquement, jamais de role ni de courriel.",
+            "items": {
+              "$ref": "#/components/schemas/UtilisateurResume"
+            }
           }
         }
       },
@@ -3003,7 +3300,7 @@
           "fonction_decisionnelle": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/ReferentielResume"
+                "$ref": "#/components/schemas/FonctionDecisionnelleResume"
               },
               {
                 "type": "null"
@@ -4090,7 +4387,7 @@
       },
       "Devis": {
         "type": "object",
-        "description": "EN-TETE SEUL. Aucune ligne n'est rendue ni referencee : core ne lit JAMAIS suivi.ligne_devis, c'est ce qui rend l'en-tete autonome et ce qui prouve EF-P1.6 (ADR-L2-05). Les totaux stockes FONT AUTORITE. Tous les montants sont des ENTIERS FCFA.",
+        "description": "EN-TETE SEUL. Aucune ligne n'est rendue ni referencee : core ne lit JAMAIS suivi.ligne_devis, c'est ce qui rend l'en-tete autonome et ce qui prouve EF-P1.6 (ADR-L2-05). Les totaux stockes FONT AUTORITE. Tous les montants sont des ENTIERS FCFA.\n\nAJOUT DU 08/10/2026 (ecran Devis, liste globale, ecran 80) : piste (PisteResume) et commercial (UtilisateurResume, nullable) PROJETENT la piste DEJA rattachee par piste_id — AUCUNE colonne nouvelle, AUCUN calcul : piste reprend core.piste.{id,intitule,statut} et core.tiers.{id,raison_sociale,...} via TiersResume ; commercial reprend core.piste.porteur_id, MEME denormalisation que Piste.porteur. RIEN DE PILOTAGE, RIEN DE SUIVI (CLAUDE.md regle 1) : ni spectre, ni evaluation, ni probabilite, ni ligne de devis n'apparait par ce chemin. ANTI-N+1 : Modules\\Core\\Http\\Controllers\\DevisController charge piste.tiers et piste.porteur par eager-load GROUPE sur la page entiere (with(['piste.tiers', 'piste.porteur'])), jamais une requete par ligne — meme principe que l'union tiers_id de ce meme schema et que ADR-L3-03 (charge de portefeuille). Les deux proprietes ne sont PAS dans required : comme contact_destinataire ci-dessous, elles dependent d'un eager-load que le controleur garantit systematiquement sur CE tag, mais le schema reste honnete sur le mecanisme (whenLoaded).",
         "required": [
           "id",
           "filiale_id",
@@ -4113,6 +4410,21 @@
           },
           "piste_id": {
             "type": "integer"
+          },
+          "piste": {
+            "$ref": "#/components/schemas/PisteResume",
+            "description": "AJOUT DU 08/10/2026 — projection de la piste de piste_id (id, intitule, statut, tiers). Rendue par whenLoaded : toujours presente en pratique, DevisController eager-charge piste.tiers sur chaque reponse de ce tag (anti-N+1)."
+          },
+          "commercial": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UtilisateurResume"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "AJOUT DU 08/10/2026 — porteur de la piste (core.piste.porteur_id), MEME denormalisation que Piste.porteur. RG-02 impose exactement un porteur actif par piste : null n'est attendu dans AUCUN cas nominal, le champ reste nullable par prudence (meme regle que Piste.porteur dans ce contrat). Rendue par whenLoaded, DevisController eager-charge piste.porteur sur chaque reponse de ce tag (anti-N+1)."
           },
           "numero": {
             "type": [

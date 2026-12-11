@@ -87,6 +87,17 @@ class NumerotationDevisTest extends TestCase
         $this->auteur = Utilisateur::factory()->create(['filiale_id' => $this->filiale->getKey()]);
     }
 
+    protected function tearDown(): void
+    {
+        DB::statement('SET FOREIGN_KEY_CHECKS=0');
+        foreach (['core_compteur_devis', 'core_devis', 'core_piste', 'core_tiers', 'core_utilisateur', 'core_filiale', 'core_groupe'] as $table) {
+            DB::table($table)->delete();
+        }
+        DB::statement('SET FOREIGN_KEY_CHECKS=1');
+
+        parent::tearDown();
+    }
+
     public function test_attribuer_numerote_un_devis_valide_et_le_fait_passer_au_statut_valide(): void
     {
         $devis = $this->creerDevisBrouillon();
@@ -181,7 +192,7 @@ class NumerotationDevisTest extends TestCase
 
             $process = new Process($arguments, null, [
                 'APP_ENV' => 'testing',
-                'DB_CONNECTION' => 'pgsql',
+                'DB_CONNECTION' => 'mysql',
                 'DB_DATABASE' => $baseDeDonnees,
             ]);
             $process->setTimeout(self::PLAFOND_PAR_PROCESSUS_SECONDES);
@@ -239,7 +250,7 @@ class NumerotationDevisTest extends TestCase
 
         // Le compteur en base reflete EXACTEMENT le nombre d'allocations
         // COMMISES : un ROLLBACK n'a jamais avance le compteur au-dela.
-        $compteur = DB::table('core.compteur_devis')
+        $compteur = DB::table('core_compteur_devis')
             ->where('filiale_id', $this->filiale->getKey())
             ->where('annee', (int) now('UTC')->format('Y'))
             ->first();

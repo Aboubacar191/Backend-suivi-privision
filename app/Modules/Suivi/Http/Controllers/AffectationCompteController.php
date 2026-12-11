@@ -6,6 +6,8 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Modules\Core\Http\Controllers\ControllerAbstrait;
 use Modules\Core\Models\Utilisateur;
+use Modules\Core\Policies\Concerns\RolesCumules;
+use Modules\Core\Rules\BooleenRequete;
 use Modules\Suivi\Http\Requests\ClotureAffectationRequest;
 use Modules\Suivi\Http\Requests\EcritureAffectationLotRequest;
 use Modules\Suivi\Http\Requests\ReaffectationAffectationRequest;
@@ -34,12 +36,27 @@ class AffectationCompteController extends ControllerAbstrait
         $request->validate([
             'commercial_id' => ['sometimes', 'integer', 'min:1'],
             'statut' => ['sometimes', 'string', 'in:affectee,en_prospection,piste_ouverte,cloturee_succes,cloturee_sans_suite,reaffectee'],
-            'actives' => ['sometimes', 'boolean'],
+            'actives' => ['sometimes', new BooleenRequete],
             'tiers_id' => ['sometimes', 'integer', 'min:1'],
+            // Audit du 2026-12-03 (écran /filiale/comptes/assignation,
+            // décision utilisateur explicite) — même levée de la
+            // restriction d'équipe qu'en LECTURE SEULE sur
+            // Modules\Core\Http\Controllers\TiersController::index() : le
+            // responsable voit l'affectation active de toute sa filiale.
+            // Écrire (store/reaffecter/cloturer) reste équipe-borné
+            // (AffectationComptePolicy).
+            'perimetre' => ['sometimes', 'string', 'in:equipe,filiale'],
         ]);
 
-        $requete = AffectationCompteModele::visiblesPar($this->utilisateurCourant($request))
-            ->with(['tiers', 'commercial', 'affectePar']);
+        $utilisateurCourant = $this->utilisateurCourant($request);
+
+        $requete = ($request->query('perimetre') === 'filiale'
+            && RolesCumules::unRoleParmi($utilisateurCourant, ['responsable_commercial'])
+            && ! RolesCumules::unRoleParmi($utilisateurCourant, ['dg_filiale', 'dirigeant_groupe', 'admin_groupe']))
+            ? AffectationCompteModele::query()
+            : AffectationCompteModele::visiblesPar($utilisateurCourant);
+
+        $requete->with(['tiers', 'commercial', 'affectePar']);
 
         if (($commercialId = $request->integer('commercial_id')) > 0) {
             // Une valeur hors perimetre ne rend pas 403 : le Global Scope et
@@ -88,7 +105,7 @@ class AffectationCompteController extends ControllerAbstrait
 
         collect($creees)->each(fn (AffectationCompteModele $affectation) => $affectation->loadMissing(['tiers', 'commercial', 'affectePar']));
 
-        return AffectationResource::collection($creees)->response()->setStatusCode(201);
+        return response()->json(['data' => AffectationResource::collection($creees)], 201);
     }
 
     public function reaffecter(ReaffectationAffectationRequest $request, int $id): JsonResponse

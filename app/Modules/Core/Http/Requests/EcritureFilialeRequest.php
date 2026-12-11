@@ -12,14 +12,14 @@ use Modules\Core\Http\Requests\Concerns\ValideExistenceDeTable;
  * forme du corps).
  *
  * telephone borne a 40 (BUG-L1-05, QA-L1 iteration 1) : la colonne
- * core.filiale.telephone a ete elargie de varchar(30) a varchar(40) par
+ * core_filiale.telephone a ete elargie de varchar(30) a varchar(40) par
  * database/migrations/core/2026_09_16_000031_elargir_longueurs_conformes_a_api_l1.php
  * pour rejoindre le maxLength du contrat OpenAPI gele — c'est desormais la
  * base qui suit le contrat, plus l'inverse.
  *
  * regleExiste()/regleUnique() (Modules\Core\Http\Requests\Concerns\ValideExistenceDeTable)
- * remplacent 'exists:core.groupe,id' / 'unique:core.filiale,code' :
- * PostgreSQL qualifie ses tables par schema (core.groupe), et le parseur de
+ * remplacent 'exists:core_groupe,id' / 'unique:core_filiale,code' :
+ * PostgreSQL qualifie ses tables par schema (core_groupe), et le parseur de
  * la syntaxe CHAINE de Laravel (dont Rule::exists()/Rule::unique() ne sont
  * que des generateurs, via Stringable::__toString()) interprete tout
  * segment avant le DERNIER point comme un nom de CONNEXION, pas de schema —
@@ -40,10 +40,14 @@ class EcritureFilialeRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'groupe_id' => ['required', 'integer', 'min:1', $this->regleExiste('core.groupe')],
-            'code' => ['required', 'string', 'min:2', 'max:10', $this->regleUnique('core.filiale', 'code')],
+            'groupe_id' => ['required', 'integer', 'min:1', $this->regleExiste('core_groupe')],
+            'code' => ['required', 'string', 'min:2', 'max:10', $this->regleUnique('core_filiale', 'code')],
             'raison_sociale' => ['required', 'string', 'min:2', 'max:150'],
             'pays' => ['required', 'string', 'size:2'],
+            // ADDENDUM (mission BI dirigeant_groupe, 14/10/2026, decision
+            // utilisateur explicite, docs/decisions.md) — core_filiale.ville
+            // varchar(100) NULL.
+            'ville' => ['nullable', 'string', 'max:100'],
             'devise' => ['nullable', 'string', 'size:3'],
             'rccm' => ['nullable', 'string', 'max:50'],
             'compte_contribuable' => ['nullable', 'string', 'max:50'],

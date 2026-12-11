@@ -11,7 +11,7 @@ use Modules\Core\Models\Utilisateur;
 /**
  * API-L2 POST /tiers/{id}/contacts, PATCH /contacts/{id} — NOUVEAU en
  * mission L2c (couche HTTP), meme raison que Modules\Core\Services\ServiceEquipe
- * (mission S4c de L1) : aucun service dedie a core.contact n'avait ete
+ * (mission S4c de L1) : aucun service dedie a core_contact n'avait ete
  * livre.
  *
  * API-L2 operationId=creerContact : « le tiers du chemin est la SEULE
@@ -21,7 +21,7 @@ use Modules\Core\Models\Utilisateur;
  *
  * API-L2 operationId=modifierContact : la desactivation (actif=false) est
  * REFUSEE (409 transition_statut_interdite) si ce contact est encore
- * core.tiers.contact_facturation_id d'un tiers — RG-25, « desactiver un
+ * core_tiers.contact_facturation_id d'un tiers — RG-25, « desactiver un
  * contact encore designe comme contact de facturation rendrait le dossier
  * de facturation inexploitable en silence ».
  */
@@ -65,7 +65,7 @@ class ServiceContact
     }
 
     /**
-     * RG-25 — un contact encore reference par core.tiers.contact_facturation_id
+     * RG-25 — un contact encore reference par core_tiers.contact_facturation_id
      * ne peut pas etre desactive : le dossier de facturation du tiers
      * converti deviendrait inexploitable sans avertissement.
      */

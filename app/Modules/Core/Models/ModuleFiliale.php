@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * ARCHI-L1 § modele_donnees « core.module_filiale » — US-14, RGL1-02,
+ * ARCHI-L1 § modele_donnees « core_module_filiale » — US-14, RGL1-02,
  * CA-18, ET-P06.
  *
  * N'utilise PAS AppartientAFiliale : le middleware module: doit pouvoir lire
@@ -15,7 +15,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class ModuleFiliale extends Model
 {
-    protected $table = 'core.module_filiale';
+    protected $table = 'core_module_filiale';
 
     protected $fillable = [
         'filiale_id',

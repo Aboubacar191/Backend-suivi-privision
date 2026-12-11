@@ -29,9 +29,9 @@ class EcritureEquipeRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'filiale_id' => ['required', 'integer', 'min:1', $this->regleExiste('core.filiale')],
+            'filiale_id' => ['required', 'integer', 'min:1', $this->regleExiste('core_filiale')],
             'libelle' => ['required', 'string', 'min:2', 'max:120'],
-            'responsable_id' => ['nullable', 'integer', 'min:1', $this->regleExiste('core.utilisateur')],
+            'responsable_id' => ['nullable', 'integer', 'min:1', $this->regleExiste('core_utilisateur')],
         ];
     }
 
@@ -41,7 +41,7 @@ class EcritureEquipeRequest extends FormRequest
             $filialeId = $this->integer('filiale_id');
             $libelle = $this->string('libelle')->toString();
 
-            if ($filialeId > 0 && $libelle !== '' && DB::table('core.equipe')
+            if ($filialeId > 0 && $libelle !== '' && DB::table('core_equipe')
                 ->where('filiale_id', $filialeId)
                 ->whereRaw('lower(libelle) = ?', [mb_strtolower($libelle)])
                 ->exists()) {

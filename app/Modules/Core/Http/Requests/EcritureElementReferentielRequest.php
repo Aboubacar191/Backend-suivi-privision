@@ -35,7 +35,7 @@ class EcritureElementReferentielRequest extends FormRequest
         return [
             'libelle' => ['required', 'string', 'min:1', 'max:120'],
             'ordre' => ['sometimes', 'integer', 'min:0', 'max:32767'],
-            'filiale_id' => ['sometimes', 'integer', 'min:1', $this->regleExiste('core.filiale')],
+            'filiale_id' => ['sometimes', 'integer', 'min:1', $this->regleExiste('core_filiale')],
         ];
     }
 

@@ -73,6 +73,24 @@ class ActiviteController extends ControllerAbstrait
         return $this->paginee($page, ActiviteResource::class, $request);
     }
 
+    /**
+     * Ajout du 2026-12-02 (audit activite-detail) — AUCUNE lecture unitaire
+     * n'existait avant ce point : la fiche detail du front recuperait une
+     * page de 100 activites (GET /activites?par_page=100) et cherchait la
+     * sienne dedans, invisible au-dela. ActivitePolicy::view() existe
+     * depuis L2 (deja citee par le docbloc de index() ci-dessus comme
+     * reference de semantique de Activite::visiblesPar()) : aucune Policy
+     * nouvelle, seule la route et cette methode manquaient.
+     */
+    public function show(int $id): JsonResponse
+    {
+        $activite = Activite::query()->with(self::RELATIONS)->findOrFail($id);
+
+        $this->authorize('view', $activite);
+
+        return (new ActiviteResource($activite))->response();
+    }
+
     public function store(EcritureActiviteRequest $request): JsonResponse
     {
         $this->authorize('create', Activite::class);
@@ -92,6 +110,13 @@ class ActiviteController extends ControllerAbstrait
         return (new ActiviteResource($activite))->response()->setStatusCode(201);
     }
 
+    /**
+     * Audit du 2026-12-02 — PATCH /activites/{id} porte un AIGUILLAGE, meme
+     * patron que ActionSuiviController::update() (API-L3) : statut='annulee'
+     * ou 'realisee' routent vers EnregistrementActivite::annuler()/
+     * realiser(), sinon modifier() comme avant. Ce n'est pas une regle de
+     * gestion ecrite ici, un routage.
+     */
     public function update(EcritureActivitePartielleRequest $request, int $id): JsonResponse
     {
         $activite = Activite::query()->findOrFail($id);
@@ -99,12 +124,19 @@ class ActiviteController extends ControllerAbstrait
         $this->authorize('update', $activite);
 
         $auteur = $this->utilisateurCourant($request);
-        $donnees = $request->safe()->except(['participants']);
+        $statutCible = $request->validated('statut');
 
-        $activite = $this->enregistrement->modifier($activite, $donnees, $auteur);
+        if ($statutCible === 'annulee') {
+            $activite = $this->enregistrement->annuler($activite, (string) $request->validated('motif_annulation'), $auteur);
+        } elseif ($statutCible === 'realisee') {
+            $activite = $this->enregistrement->realiser($activite, $auteur);
+        } else {
+            $donnees = $request->safe()->except(['participants', 'statut', 'motif_annulation']);
+            $activite = $this->enregistrement->modifier($activite, $donnees, $auteur);
 
-        if ($request->has('participants')) {
-            $this->participants->definir($activite, $request->validated('participants') ?? [], $auteur);
+            if ($request->has('participants')) {
+                $this->participants->definir($activite, $request->validated('participants') ?? [], $auteur);
+            }
         }
 
         $activite->loadMissing(self::RELATIONS);

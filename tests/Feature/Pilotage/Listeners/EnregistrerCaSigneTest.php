@@ -48,7 +48,7 @@ class EnregistrerCaSigneTest extends TestCase
 
         $devis->refresh();
         $this->assertSame('accepte', $devis->statut, "L'action d'origine aboutit meme module inactif.");
-        $this->assertDatabaseCount('pilotage.probabilite_historique', 0);
+        $this->assertDatabaseCount('pilotage_probabilite_historique', 0);
     }
 
     /**
@@ -63,7 +63,7 @@ class EnregistrerCaSigneTest extends TestCase
 
         app(ReponseDevis::class)->repondre($devis, 'accepte', $this->utilisateur, '2026-03-15');
 
-        $this->assertDatabaseCount('pilotage.probabilite_historique', 1);
+        $this->assertDatabaseCount('pilotage_probabilite_historique', 1);
         $ligne = ProbabiliteHistorique::query()->sole();
         $this->assertSame($piste->getKey(), $ligne->piste_id);
         $this->assertSame('devis_accepte', $ligne->declencheur);
@@ -103,7 +103,7 @@ class EnregistrerCaSigneTest extends TestCase
         event($evenement);
 
         // Cinq tentatives produisent une ligne, pas cinq.
-        $this->assertDatabaseCount('pilotage.probabilite_historique', 1);
+        $this->assertDatabaseCount('pilotage_probabilite_historique', 1);
         $ligne = ProbabiliteHistorique::query()->sole();
         $this->assertSame('2026-01-31', $ligne->date->toDateString(), 'Le mois d\'imputation ne bouge jamais au rejeu.');
     }

@@ -53,7 +53,7 @@ class MajValeurPisteTest extends TestCase
 
         $devis->refresh();
         $this->assertSame('emis', $devis->statut, "L'action d'origine aboutit meme module inactif.");
-        $this->assertDatabaseCount('pilotage.probabilite_historique', 0);
+        $this->assertDatabaseCount('pilotage_probabilite_historique', 0);
     }
 
     /**
@@ -69,7 +69,7 @@ class MajValeurPisteTest extends TestCase
 
         app(EmissionDevis::class)->emettre($devis, $this->utilisateur);
 
-        $this->assertDatabaseCount('pilotage.probabilite_historique', 0);
+        $this->assertDatabaseCount('pilotage_probabilite_historique', 0);
     }
 
     /**
@@ -89,7 +89,7 @@ class MajValeurPisteTest extends TestCase
         $entree->refresh();
         $this->assertSame(4_200_000, $entree->montant_estime, 'RG-P11 : montant_estime figé tant que le devis reste une valeur derivee.');
 
-        $this->assertDatabaseCount('pilotage.probabilite_historique', 1);
+        $this->assertDatabaseCount('pilotage_probabilite_historique', 1);
         $ligne = ProbabiliteHistorique::query()->sole();
         $this->assertSame($piste->getKey(), $ligne->piste_id);
         $this->assertSame('devis_emis', $ligne->declencheur);
@@ -126,7 +126,7 @@ class MajValeurPisteTest extends TestCase
         event($evenement);
 
         // Cinq tentatives produisent une ligne, pas cinq.
-        $this->assertDatabaseCount('pilotage.probabilite_historique', 1);
+        $this->assertDatabaseCount('pilotage_probabilite_historique', 1);
     }
 
     private function activerPilotage(): void

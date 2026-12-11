@@ -11,6 +11,7 @@ use Modules\Core\Http\Controllers\ControllerAbstrait;
 use Modules\Core\Models\Utilisateur;
 use Modules\Core\Policies\Concerns\RolesCumules;
 use Modules\Suivi\Http\Resources\LigneChargePortefeuilleResource;
+use Modules\Suivi\Http\Resources\LigneCompteNonTravailleResource;
 use Modules\Suivi\Services\ChargePortefeuille;
 
 /**
@@ -64,6 +65,60 @@ class ChargePortefeuilleController extends ControllerAbstrait
         $page = $this->paginerEnMemoire($lignes->all(), $request);
 
         return $this->paginee($page, LigneChargePortefeuilleResource::class, $request);
+    }
+
+    /**
+     * API-L3 tag Portefeuilles — GET /suivi/portefeuilles/comptes-non-
+     * travailles (mission BACKEND-suivi, ecart maquette 42 second tableau
+     * « Comptes non travailles », 12/10/2026). ENDPOINT ADDITIF : ne touche
+     * RIEN a index() ci-dessus (meme controleur, methode separee), ni a
+     * LigneChargePortefeuilleResource, ni au schema PageChargePortefeuille.
+     *
+     * MEME POLICY (ChargePortefeuillePolicy::viewAny, sur la classe de
+     * service ChargePortefeuille, inchangee) ET MEME PERIMETRE DE
+     * VISIBILITE que index() : requeteCommerciauxVisibles() est REUTILISEE
+     * A L'IDENTIQUE, AUCUNE divergence possible entre les deux endpoints.
+     *
+     * Liste NOMMEE (contrairement a index(), qui ne rend qu'un COMPTEUR par
+     * commercial) : Modules\Suivi\Services\ChargePortefeuille::
+     * requeteComptesNonTravailles() construit LA requete (jointures,
+     * seuil parametre par filiale, colonnes qualifiees), ce controleur ne
+     * fait QUE l'executer et la paginer — AUCUNE regle metier ici
+     * (ARCHI-L3 conventions).
+     *
+     * PAGINATION NATIVE SQL (ORDER BY affecte_depuis_le croissant, LIMIT/
+     * OFFSET), PAS en memoire : a la difference de index(), le tri porte
+     * ici sur une vraie colonne SQL (voir le docblock du service).
+     */
+    public function comptesNonTravailles(Request $request): JsonResponse
+    {
+        $utilisateur = $this->utilisateurCourant($request);
+
+        $this->authorize('viewAny', ChargePortefeuille::class);
+
+        $request->validate([
+            'commercial_id' => ['sometimes', 'integer', 'min:1'],
+            'equipe_id' => ['sometimes', 'integer', 'min:1'],
+        ]);
+
+        $requeteCommerciaux = $this->requeteCommerciauxVisibles($utilisateur);
+
+        if (($commercialId = $request->integer('commercial_id')) > 0) {
+            $requeteCommerciaux->where('id', $commercialId);
+        }
+
+        if (($equipeId = $request->integer('equipe_id')) > 0) {
+            $requeteCommerciaux->where('equipe_id', $equipeId);
+        }
+
+        /** @var list<int> $utilisateurIds */
+        $utilisateurIds = $requeteCommerciaux->pluck('id')->all();
+
+        $page = $this->service
+            ->requeteComptesNonTravailles($utilisateurIds)
+            ->paginate($this->parPage($request));
+
+        return $this->paginee($page, LigneCompteNonTravailleResource::class, $request);
     }
 
     /**
@@ -135,7 +190,7 @@ class ChargePortefeuilleController extends ControllerAbstrait
     /**
      * Pagination EN MEMOIRE, volontaire : le tri impose par API-L3
      * (comptes_actifs decroissant) porte sur une valeur CALCULEE par
-     * Modules\Suivi\Services\ChargePortefeuille, absente de core.utilisateur
+     * Modules\Suivi\Services\ChargePortefeuille, absente de core_utilisateur
      * — aucune colonne SQL ne permet un ORDER BY ni un LIMIT/OFFSET natifs
      * sans dupliquer l'agregation du service. Le jeu reste BORNE (le
      * perimetre entier d'une filiale de commerciaux, jamais plus), et

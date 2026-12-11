@@ -52,6 +52,20 @@ abstract class ReferentielControllerAbstrait extends ControllerAbstrait
     abstract protected function codeConflit(): string;
 
     /**
+     * Demande directe (hors maquette) — crochet a surcharger par un
+     * referentiel portant PLUS D'UNE contrainte unique (aujourd'hui, seul
+     * FonctionDecisionnelleController le fait, pour code en plus de
+     * libelle). Vide par defaut : comportement INCHANGE pour les quatre
+     * autres referentiels.
+     *
+     * @return array<string, array{string, string}>
+     */
+    protected function correspondancesConflitSupplementaires(): array
+    {
+        return [];
+    }
+
+    /**
      * @return class-string
      */
     abstract protected function requeteCreation(): string;
@@ -102,6 +116,7 @@ abstract class ReferentielControllerAbstrait extends ControllerAbstrait
             fn () => $this->service->creer($this->modele(), $donnees, $utilisateur),
             $this->codeConflit(),
             'Ce libelle est deja utilise dans cette filiale.',
+            $this->correspondancesConflitSupplementaires(),
         );
 
         return (new ElementReferentielResource($ligne))->response()->setStatusCode(201);
@@ -125,6 +140,7 @@ abstract class ReferentielControllerAbstrait extends ControllerAbstrait
             fn () => $this->service->modifier($ligne, $donnees, $this->utilisateurCourant($request)),
             $this->codeConflit(),
             'Ce libelle est deja utilise dans cette filiale.',
+            $this->correspondancesConflitSupplementaires(),
         );
 
         return (new ElementReferentielResource($ligne))->response();
@@ -159,7 +175,7 @@ abstract class ReferentielControllerAbstrait extends ControllerAbstrait
         if ($filialeIdFournie !== null) {
             // BUG-L1-01 (QA-L1, CA-14) : objet_id=null litteral alors que
             // objet_type=$this->modele() (une classe, jamais nulle) violait
-            // core.journal_audit.chk_journal_audit_objet ; la ligne
+            // core_journal_audit.chk_journal_audit_objet ; la ligne
             // n'etait de toute facon pas creee au moment du refus (aucune
             // instance de $this->modele() n'existe encore). L'objet
             // REELLEMENT refuse est la filiale visee par la creation, dont

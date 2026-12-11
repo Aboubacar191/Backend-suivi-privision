@@ -118,6 +118,46 @@ class OrganisationHttpTest extends TestCase
         $this->assertSame('Bouake', $filiale->refresh()->ville);
     }
 
+    /**
+     * ADDENDUM (audit page Parametres dg_filiale, 05/12/2026, decision
+     * utilisateur explicite) — FilialePolicy::update() etendue au dg_filiale
+     * sur SA PROPRE filiale (meme condition que gererParametres()), un ecart
+     * jamais voulu entre deux capacites d'administration de sa propre
+     * filiale (cf. tests/Feature/Core/FilialeLogoHttpTest.php pour le meme
+     * correctif sur POST /filiales/{id}/logo).
+     */
+    public function test_dg_filiale_peut_modifier_sa_propre_filiale(): void
+    {
+        $groupe = Groupe::factory()->create();
+        $filiale = Filiale::factory()->for($groupe)->create();
+
+        $dgFiliale = Utilisateur::factory()->for($filiale, 'filiale')->create();
+        $dgFiliale->assignRole('dg_filiale');
+        $jeton = $dgFiliale->createToken('api')->plainTextToken;
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$jeton)
+            ->patchJson('/api/v1/filiales/'.$filiale->getKey(), ['raison_sociale' => 'Nouvelle Raison Sociale']);
+
+        $reponse->assertOk();
+        $reponse->assertJsonPath('raison_sociale', 'Nouvelle Raison Sociale');
+    }
+
+    public function test_dg_filiale_ne_peut_pas_modifier_une_autre_filiale(): void
+    {
+        $groupe = Groupe::factory()->create();
+        $filialeA = Filiale::factory()->for($groupe)->create();
+        $filialeB = Filiale::factory()->for($groupe)->create();
+
+        $dgFiliale = Utilisateur::factory()->for($filialeA, 'filiale')->create();
+        $dgFiliale->assignRole('dg_filiale');
+        $jeton = $dgFiliale->createToken('api')->plainTextToken;
+
+        $reponse = $this->withHeader('Authorization', 'Bearer '.$jeton)
+            ->patchJson('/api/v1/filiales/'.$filialeB->getKey(), ['raison_sociale' => 'Tentative']);
+
+        $reponse->assertStatus(403);
+    }
+
     // EF-1.1 : 409 si la filiale porte encore des utilisateurs actifs.
     public function test_desactiver_une_filiale_qui_porte_des_utilisateurs_actifs_renvoie_409(): void
     {

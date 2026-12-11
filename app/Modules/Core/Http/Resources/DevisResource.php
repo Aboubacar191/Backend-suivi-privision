@@ -9,11 +9,11 @@ use Modules\Core\Models\Devis;
 
 /**
  * API-L2 components.schemas.Devis — EN-TETE SEUL. Aucun champ de
- * suivi.ligne_devis, aucune lecture de ce schema (ADR-L2-05, EF-P1.6).
+ * suivi_ligne_devis, aucune lecture de ce schema (ADR-L2-05, EF-P1.6).
  *
  * Amendement MOA du 17/09/2026 (EF-11.15, ET-09) — bon_accord_url et
  * bon_accord_url_expire_at REMPLACENT toute exposition de
- * core.devis.bon_accord_path : cette propriete n'est LUE NULLE PART dans
+ * core_devis.bon_accord_path : cette propriete n'est LUE NULLE PART dans
  * ce tableau, uniquement testee (!== null) pour decider s'il faut generer
  * l'URL. C'est ce qui garantit qu'un chemin de systeme de fichiers ne peut
  * pas fuiter par ce DTO, meme apres une migration future qui ajouterait un
@@ -21,7 +21,7 @@ use Modules\Core\Models\Devis;
  *
  * ARB-L4-01 EXECUTE (fermeture de fuite, ET-09/ADR-L4-07, seuil
  * occurrences_de_pdf_path_dans_une_sortie = 0) — MEME REGLE, MEME PATRON,
- * APPLIQUEE A pdf_url / pdf_url_expire_at : core.devis.pdf_path N'EST LU
+ * APPLIQUEE A pdf_url / pdf_url_expire_at : core_devis.pdf_path N'EST LU
  * NULLE PART dans ce tableau, uniquement teste (!== null) pour decider s'il
  * faut generer l'URL. Point de livraison : route nommee 'devis.pdf'
  * (routes/api.php), decrite en x-livraison-pdf (API-L4.json, rappelee au
@@ -37,6 +37,17 @@ use Modules\Core\Models\Devis;
  * INSTANCIEE, DANS DevisController, QU'APRES $this->authorize(...) : la
  * Policy est donc deja verifiee au moment de la generation, sous Global
  * Scope — l'URL ne cree aucun acces qui n'existait pas.
+ *
+ * AJOUT DU 08/10/2026 (ecran Devis, liste globale, ecran 80) — piste
+ * (PisteResume) et commercial (UtilisateurResume|null) PROJETENT la piste
+ * DEJA rattachee par piste_id : AUCUNE colonne nouvelle, AUCUN calcul.
+ * ANTI-N+1 : DevisController eager-charge piste.tiers et piste.porteur par
+ * un with() GROUPE sur la page entiere, jamais une requete par ligne — ces
+ * deux champs lisent donc des relations DEJA en memoire, sans requete
+ * supplementaire a la serialisation. AUCUNE FUITE DE PERIMETRE : la piste
+ * projetee est celle, et uniquement celle, deja rattachee a CE devis sous
+ * le MEME Global Scope de filiale (RIEN de suivi, RIEN de pilotage,
+ * CLAUDE.md regle 1).
  *
  * @mixin Devis
  */
@@ -61,6 +72,13 @@ class DevisResource extends JsonResource
             'id' => $this->id,
             'filiale_id' => $this->filiale_id,
             'piste_id' => $this->piste_id,
+            'piste' => $this->whenLoaded('piste', fn () => new PisteResumeResource($this->piste)),
+            'commercial' => $this->whenLoaded(
+                'piste',
+                fn () => $this->piste->relationLoaded('porteur') && $this->piste->porteur !== null
+                    ? new UtilisateurResumeResource($this->piste->porteur)
+                    : null,
+            ),
             'numero' => $this->numero,
             'version' => $this->version,
             'parent_id' => $this->parent_id,
