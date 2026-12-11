@@ -15,6 +15,7 @@
 //
 // AUCUNE FK vers le schema pilotage.
 
+use Database\Migrations\Concerns\IndexFonctionnelCompatibleMariaDb;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +23,8 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    use IndexFonctionnelCompatibleMariaDb;
+
     public function up(): void
     {
         Schema::create('suivi_demande_attribution', function (Blueprint $table) {
@@ -72,8 +75,12 @@ return new class extends Migration
                        CHECK ((statut = 'en_attente') = (decideur_id IS NULL AND decide_at IS NULL))");
 
         // Une seule demande ouverte a la fois pour un meme couple.
-        DB::statement("CREATE UNIQUE INDEX uq_demande_attribution_en_attente
-                       ON suivi_demande_attribution ((CASE WHEN statut = 'en_attente' THEN tiers_id END), (CASE WHEN statut = 'en_attente' THEN demandeur_id END), (CASE WHEN statut = 'en_attente' THEN type END))");
+        // Deploiement 2026-12-11 (MariaDB n'a pas la syntaxe d'index fonctionnel de MySQL 8).
+        $this->creerIndexUniqueFonctionnel('suivi_demande_attribution', 'uq_demande_attribution_en_attente', [
+            ['expr' => "CASE WHEN statut = 'en_attente' THEN tiers_id END", 'nom' => 'tiers_id_en_attente', 'type' => 'unsignedBigInteger'],
+            ['expr' => "CASE WHEN statut = 'en_attente' THEN demandeur_id END", 'nom' => 'demandeur_id_en_attente', 'type' => 'unsignedBigInteger'],
+            ['expr' => "CASE WHEN statut = 'en_attente' THEN type END", 'nom' => 'type_en_attente', 'type' => 'string:20'],
+        ]);
 
         // File d'attente du responsable commercial.
         DB::statement('CREATE INDEX ix_demande_attribution_filiale_statut

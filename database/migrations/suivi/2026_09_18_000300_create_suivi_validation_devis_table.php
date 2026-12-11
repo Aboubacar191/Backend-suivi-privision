@@ -16,6 +16,7 @@
 // AUCUNE SUPPRESSION PHYSIQUE : un circuit abandonne se lit dans ses lignes
 // 'rejete', il ne s'efface pas.
 
+use Database\Migrations\Concerns\IndexFonctionnelCompatibleMariaDb;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -23,6 +24,8 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    use IndexFonctionnelCompatibleMariaDb;
+
     public function up(): void
     {
         Schema::create('suivi_validation_devis', function (Blueprint $table) {
@@ -77,8 +80,11 @@ return new class extends Migration
         // niveau. Un devis rejete, corrige et resoumis ouvre un second
         // cycle sur le meme niveau : l'index partiel autorise les cycles
         // successifs et interdit le doublon simultane.
-        DB::statement('CREATE UNIQUE INDEX uq_validation_devis_en_attente
-                       ON suivi_validation_devis ((CASE WHEN decision = \'en_attente\' THEN devis_id END), (CASE WHEN decision = \'en_attente\' THEN niveau END))');
+        // Deploiement 2026-12-11 (MariaDB n'a pas la syntaxe d'index fonctionnel de MySQL 8).
+        $this->creerIndexUniqueFonctionnel('suivi_validation_devis', 'uq_validation_devis_en_attente', [
+            ['expr' => "CASE WHEN decision = 'en_attente' THEN devis_id END", 'nom' => 'devis_id_en_attente', 'type' => 'unsignedBigInteger'],
+            ['expr' => "CASE WHEN decision = 'en_attente' THEN niveau END", 'nom' => 'niveau_en_attente', 'type' => 'smallInteger'],
+        ]);
 
         // DERIVE (ARCHI-L4, index prescrit) — file d'attente du valideur,
         // l'ecran le plus sollicite du circuit. Reste petit alors que la

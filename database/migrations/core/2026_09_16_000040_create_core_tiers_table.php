@@ -30,6 +30,7 @@
 // SUPPRESSION PHYSIQUE INTERDITE (RG-22) : aucun SoftDeletes, aucune route
 // DELETE, archivage par statut = 'archive'.
 
+use Database\Migrations\Concerns\IndexFonctionnelCompatibleMariaDb;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -37,6 +38,8 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    use IndexFonctionnelCompatibleMariaDb;
+
     public function up(): void
     {
         Schema::create('core_tiers', function (Blueprint $table) {
@@ -105,8 +108,11 @@ return new class extends Migration
         // RG-21 — index unique partiel : doublon de NOM EXACT interdit par
         // filiale, sauf pour les tiers archives (predicat ADR-L2-03,
         // AMB-L2-01). C'est aussi l'index que lit la detection de doublon.
-        DB::statement("CREATE UNIQUE INDEX uq_tiers_raison_sociale_active
-                       ON core_tiers ((CASE WHEN statut <> 'archive' THEN filiale_id END), (CASE WHEN statut <> 'archive' THEN lower(raison_sociale) END))");
+        // Deploiement 2026-12-11 (MariaDB n'a pas la syntaxe d'index fonctionnel de MySQL 8).
+        $this->creerIndexUniqueFonctionnel('core_tiers', 'uq_tiers_raison_sociale_active', [
+            ['expr' => "CASE WHEN statut <> 'archive' THEN filiale_id END", 'nom' => 'filiale_id_active', 'type' => 'unsignedBigInteger'],
+            ['expr' => "CASE WHEN statut <> 'archive' THEN lower(raison_sociale) END", 'nom' => 'raison_sociale_min_active', 'type' => 'string:150'],
+        ]);
 
         // « code_client varchar(20) NULL UNIQUE par filiale » (schema ligne 179).
         DB::statement('CREATE UNIQUE INDEX uq_tiers_code_client

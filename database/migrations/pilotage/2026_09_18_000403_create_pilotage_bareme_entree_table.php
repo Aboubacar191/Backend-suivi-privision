@@ -12,6 +12,7 @@
 //
 // AUCUNE FK vers le schema suivi.
 
+use Database\Migrations\Concerns\IndexFonctionnelCompatibleMariaDb;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -19,6 +20,8 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    use IndexFonctionnelCompatibleMariaDb;
+
     public function up(): void
     {
         Schema::create('pilotage_bareme_entree', function (Blueprint $table) {
@@ -56,8 +59,10 @@ return new class extends Migration
 
         // Contrainte centrale du versionnement (ADR-L5-03) : « la version en
         // vigueur » de RG-P04 n'a de sens que s'il y en a exactement une.
-        DB::statement("CREATE UNIQUE INDEX uq_bareme_entree_actif
-                       ON pilotage_bareme_entree ((CASE WHEN statut = 'actif' THEN filiale_id END))");
+        // Deploiement 2026-12-11 (MariaDB n'a pas la syntaxe d'index fonctionnel de MySQL 8).
+        $this->creerIndexUniqueFonctionnel('pilotage_bareme_entree', 'uq_bareme_entree_actif', [
+            ['expr' => "CASE WHEN statut = 'actif' THEN filiale_id END", 'nom' => 'filiale_id_actif', 'type' => 'unsignedBigInteger'],
+        ]);
     }
 
     public function down(): void

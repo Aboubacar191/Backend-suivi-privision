@@ -8,13 +8,15 @@
 // ajoutes par un second ALTER (000015) pour la meme raison : ils
 // referencent core_utilisateur, qui n'existe pas encore ici.
 
+use Database\Migrations\Concerns\IndexFonctionnelCompatibleMariaDb;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    use IndexFonctionnelCompatibleMariaDb;
+
     public function up(): void
     {
         Schema::create('core_equipe', function (Blueprint $table) {
@@ -33,8 +35,11 @@ return new class extends Migration
         // Deux equipes homonymes dans une filiale rendraient la derivation
         // d'equipe (ADR-L0-11) ambigue. Insensible a la casse : la saisie ne
         // l'est pas.
-        DB::statement('CREATE UNIQUE INDEX uq_equipe_filiale_libelle
-                       ON core_equipe (filiale_id, (lower(libelle)))'); // MySQL 8 : index fonctionnel (double parentheses)
+        // Deploiement 2026-12-11 (MariaDB n'a pas la syntaxe d'index fonctionnel de MySQL 8).
+        $this->creerIndexUniqueFonctionnel('core_equipe', 'uq_equipe_filiale_libelle', [
+            'filiale_id',
+            ['expr' => 'lower(libelle)', 'nom' => 'libelle_min', 'type' => 'string:150'],
+        ]);
     }
 
     public function down(): void

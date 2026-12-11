@@ -13,6 +13,7 @@
 // compteur d'echecs ni de verrouillage : portee par le RateLimiter Redis
 // (securite_authentification.verrouillage).
 
+use Database\Migrations\Concerns\IndexFonctionnelCompatibleMariaDb;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -20,6 +21,8 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    use IndexFonctionnelCompatibleMariaDb;
+
     public function up(): void
     {
         Schema::create('core_utilisateur', function (Blueprint $table) {
@@ -59,7 +62,11 @@ return new class extends Migration
 
         // 'A@x.ci' et 'a@x.ci' seraient deux comptes sans cet index : unicite
         // insensible a la casse, l'email n'etant normalise qu'au FormRequest.
-        DB::statement('CREATE UNIQUE INDEX uq_utilisateur_email ON core_utilisateur ((lower(email)))'); // MySQL 8 : index fonctionnel
+        // Deploiement 2026-12-11 (MariaDB n'a pas la syntaxe d'index fonctionnel de MySQL 8) :
+        // colonne generee email_min sur MariaDB, index fonctionnel direct sur MySQL.
+        $this->creerIndexUniqueFonctionnel('core_utilisateur', 'uq_utilisateur_email', [
+            ['expr' => 'lower(email)', 'nom' => 'email_min', 'type' => 'string:180'],
+        ]);
     }
 
     public function down(): void

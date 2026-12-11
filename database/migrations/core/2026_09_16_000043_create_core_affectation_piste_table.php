@@ -15,6 +15,7 @@
 // une FK composite — core_utilisateur.filiale_id est nullable (comptes
 // groupe), le UNIQUE (id, filiale_id) requis serait donc impossible a poser.
 
+use Database\Migrations\Concerns\IndexFonctionnelCompatibleMariaDb;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +23,8 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    use IndexFonctionnelCompatibleMariaDb;
+
     public function up(): void
     {
         Schema::create('core_affectation_piste', function (Blueprint $table) {
@@ -59,12 +62,16 @@ return new class extends Migration
                        CHECK (date_fin IS NULL OR date_fin >= date_debut)');
 
         // Un utilisateur n'a qu'un role actif par piste.
-        DB::statement('CREATE UNIQUE INDEX uq_affectation_piste_active
-                       ON core_affectation_piste ((CASE WHEN date_fin IS NULL THEN piste_id END), (CASE WHEN date_fin IS NULL THEN utilisateur_id END))');
+        // Deploiement 2026-12-11 (MariaDB n'a pas la syntaxe d'index fonctionnel de MySQL 8).
+        $this->creerIndexUniqueFonctionnel('core_affectation_piste', 'uq_affectation_piste_active', [
+            ['expr' => 'CASE WHEN date_fin IS NULL THEN piste_id END', 'nom' => 'piste_id_active', 'type' => 'unsignedBigInteger'],
+            ['expr' => 'CASE WHEN date_fin IS NULL THEN utilisateur_id END', 'nom' => 'utilisateur_id_active', 'type' => 'unsignedBigInteger'],
+        ]);
 
         // EXACTEMENT un porteur actif (RG-02).
-        DB::statement("CREATE UNIQUE INDEX uq_affectation_piste_porteur
-                       ON core_affectation_piste ((CASE WHEN role = 'porteur' AND date_fin IS NULL THEN piste_id END))");
+        $this->creerIndexUniqueFonctionnel('core_affectation_piste', 'uq_affectation_piste_porteur', [
+            ['expr' => "CASE WHEN role = 'porteur' AND date_fin IS NULL THEN piste_id END", 'nom' => 'piste_id_porteur_actif', 'type' => 'unsignedBigInteger'],
+        ]);
 
         // « mes pistes ».
         DB::statement('CREATE INDEX ix_affectation_piste_utilisateur_actif

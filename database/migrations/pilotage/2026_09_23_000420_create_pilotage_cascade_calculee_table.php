@@ -25,6 +25,7 @@
 // 2026_09_23_000424, en fin de plage — aucun INSERT/UPDATE/DELETE lorsque
 // le jeu parent est 'actif' ou 'archive'.
 
+use Database\Migrations\Concerns\IndexFonctionnelCompatibleMariaDb;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -32,6 +33,8 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    use IndexFonctionnelCompatibleMariaDb;
+
     public function up(): void
     {
         Schema::create('pilotage_cascade_calculee', function (Blueprint $table) {
@@ -65,7 +68,10 @@ return new class extends Migration
         // SANS CET INDEX PARTIEL, RIEN N'EMPECHE DEUX LIGNES DE TOTAL pour
         // le meme jeu : NULL n'est jamais egal a NULL en PostgreSQL, un
         // UNIQUE (jeu_id, ligne_offre_id) ordinaire les laisserait passer.
-        DB::statement('CREATE UNIQUE INDEX uq_cascade_total ON pilotage_cascade_calculee ((CASE WHEN ligne_offre_id IS NULL THEN jeu_id END))');
+        // Deploiement 2026-12-11 (MariaDB n'a pas la syntaxe d'index fonctionnel de MySQL 8).
+        $this->creerIndexUniqueFonctionnel('pilotage_cascade_calculee', 'uq_cascade_total', [
+            ['expr' => 'CASE WHEN ligne_offre_id IS NULL THEN jeu_id END', 'nom' => 'jeu_id_total', 'type' => 'unsignedBigInteger'],
+        ]);
         DB::statement('CREATE UNIQUE INDEX uq_cascade_ligne ON pilotage_cascade_calculee (jeu_id, ligne_offre_id)');
 
         DB::statement('ALTER TABLE pilotage_cascade_calculee ADD CONSTRAINT chk_cascade_calculee_montants

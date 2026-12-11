@@ -18,6 +18,7 @@
 //
 // AUCUNE FK vers le schema suivi.
 
+use Database\Migrations\Concerns\IndexFonctionnelCompatibleMariaDb;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -25,6 +26,8 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    use IndexFonctionnelCompatibleMariaDb;
+
     public function up(): void
     {
         Schema::create('pilotage_etape_bareme', function (Blueprint $table) {
@@ -62,8 +65,11 @@ return new class extends Migration
         DB::statement('CREATE UNIQUE INDEX uq_etape_bareme_rang
                        ON pilotage_etape_bareme (bareme_id, rang)');
 
-        DB::statement('CREATE UNIQUE INDEX uq_etape_bareme_libelle
-                       ON pilotage_etape_bareme (bareme_id, (LOWER(TRIM(libelle))))');
+        // Deploiement 2026-12-11 (MariaDB n'a pas la syntaxe d'index fonctionnel de MySQL 8).
+        $this->creerIndexUniqueFonctionnel('pilotage_etape_bareme', 'uq_etape_bareme_libelle', [
+            'bareme_id',
+            ['expr' => 'LOWER(TRIM(libelle))', 'nom' => 'libelle_min', 'type' => 'string:120'],
+        ]);
     }
 
     public function down(): void

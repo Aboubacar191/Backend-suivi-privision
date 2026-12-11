@@ -5,13 +5,15 @@
 // n'est exposee, et l'evenement Eloquent deleting leve une exception cote
 // modele (classe abstraite Modules\Core\Models\Referentiel).
 
+use Database\Migrations\Concerns\IndexFonctionnelCompatibleMariaDb;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    use IndexFonctionnelCompatibleMariaDb;
+
     public function up(): void
     {
         Schema::create('core_origine_contact', function (Blueprint $table) {
@@ -36,8 +38,11 @@ return new class extends Migration
 
         // Un referentiel en double fausse les statistiques qui l'agregent
         // (EF-2.7 a venir). Insensible a la casse, la saisie ne l'etant pas.
-        DB::statement('CREATE UNIQUE INDEX uq_origine_contact_filiale_libelle
-                       ON core_origine_contact (filiale_id, (lower(libelle)))');
+        // Deploiement 2026-12-11 (MariaDB n'a pas la syntaxe d'index fonctionnel de MySQL 8).
+        $this->creerIndexUniqueFonctionnel('core_origine_contact', 'uq_origine_contact_filiale_libelle', [
+            'filiale_id',
+            ['expr' => 'lower(libelle)', 'nom' => 'libelle_min', 'type' => 'string:100'],
+        ]);
     }
 
     public function down(): void

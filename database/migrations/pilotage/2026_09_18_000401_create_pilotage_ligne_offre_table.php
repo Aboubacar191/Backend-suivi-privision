@@ -20,6 +20,7 @@
 //
 // AUCUNE FK vers le schema suivi.
 
+use Database\Migrations\Concerns\IndexFonctionnelCompatibleMariaDb;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -27,6 +28,8 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    use IndexFonctionnelCompatibleMariaDb;
+
     public function up(): void
     {
         Schema::create('pilotage_ligne_offre', function (Blueprint $table) {
@@ -54,8 +57,11 @@ return new class extends Migration
         // Deux lignes d'offre homonymes dans une filiale rendent toute
         // repartition de cascade (L6) ininterpretable. Insensible a la
         // casse et aux espaces de bord, comme les referentiels de core.
-        DB::statement('CREATE UNIQUE INDEX uq_ligne_offre_libelle
-                       ON pilotage_ligne_offre (filiale_id, (LOWER(TRIM(libelle))))');
+        // Deploiement 2026-12-11 (MariaDB n'a pas la syntaxe d'index fonctionnel de MySQL 8).
+        $this->creerIndexUniqueFonctionnel('pilotage_ligne_offre', 'uq_ligne_offre_libelle', [
+            'filiale_id',
+            ['expr' => 'LOWER(TRIM(libelle))', 'nom' => 'libelle_min', 'type' => 'string:120'],
+        ]);
     }
 
     public function down(): void

@@ -34,7 +34,8 @@
             "App\\": "app/",
             "Modules\\": "app/Modules/",
             "Database\\Factories\\": "database/factories/",
-            "Database\\Seeders\\": "database/seeders/"
+            "Database\\Seeders\\": "database/seeders/",
+            "Database\\Migrations\\Concerns\\": "database/migrations/Concerns/"
         }
     },
     "autoload-dev": {

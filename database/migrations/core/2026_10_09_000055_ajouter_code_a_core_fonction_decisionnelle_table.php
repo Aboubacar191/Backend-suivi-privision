@@ -27,6 +27,7 @@
 // reposer sur un comportement implicite du moteur. Elle n'impose PAS NOT
 // NULL : plusieurs lignes peuvent rester a NULL simultanement.
 
+use Database\Migrations\Concerns\IndexFonctionnelCompatibleMariaDb;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -34,14 +35,19 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    use IndexFonctionnelCompatibleMariaDb;
+
     public function up(): void
     {
         Schema::table('core_fonction_decisionnelle', function (Blueprint $table) {
             $table->string('code', 10)->nullable()->after('libelle');
         });
 
-        DB::statement('CREATE UNIQUE INDEX uq_fonction_decisionnelle_filiale_code
-                       ON core_fonction_decisionnelle ((CASE WHEN code IS NOT NULL THEN filiale_id END), (lower(code)))');
+        // Deploiement 2026-12-11 (MariaDB n'a pas la syntaxe d'index fonctionnel de MySQL 8).
+        $this->creerIndexUniqueFonctionnel('core_fonction_decisionnelle', 'uq_fonction_decisionnelle_filiale_code', [
+            ['expr' => 'CASE WHEN code IS NOT NULL THEN filiale_id END', 'nom' => 'filiale_id_code', 'type' => 'unsignedBigInteger'],
+            ['expr' => 'lower(code)', 'nom' => 'code_min', 'type' => 'string:10'],
+        ]);
     }
 
     public function down(): void
@@ -50,6 +56,10 @@ return new class extends Migration
 
         Schema::table('core_fonction_decisionnelle', function (Blueprint $table) {
             $table->dropColumn('code');
+
+            if ($this->estMariaDb()) {
+                $table->dropColumn(['filiale_id_code', 'code_min']);
+            }
         });
     }
 };

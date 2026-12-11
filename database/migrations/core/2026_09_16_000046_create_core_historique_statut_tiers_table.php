@@ -17,6 +17,7 @@
 // Table en AJOUT SEUL, SAUF valide_par : seule colonne modifiable apres
 // insertion, au moment de la validation de la conversion (ADR-L2-04).
 
+use Database\Migrations\Concerns\IndexFonctionnelCompatibleMariaDb;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -24,6 +25,8 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    use IndexFonctionnelCompatibleMariaDb;
+
     public function up(): void
     {
         Schema::create('core_historique_statut_tiers', function (Blueprint $table) {
@@ -65,8 +68,10 @@ return new class extends Migration
         // Sans cet index, deux POST /tiers/{id}/convertir concurrents
         // creeraient deux demandes et la seconde validation serait un no-op
         // silencieux.
-        DB::statement("CREATE UNIQUE INDEX uq_conversion_en_attente
-                       ON core_historique_statut_tiers ((CASE WHEN nouveau_statut = 'client' AND valide_par IS NULL THEN tiers_id END))");
+        // Deploiement 2026-12-11 (MariaDB n'a pas la syntaxe d'index fonctionnel de MySQL 8).
+        $this->creerIndexUniqueFonctionnel('core_historique_statut_tiers', 'uq_conversion_en_attente', [
+            ['expr' => "CASE WHEN nouveau_statut = 'client' AND valide_par IS NULL THEN tiers_id END", 'nom' => 'tiers_id_conversion_en_attente', 'type' => 'unsignedBigInteger'],
+        ]);
 
         // La fiche tiers affiche l'historique du plus recent au plus ancien.
         DB::statement('CREATE INDEX ix_historique_statut_tiers_tiers_date

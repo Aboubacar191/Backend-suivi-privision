@@ -5,13 +5,15 @@
 // pilotage (DetecteurRdvQualifie, L5, RG-P12) — elle vit dans core, jamais
 // dans suivi. AUCUNE suppression physique (RG-18, CA-24).
 
+use Database\Migrations\Concerns\IndexFonctionnelCompatibleMariaDb;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    use IndexFonctionnelCompatibleMariaDb;
+
     public function up(): void
     {
         Schema::create('core_type_activite', function (Blueprint $table) {
@@ -34,8 +36,11 @@ return new class extends Migration
             $table->index(['filiale_id', 'ordre']);
         });
 
-        DB::statement('CREATE UNIQUE INDEX uq_type_activite_filiale_libelle
-                       ON core_type_activite (filiale_id, (lower(libelle)))');
+        // Deploiement 2026-12-11 (MariaDB n'a pas la syntaxe d'index fonctionnel de MySQL 8).
+        $this->creerIndexUniqueFonctionnel('core_type_activite', 'uq_type_activite_filiale_libelle', [
+            'filiale_id',
+            ['expr' => 'lower(libelle)', 'nom' => 'libelle_min', 'type' => 'string:100'],
+        ]);
     }
 
     public function down(): void

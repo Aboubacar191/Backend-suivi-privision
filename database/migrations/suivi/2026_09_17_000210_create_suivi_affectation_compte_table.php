@@ -15,6 +15,7 @@
 //
 // AUCUNE FK vers le schema pilotage : le portefeuille est une notion du CRM.
 
+use Database\Migrations\Concerns\IndexFonctionnelCompatibleMariaDb;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +23,8 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    use IndexFonctionnelCompatibleMariaDb;
+
     public function up(): void
     {
         Schema::create('suivi_affectation_compte', function (Blueprint $table) {
@@ -77,8 +80,10 @@ return new class extends Migration
         // tiers. Les trois statuts actifs sont 'affectee', 'en_prospection',
         // 'piste_ouverte' ; les statuts prefixes 'cloturee_' plus
         // 'reaffectee' sont terminaux.
-        DB::statement("CREATE UNIQUE INDEX uq_affectation_compte_titulaire_actif
-                       ON suivi_affectation_compte ((CASE WHEN statut IN ('affectee','en_prospection','piste_ouverte') THEN tiers_id END))");
+        // Deploiement 2026-12-11 (MariaDB n'a pas la syntaxe d'index fonctionnel de MySQL 8).
+        $this->creerIndexUniqueFonctionnel('suivi_affectation_compte', 'uq_affectation_compte_titulaire_actif', [
+            ['expr' => "CASE WHEN statut IN ('affectee','en_prospection','piste_ouverte') THEN tiers_id END", 'nom' => 'tiers_id_titulaire_actif', 'type' => 'unsignedBigInteger'],
+        ]);
 
         // GET /suivi/affectations?commercial_id&statut et GET
         // /suivi/portefeuilles/charge (docs/api.md lignes 83 et 88).

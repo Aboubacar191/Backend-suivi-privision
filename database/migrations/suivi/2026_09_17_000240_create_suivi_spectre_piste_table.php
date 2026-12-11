@@ -8,6 +8,7 @@
 // AUCUNE FK vers suivi_spectre_decision (RG-08) : la ligne copiee ne sait pas
 // de quelle ligne source elle vient. AUCUNE FK vers le schema pilotage.
 
+use Database\Migrations\Concerns\IndexFonctionnelCompatibleMariaDb;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -15,6 +16,8 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    use IndexFonctionnelCompatibleMariaDb;
+
     public function up(): void
     {
         Schema::create('suivi_spectre_piste', function (Blueprint $table) {
@@ -47,8 +50,11 @@ return new class extends Migration
         DB::statement('CREATE UNIQUE INDEX uq_spectre_piste_contact
                        ON suivi_spectre_piste (piste_id, contact_id)');
 
-        DB::statement('CREATE UNIQUE INDEX uq_spectre_piste_fonction_anonyme
-                       ON suivi_spectre_piste ((CASE WHEN contact_id IS NULL THEN piste_id END), (CASE WHEN contact_id IS NULL THEN fonction_decisionnelle_id END))');
+        // Deploiement 2026-12-11 (MariaDB n'a pas la syntaxe d'index fonctionnel de MySQL 8).
+        $this->creerIndexUniqueFonctionnel('suivi_spectre_piste', 'uq_spectre_piste_fonction_anonyme', [
+            ['expr' => 'CASE WHEN contact_id IS NULL THEN piste_id END', 'nom' => 'piste_id_anonyme', 'type' => 'unsignedBigInteger'],
+            ['expr' => 'CASE WHEN contact_id IS NULL THEN fonction_decisionnelle_id END', 'nom' => 'fonction_decisionnelle_id_anonyme', 'type' => 'unsignedBigInteger'],
+        ]);
     }
 
     public function down(): void
