@@ -4,6 +4,7 @@ namespace Modules\Core\Http\Controllers;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Storage;
 use Modules\Core\Http\Requests\EcritureFilialePartielleRequest;
 use Modules\Core\Http\Requests\EcritureFilialeRequest;
@@ -17,7 +18,6 @@ use Modules\Core\Services\IndicateursAdministration;
 use Modules\Core\Services\OnboardingFiliale;
 use Modules\Core\Services\ServiceFiliale;
 use Modules\Core\Services\StockageLogoFiliale;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * API-L1 tag Organisation — GET/POST /filiales, PATCH /filiales/{id}.
@@ -174,8 +174,15 @@ class FilialeController extends ControllerAbstrait
      * devis.bon-accord). 403 reste le code d'un refus d'autorisation
      * applicative (FilialePolicy::view) sur une filiale qui existe bel et
      * bien, a la difference des deux cas d'introuvable ci-dessus.
+     *
+     * Incident deploiement 2026-12-14 (meme constat que GroupeController::
+     * livrerLogo()) : Storage::response() (StreamedResponse, chunked)
+     * traversait un octet parasite ajoute par un intermediaire du mutualise,
+     * corrompant la signature PNG cote navigateur. Contenu charge en memoire
+     * et renvoye par une Response classique (Content-Length explicite, non
+     * chunked) : insensible a ce type d'alteration de flux.
      */
-    public function livrerLogo(int $id): StreamedResponse
+    public function livrerLogo(int $id): Response
     {
         $filiale = Filiale::query()->find($id);
 
@@ -187,6 +194,10 @@ class FilialeController extends ControllerAbstrait
 
         abort_unless($this->stockageLogo->existe($filiale->logo_path), 404);
 
-        return Storage::disk($this->stockageLogo->nomDisque())->response($filiale->logo_path);
+        $disque = Storage::disk($this->stockageLogo->nomDisque());
+
+        return response($disque->get($filiale->logo_path), 200, [
+            'Content-Type' => $disque->mimeType($filiale->logo_path) ?: 'application/octet-stream',
+        ]);
     }
 }

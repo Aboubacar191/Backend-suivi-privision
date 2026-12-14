@@ -3,6 +3,7 @@
 namespace Modules\Suivi\Http\Controllers;
 
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Storage;
 use Modules\Core\Http\Controllers\ControllerAbstrait;
 use Modules\Core\Models\Filiale;
@@ -13,7 +14,6 @@ use Modules\Suivi\Http\Resources\ModeleDevisResource;
 use Modules\Suivi\Models\ModeleDevis;
 use Modules\Suivi\Services\StockageCachetFiliale;
 use Modules\Suivi\Services\StockageLogoFiliale;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Mission dev-backend (ecran 95 « Modele de devis ») — GET+PATCH
@@ -168,8 +168,16 @@ class ModeleDevisController extends ControllerAbstrait
      * (SEC-L4-01), qui exige 'auth:sanctum' EN PLUS de 'signed' pour que
      * l'autorisation applicative reste possible (Auth::user() ne doit
      * jamais valoir null sur ce chemin).
+     *
+     * Incident deploiement 2026-12-14 (meme constat que GroupeController::
+     * livrerLogo() / FilialeController::livrerLogo()) : Storage::response()
+     * (StreamedResponse, chunked) traversait un octet parasite ajoute par un
+     * intermediaire du mutualise, corrompant la signature PNG cote
+     * navigateur. Contenu charge en memoire et renvoye par une Response
+     * classique (Content-Length explicite, non chunked) : insensible a ce
+     * type d'alteration de flux.
      */
-    public function livrerLogo(int $filialeId): StreamedResponse
+    public function livrerLogo(int $filialeId): Response
     {
         $filiale = Filiale::query()->find($filialeId);
 
@@ -183,7 +191,11 @@ class ModeleDevisController extends ControllerAbstrait
 
         abort_unless($this->stockage->existe($modele->logo_path), 404);
 
-        return Storage::disk($this->stockage->nomDisque())->response($modele->logo_path);
+        $disque = Storage::disk($this->stockage->nomDisque());
+
+        return response($disque->get($modele->logo_path), 200, [
+            'Content-Type' => $disque->mimeType($modele->logo_path) ?: 'application/octet-stream',
+        ]);
     }
 
     /**
@@ -192,8 +204,10 @@ class ModeleDevisController extends ControllerAbstrait
      * signee (auth:sanctum PUIS signed, SEC-L4-01), FilialePolicy::view
      * appelee explicitement sur le chemin nominal (une signature invalide
      * ou expiree est rejetee avant d'atteindre cette methode).
+     *
+     * Meme correctif deploiement 2026-12-14 que livrerLogo() ci-dessus.
      */
-    public function livrerCachet(int $filialeId): StreamedResponse
+    public function livrerCachet(int $filialeId): Response
     {
         $filiale = Filiale::query()->find($filialeId);
 
@@ -207,7 +221,11 @@ class ModeleDevisController extends ControllerAbstrait
 
         abort_unless($this->stockageCachet->existe($modele->cachet_path), 404);
 
-        return Storage::disk($this->stockageCachet->nomDisque())->response($modele->cachet_path);
+        $disque = Storage::disk($this->stockageCachet->nomDisque());
+
+        return response($disque->get($modele->cachet_path), 200, [
+            'Content-Type' => $disque->mimeType($modele->cachet_path) ?: 'application/octet-stream',
+        ]);
     }
 
     private function reponse(Filiale $filiale, ?ModeleDevis $modele = null): JsonResponse

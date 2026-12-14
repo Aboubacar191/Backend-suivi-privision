@@ -3,13 +3,13 @@
 namespace Modules\Core\Http\Controllers;
 
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Storage;
 use Modules\Core\Http\Requests\EcritureGroupePartielleRequest;
 use Modules\Core\Http\Requests\EcritureLogoGroupeRequest;
 use Modules\Core\Http\Resources\GroupeResource;
 use Modules\Core\Models\Groupe;
 use Modules\Core\Services\StockageLogoGroupe;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Audit du 2026-12-07 (audit admin_groupe) — GET/PATCH /groupe, POST/GET
@@ -94,8 +94,17 @@ class GroupeController extends ControllerAbstrait
      * droit de savoir qu'elle existe) ; 403 reste reserve a un refus
      * applicatif (GroupePolicy::view) sur une ressource qui existe bel et
      * bien.
+     *
+     * Incident deploiement 2026-12-14 : Storage::response() (StreamedResponse,
+     * transfert chunked) traversait un octet 0x0A parasite ajoute par un
+     * intermediaire du mutualise (reverse proxy anti-bot), corrompant la
+     * signature PNG cote navigateur alors que Laravel produisait un flux
+     * parfaitement propre (verifie par capture directe du contenu du
+     * controleur). Contenu charge en memoire et renvoye par une Response
+     * classique (Content-Length explicite, non chunked) : insensible a ce
+     * type d'alteration de flux.
      */
-    public function livrerLogo(): StreamedResponse
+    public function livrerLogo(): Response
     {
         $groupe = Groupe::query()->orderBy('id')->first();
 
@@ -107,6 +116,10 @@ class GroupeController extends ControllerAbstrait
 
         abort_unless($this->stockageLogo->existe($groupe->logo_path), 404);
 
-        return Storage::disk($this->stockageLogo->nomDisque())->response($groupe->logo_path);
+        $disque = Storage::disk($this->stockageLogo->nomDisque());
+
+        return response($disque->get($groupe->logo_path), 200, [
+            'Content-Type' => $disque->mimeType($groupe->logo_path) ?: 'application/octet-stream',
+        ]);
     }
 }
